@@ -328,7 +328,8 @@ export function mount(el, params, ctx) {
       const textW = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().width; };
       // Two hidden probes live in the bar (aria-hidden, visibility hidden): 9ch in the who-line's own type, and the widest reference figure a lead has shown in the fixtures.
       const probeMin = h("span", { class: "rd-fitprobe rd-who dim", "aria-hidden": "true" });
-      const probeRef = h("span", { class: "rd-fitprobe rd-fitref", "aria-hidden": "true", text: "vs classic_balsa 29.33 m" });
+      // Reserves room for a reference figure of typical length ("vs <13-character name> 00.00 m"), whatever the run.
+      const probeRef = h("span", { class: "rd-fitprobe rd-fitref", "aria-hidden": "true", text: "vs " + "z".repeat(13) + " 00.00 m" });
       barEl.append(probeMin, probeRef);
       function fitWho() {
         const model = whoEl.querySelector(".rd-model");
@@ -1104,71 +1105,104 @@ export function mount(el, params, ctx) {
       fullW = last && last.classList.contains("rd-chip") ? last.offsetLeft + last.offsetWidth : 0;
       applyDense(was);
     }
-    document.fonts && document.fonts.ready.then(() => { if (!disposed && fscroll.querySelector(".rd-chip")) { measureFull(); applyDense(fullW > fscroll.clientWidth + 1); restStrip(false); paintStripEdges(); } });
+    document.fonts && document.fonts.ready.then(() => { if (!disposed && fscroll.querySelector(".rd-chip")) { cueW1 = 0; measureFull(); applyDense(fullW > fscroll.clientWidth + 1); restStrip(false); paintStripEdges(); } });
     // Cues for the chips scrolled out of sight: an opaque cell over each edge that has some, with the count (a count only; which one broke is for the chips and the chart).
-    // Each cell is CUE_W wide at least and grows to the next chip edge, so a chip beside a cue is always whole. Chip geometry is cached; scrolling only reads scrollLeft.
-    const CUE_W = 46;
-    fswrap.style.setProperty("--cue-w", CUE_W + "px");
-    const metrics = () => chipM || (chipM = [...fscroll.querySelectorAll(".rd-chip")].map((c) => ({ l: c.offsetLeft, r: c.offsetLeft + c.offsetWidth })));
+    // A cell is its content wide at least (cueNeed) and grows to the next chip edge, so a chip beside a cue is always whole. Chip geometry is cached; scrolling only reads scrollLeft.
+    // edges(s) is the one description of what the strip shows at scroll position s; the painter, the resting rule and the focus rule all read it.
+    // Fractional edges from the rects (offsetWidth rounds, which could leave a chip a fraction of a pixel under a cell); .w is the list's own width.
+    const metrics = () => {
+      if (chipM) return chipM;
+      const lr = fscroll.getBoundingClientRect(), s = fscroll.scrollLeft;
+      chipM = [...fscroll.querySelectorAll(".rd-chip")].map((c) => { const r = c.getBoundingClientRect(); return { l: r.left - lr.left + s, r: r.right - lr.left + s }; });
+      chipM.w = lr.width;
+      return chipM;
+    };
     const CHEV = (d) => `<svg class="rd-fs-chev" width="6" height="10" viewBox="0 0 6 10" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
-    let cueSig = "";
-    function paintStripEdges() {
-      const m = metrics();
-      const cw = fscroll.clientWidth, s = fscroll.scrollLeft;
-      let sig = "";
+    const cueHTML = (side, n) => side === "start" ? `${CHEV("M5 1L1 5l4 4")}<span class="num">${n}</span>` : `<span class="num">${n}</span>${CHEV("M1 1l4 4-4 4")}`;
+    // The natural width of a cell for a one- and a two-digit count, measured once (the font decides it; re-measured when fonts arrive).
+    let cueW1 = 0, cueW2 = 0, cueSig = "";
+    function measureCue() {
+      const was = [fscueS.hidden, fscueS.style.width, fscueS.innerHTML];
+      fscueS.hidden = false; fscueS.style.width = "auto";
+      fscueS.innerHTML = cueHTML("start", 1); cueW1 = Math.ceil(fscueS.offsetWidth);
+      fscueS.innerHTML = cueHTML("start", 10); cueW2 = Math.ceil(fscueS.offsetWidth);
+      fscueS.hidden = was[0]; fscueS.style.width = was[1]; fscueS.innerHTML = was[2];
+      cueSig = "";
+    }
+    const cueNeed = (n) => { if (!cueW1) measureCue(); return cueW1 + (String(n).length - 1) * (cueW2 - cueW1); };
+    const EPS = 0.05;   // sub-pixel slack in the geometry above
+    function edges(s) {
+      const m = metrics(), cw = m.w, n = m.length;
       let L = 0, wl = 0, R = 0, wr = 0;
-      if (m.length && s > 1) {
+      if (n && s > 1) {
         let i = 0;
-        while (i < m.length && m[i].l < s + CUE_W - 1) i++;
-        L = i; wl = i < m.length ? Math.max(CUE_W, Math.ceil(m[i].l - s)) : CUE_W;
+        while (i < n && m[i].l < s + cueNeed(i) - EPS) i++;
+        L = i; wl = i < n ? Math.max(cueNeed(i), Math.ceil(m[i].l - s)) : cueNeed(i);
       }
-      if (m.length && m[m.length - 1].r > s + cw + 1) {
-        let j = m.length - 1;
-        while (j >= 0 && m[j].r > s + cw - CUE_W + 1) j--;
-        R = m.length - 1 - j; wr = j >= 0 ? Math.max(CUE_W, Math.ceil(s + cw - m[j].r)) : CUE_W;
+      if (n && m[n - 1].r > s + cw + 1) {
+        let j = n - 1;
+        while (j >= 0 && m[j].r > s + cw - cueNeed(n - 1 - j) + EPS) j--;
+        R = n - 1 - j; wr = j >= 0 ? Math.max(cueNeed(R), Math.ceil(s + cw - m[j].r)) : cueNeed(R);
       }
-      sig = `${L}|${wl}|${R}|${wr}`;
+      return { L, wl, R, wr, lo: s + (L ? wl : 0), hi: s + cw - (R ? wr : 0) };
+    }
+    function paintStripEdges() {
+      const e = edges(fscroll.scrollLeft);
+      const sig = `${e.L}|${e.wl}|${e.R}|${e.wr}`;
       if (sig === cueSig) return;
       cueSig = sig;
-      const paint = (el, n, w, html) => {
+      const paint = (el, side, n, w) => {
         el.hidden = !n;
         if (!n) { el.innerHTML = ""; return; }
         el.style.width = w + "px";
-        el.innerHTML = html;
+        el.innerHTML = cueHTML(side, n);
       };
-      paint(fscueS, L, wl, `${CHEV("M5 1L1 5l4 4")}<span class="num">${L}</span>`);
-      paint(fscueE, R, wr, `<span class="num">${R}</span>${CHEV("M1 1l4 4-4 4")}`);
+      paint(fscueS, "start", e.L, e.wl);
+      paint(fscueE, "end", e.R, e.wr);
     }
     let edgeRaf = 0;
     fscroll.addEventListener("scroll", () => { if (!edgeRaf) edgeRaf = requestAnimationFrame(() => { edgeRaf = 0; paintStripEdges(); }); }, { passive: true });
     onCleanup(() => { if (edgeRaf) cancelAnimationFrame(edgeRaf); });
-    // Resting: when the chips overflow, the selected chip is always completely visible beside the cues (a cue takes CUE_W at an edge that has hidden chips).
-    // If it is not, the list scrolls so it is centred (clamped, so the last chip ends flush with the right edge: no blank tail).
-    function restStrip(force) {
-      const chips = fscroll.querySelectorAll(".rd-chip");
-      const cw = fscroll.clientWidth;
-      if (!chips.length || !cw) return;
-      const m = metrics();
+    // The cells overlay the list, so a wheel or trackpad scroll over one is forwarded to the list (they stay inert for clicks: a click must not reach a chip hidden under a cell).
+    const cueWheel = (e) => {
+      const d = (Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? fscroll.clientWidth : 1);
+      const before = fscroll.scrollLeft;
+      fscroll.scrollLeft = before + d;
+      if (fscroll.scrollLeft !== before) e.preventDefault();   // at either end the page keeps the gesture
+    };
+    for (const c of [fscueS, fscueE]) { c.addEventListener("wheel", cueWheel, { passive: false }); onCleanup(() => c.removeEventListener("wheel", cueWheel)); }
+    // Placing a chip: when the chips overflow, the chip is always completely visible between the cues. If it is not, the list scrolls so it is centred
+    // (clamped, so the last chip ends flush with the right edge: no blank tail). One rule for the selected chip (restStrip) and a chip that takes focus.
+    // Among the scroll positions that show it whole, prefer one that is near the centred one and leaves the least empty room in the cells: a chip edge
+    // sits exactly beside a cell's content, so any spare room falls in the cell at the other end (or nowhere, at the ends of the list).
+    function placeChip(c, force) {
+      const m = metrics(), cw = m.w;
+      if (!cw || !m.length) return;
       if (m[m.length - 1].r <= cw + 1) { if (fscroll.scrollLeft) fscroll.scrollLeft = 0; return; }
-      const sel = fscroll.querySelector(`.rd-chip[aria-pressed="true"]`);
-      if (!sel) return;
-      const max = fscroll.scrollWidth - cw, s = fscroll.scrollLeft;
-      const l = sel.offsetLeft, r = l + sel.offsetWidth;
-      const lo = s + (s > 1 ? CUE_W : 0), hi = s + cw - (s < max - 1 ? CUE_W : 0);
-      if (!force && l >= lo - 1 && r <= hi + 1) return;
+      if (!c) return;
+      const max = fscroll.scrollWidth - fscroll.clientWidth, s = fscroll.scrollLeft;
+      const cr = c.getBoundingClientRect(), lr = fscroll.getBoundingClientRect();
+      const l = cr.left - lr.left + s, r = cr.right - lr.left + s;
+      if (!force) { const e = edges(s); if (l >= e.lo - EPS && r <= e.hi + EPS) return; }
       const mid = Math.max(0, Math.min(max, Math.round((l + r) / 2 - cw / 2)));
-      // Prefer the scroll position that puts a chip edge exactly beside the left cue (no empty room in the cue), nearest the centred one, with the selection whole.
-      let best = mid;
-      if (mid > 1 && mid < max - 1) {
-        let d = Infinity;
-        for (const c of m) {
-          const t = c.l - CUE_W;
-          if (t <= 1 || t >= max - 1 || l < t + CUE_W - 1 || r > t + cw - CUE_W + 1) continue;
-          if (Math.abs(t - mid) < d) { d = Math.abs(t - mid); best = t; }
-        }
+      let best = mid, bestCost = Infinity;
+      const cands = [mid, 0, max];   // whole pixels, rounded away from the cell so a chip is never a fraction under it
+      m.forEach((k, i) => cands.push(Math.ceil(k.l - cueNeed(i)), Math.floor(k.r + cueNeed(m.length - 1 - i) - cw)));
+      for (let t of cands) {
+        t = Math.max(0, Math.min(max, t));
+        const e = edges(t);
+        if (l < e.lo - EPS || r > e.hi + EPS) continue;
+        const spare = (e.L ? e.wl - cueNeed(e.L) : 0) + (e.R ? e.wr - cueNeed(e.R) : 0);
+        const cost = Math.abs(t - mid) + spare;
+        if (cost < bestCost) { bestCost = cost; best = t; }
       }
       fscroll.scrollLeft = best;
+      paintStripEdges();
     }
+    const restStrip = (force) => placeChip(fscroll.querySelector(`.rd-chip[aria-pressed="true"]`), force);
+    const stripFocus = (e) => { const c = e.target.closest && e.target.closest(".rd-chip"); if (c) placeChip(c, false); };
+    fscroll.addEventListener("focusin", stripFocus);
+    onCleanup(() => fscroll.removeEventListener("focusin", stripFocus));
     const stripRO = new ResizeObserver(() => { chipM = null; if (fscroll.querySelector(".rd-chip")) applyDense(fullW > fscroll.clientWidth + 1); restStrip(false); paintStripEdges(); });
     stripRO.observe(fscroll);
     onCleanup(() => stripRO.disconnect());

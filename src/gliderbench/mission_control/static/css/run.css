@@ -284,10 +284,9 @@
 .rd-fs-brk { display: inline-flex; align-items: center; gap: 4px; color: var(--break-text); font-weight: 500; }
 /* The label is pinned; the chips scroll in their own list. Padding-left is 0 so a chip's offsetLeft is its scroll position (run.js restStrip).
    Chips scrolled out of view are replaced at that edge by a cue cell (run.js paintStripEdges): an opaque, non-interactive cell over the edge with a chevron
-   and the number of hidden flights, ruled off from the chips by a 1px line; its content sits against the chips. A count only: never red, no break mark (the label says how many broke). scroll-padding keeps
-   a focused chip clear of the cue. Chips dense (.dense): the wind word is visually hidden (.rd-sr, set by run.js) and the rest is unchanged. */
-.rd-fs-wrap { position: relative; flex: 1 1 0; min-width: 0; align-self: stretch; --cue-w: 46px; }
-.rd-fs-list { position: relative; width: 100%; height: 100%; display: flex; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden; padding: 0 2px 0 0; scroll-padding-inline: var(--cue-w); }
+   and the number of hidden flights, ruled off from the chips by a 1px line; its content sits against the chips. A count only: never red, no break mark (the label says how many broke). A chip that takes focus is scrolled clear of the cues by run.js (placeChip), so there is no scroll-padding. Chips dense (.dense): the wind word is visually hidden (.rd-sr, set by run.js) and the rest is unchanged. */
+.rd-fs-wrap { position: relative; flex: 1 1 0; min-width: 0; align-self: stretch; }
+.rd-fs-list { position: relative; width: 100%; height: 100%; display: flex; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden; padding: 0 2px 0 0; }
 .rd-fs-cue { position: absolute; top: 0; bottom: 0; z-index: 1; box-sizing: border-box; display: flex; align-items: center; gap: 4px; overflow: hidden;
   background: var(--ground); color: var(--ink-2); font: 500 var(--fs-xs)/1 var(--font-mono); white-space: nowrap; }
 .rd-fs-cue[hidden] { display: none; }
