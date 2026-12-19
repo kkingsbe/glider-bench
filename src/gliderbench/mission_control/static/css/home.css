@@ -30,13 +30,17 @@
 @keyframes pulse { 50% { opacity: .35; } }
 .strip :focus-visible { outline-color: var(--live-ink); }
 
-.live-body { display: grid; grid-template-columns: 62% minmax(0, 1fr); height: 300px; }
+.live-body { display: grid; grid-template-columns: 56% minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; height: 320px; }
+.live-body > .plate { grid-column: 1; grid-row: 1 / 3; }
+.live-body > .side { grid-column: 2; grid-row: 1; }
+.live-body > .q-slot { grid-column: 2; grid-row: 2; padding: 0 var(--s4) var(--s2); max-height: 112px; overflow: auto; min-width: 0; }
 .plate { position: relative; background: var(--plate); border-right: 1px solid var(--line); min-width: 0; overflow: hidden; }
 .plate .plate-host { position: absolute; inset: 0; }
 .plate .plate-fallback { position: absolute; inset: 0; width: 100%; height: 100%; }
 .plate .plate-note { position: absolute; right: 12px; top: 10px; margin: 0; color: var(--ink-2); font-size: var(--fs-xs); }
 .side { padding: 10px var(--s4); display: flex; flex-direction: column; gap: var(--s2); min-width: 0; overflow: hidden; }
 .nums { display: grid; grid-template-columns: 1fr 1fr; gap: 10px var(--s5); }
+.nums .hl b { font-size: 28px; line-height: 32px; }
 .nums > div { border-top: 1px solid var(--line); padding-top: 6px; min-width: 0; }
 .nums small { display: block; color: var(--ink-2); font-size: var(--fs-xs); }
 .nums b { font: 500 var(--fs-l)/22px var(--font-mono); white-space: nowrap; }
@@ -51,7 +55,6 @@
 .des .ok { color: var(--ok); font-size: var(--fs-xs); }
 .des .bad { color: var(--break-text); font-size: var(--fs-xs); }
 .q { border-top: 1px solid var(--line); padding-top: var(--s2); }
-.side .q-slot { margin-top: auto; min-height: 0; overflow: hidden; }
 .q ul { list-style: none; margin: 0; padding: 0; }
 .q li { display: flex; align-items: center; gap: 10px; min-height: 28px; }
 .q li b { font-weight: 500; width: 176px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -94,9 +97,22 @@
 .empty-note { color: var(--ink-2); padding: var(--s4) var(--s2); margin: 0; }
 .foot { display: flex; justify-content: space-between; gap: var(--s4); color: var(--ink-2); font-size: var(--fs-xs); min-height: 30px; align-items: center; flex-wrap: wrap; }
 
+/* wide: plate | right column (numbers, design, queue) */
+@media (min-width: 1500px) {
+  .live-body { grid-template-columns: 54% minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 380px; }
+  .live-body > .side { padding: var(--s4) var(--s5) 0; gap: var(--s4); overflow: visible; }
+  .live-body > .q-slot { max-height: none; padding: var(--s4) var(--s5); }
+  .nums { grid-template-columns: minmax(96px, .6fr) minmax(244px, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--s4); }
+  .nums .hl b span { display: block; line-height: 16px; }
+  .live-body .q li b { width: 176px; }
+  .live .q-desc { flex: 0 1 auto; }
+}
 @media (max-width: 1250px) {
-  .strip .who { display: none; }
-  .live-body { grid-template-columns: 56% minmax(0, 1fr); }
+  .live-body { height: 340px; }
+  .nums .hl b { font-size: 22px; line-height: 28px; }
+  .side { padding: 8px var(--s4); gap: 6px; }
+  .slots { gap: 2px; }
+  .slots u { width: 8px; height: 8px; }
   .tool .lg { display: none; }
   .des .ok, .des .bad { grid-column: 1 / 3; }
 }
@@ -106,14 +122,14 @@
   .strip .grow { display: none; }
   .strip .acts { margin-left: auto; }
   .live-body { grid-template-columns: 1fr; height: auto; }
+  .live-body > .plate, .live-body > .side, .live-body > .q-slot { grid-column: auto; grid-row: auto; }
   .plate { height: 220px; border-right: 0; border-bottom: 1px solid var(--line); }
-  .side .q-slot { flex: none; }
+  .live-body > .q-slot { max-height: none; overflow: visible; padding-top: var(--s2); }
   .tool { flex-wrap: wrap; height: auto; row-gap: var(--s2); padding: var(--s2) 0; }
   .tool .input { width: auto; flex: 1 1 160px; }
 }
 table.data.runs-table th.n { font-family: var(--font-ui); font-size: var(--fs-xs); }
-.side .q-slot { flex: 1 1 0; min-height: 0; overflow: auto; margin-top: 0; }
 .runs-table td input[type="checkbox"] { display: block; }
 .runs-table .m2 { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; line-height: 17px; }
 .runs-table .m2 small { display: block; color: var(--ink-2); font-size: var(--fs-xs); line-height: 15px; }
-@media (max-width: 760px) { .side .q-slot { flex: none; overflow: visible; } .side { overflow: visible; } }
+@media (max-width: 760px) { .side { overflow: visible; } }
