@@ -71,7 +71,7 @@ export function createProgression(host, { onSelect } = {}) {
   svg.setAttribute("role", "group");
   svg.setAttribute("aria-label", "Landing distance of each test flight");
   host.appendChild(svg);
-  let data = { flights: [], score: null, reference: null, selected: null };
+  let data = { flights: [], score: null, reference: null, selected: null, budget: null };
   let w = 0, h = 0;
   let disposed = false;
 
@@ -87,8 +87,19 @@ export function createProgression(host, { onSelect } = {}) {
       svg.innerHTML = `<text class="pg-empty" x="${w / 2}" y="${h / 2}" text-anchor="middle">No test flights yet. Each landing is drawn here as it happens.</text>`;
       return;
     }
-    const pad = { l: 58, r: 22, t: 30, b: 24 };
+    // reference / held-out mean lines, highest first. Labels live in a right-hand gutter when the
+    // plot stays wide enough, otherwise above their line at the left end.
+    const lines = [];
+    if (reference != null) lines.push({ v: reference, cls: "pg-ref", a: String(data.referenceName || "reference"), b: `${data.referenceName ? "reference " : ""}${reference.toFixed(2)} m`, one: `reference ${data.referenceName || ""} ${reference.toFixed(2)} m`.replace(/\s+/g, " ") });
+    if (score != null) lines.push({ v: score, cls: "pg-mean", a: "held-out mean", b: `${score.toFixed(2)} m`, one: `held-out mean ${score.toFixed(2)} m` });
+    lines.sort((a, b) => b.v - a.v);
+    const CH = 6.6; // mono 11px advance
+    const gutterW = lines.length ? Math.ceil(Math.max(...lines.map((l) => Math.max(l.a.length, l.b.length))) * CH) + 16 : 0;
+    const gutter = lines.length > 0 && w - 58 - gutterW >= 520;
+    const pad = { l: 58, r: gutter ? gutterW : 22, t: 30, b: 24 };
     const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+    const budgetRaw = data.budget != null ? data.budget : host.dataset.budget;
+    const budget = Number(budgetRaw) > 0 ? Math.floor(Number(budgetRaw)) : 0;
     const ys = flights.map((f) => f.x_land_m);
     if (score != null) ys.push(score);
     if (reference != null) ys.push(reference);
@@ -99,7 +110,8 @@ export function createProgression(host, { onSelect } = {}) {
     yMin = Math.floor(yMin / step) * step;
     const sy = (v) => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
     const n = flights.length;
-    const slot = pw / Math.max(n, 1);
+    const slots = budget ? Math.max(budget, n) : n;
+    const slot = pw / Math.max(slots, 1);
     const sx = (i) => pad.l + slot * (i + 0.5);
 
     const out = [];
@@ -116,7 +128,10 @@ export function createProgression(host, { onSelect } = {}) {
     }
     out.push(`</g>`);
     const selF = flights.findIndex((f) => f.index === selected);
-    if (selF >= 0) out.push(`<rect class="pg-selband" x="${(sx(selF) - slot / 2).toFixed(1)}" y="${pad.t - 4}" width="${slot.toFixed(1)}" height="${ph + 8}"/>`);
+    if (selF >= 0) {
+      const bw = Math.min(slot, 40);
+      out.push(`<rect class="pg-selband" x="${(sx(selF) - bw / 2).toFixed(1)}" y="${pad.t - 4}" width="${bw.toFixed(1)}" height="${ph + 8}"/>`);
+    }
 
     // metre rule on the left: alternating blocks every `step` metres
     const ruleX = pad.l - 12;
@@ -130,25 +145,55 @@ export function createProgression(host, { onSelect } = {}) {
       out.push(`<line class="${Math.abs(v) < 1e-9 ? "pg-zero" : "pg-grid"}" x1="${pad.l - 4}" y1="${y.toFixed(1)}" x2="${w - pad.r}" y2="${y.toFixed(1)}"/>`);
       out.push(`<text class="pg-tick" x="${ruleX - 5}" y="${(y + 4).toFixed(1)}" text-anchor="end">${v}${v === Math.ceil(yMin / step) * step ? "" : ""}</text>`);
     }
-    out.push(`<text class="pg-unit" x="${ruleX - 5}" y="${pad.t - 6}" text-anchor="end">m</text>`);
+    // unit sits above the axis, in the legend row, clear of the top tick
+    out.push(`<text class="pg-unit" x="${ruleX - 5}" y="15" text-anchor="end">m</text>`);
 
-    // reference and 20-seed mean
-    const lines = [];
-    if (reference != null) lines.push({ v: reference, cls: "pg-ref", label: `reference ${data.referenceName || ""} ${reference.toFixed(2)} m`.replace(/\s+/g, " ") });
-    if (score != null) lines.push({ v: score, cls: "pg-mean", label: `20-seed mean ${score.toFixed(2)} m` });
-    lines.sort((a, b) => b.v - a.v);
-    let lastY = -99;
-    for (const ln of lines) {
-      const y = sy(ln.v);
-      out.push(`<line class="${ln.cls}" x1="${pad.l - 4}" y1="${y.toFixed(1)}" x2="${w - pad.r}" y2="${y.toFixed(1)}"/>`);
-      let ty = y - 5;
-      if (Math.abs(ty - lastY) < 13) ty = y + 14;
-      lastY = ty;
-      out.push(`<text class="pg-line-label ${ln.cls}-t" x="${w - pad.r - 2}" y="${ty.toFixed(1)}" text-anchor="end">${esc(ln.label)}</text>`);
+    // reference and held-out mean
+    const plotR = w - pad.r;
+
+    const ly = lines.map((ln) => sy(ln.v));
+    if (gutter) {
+      // two-line labels in the gutter, each aligned to its own line; nudged apart with a leader
+      const BLOCK = 32, lo = pad.t + 8, hi = pad.t + ph - 8;
+      const py = ly.map((y) => Math.min(hi, Math.max(lo, y)));
+      if (py.length === 2 && py[1] - py[0] < BLOCK) {
+        const mid = (py[0] + py[1]) / 2;
+        py[0] = mid - BLOCK / 2; py[1] = mid + BLOCK / 2;
+        if (py[0] < lo) { py[0] = lo; py[1] = lo + BLOCK; }
+        if (py[1] > hi) { py[1] = hi; py[0] = hi - BLOCK; }
+      }
+      lines.forEach((ln, k) => {
+        const y = ly[k];
+        out.push(`<line class="${ln.cls}" x1="${pad.l - 4}" y1="${y.toFixed(1)}" x2="${plotR}" y2="${y.toFixed(1)}"/>`);
+        if (Math.abs(py[k] - y) > 2) out.push(`<path class="pg-grid" style="stroke:var(--ink-3)" d="M${plotR},${y.toFixed(1)}L${plotR + 6},${py[k].toFixed(1)}"/>`);
+        out.push(`<text class="pg-line-label ${ln.cls}-t" x="${plotR + 9}" y="${(py[k] - 3).toFixed(1)}">${esc(ln.a)}</text>`);
+        out.push(`<text class="pg-line-label ${ln.cls}-t" x="${plotR + 9}" y="${(py[k] + 11).toFixed(1)}">${esc(ln.b)}</text>`);
+      });
+    } else {
+      // narrow: label above its line at the left end, on a plate-coloured backing
+      let lastTy = null;
+      lines.forEach((ln, k) => {
+        const y = ly[k];
+        out.push(`<line class="${ln.cls}" x1="${pad.l - 4}" y1="${y.toFixed(1)}" x2="${plotR}" y2="${y.toFixed(1)}"/>`);
+        let ty = y - 5;
+        if (lastTy != null && Math.abs(ty - lastTy) < 15) ty = y + 15;
+        if (ty < pad.t + 9) ty = y + 15;
+        lastTy = ty;
+        out.push(`<rect style="fill:var(--plate);pointer-events:none" x="${pad.l + 1}" y="${(ty - 11).toFixed(1)}" width="${Math.ceil(ln.one.length * CH) + 8}" height="15"/>`);
+        out.push(`<text class="pg-line-label ${ln.cls}-t" style="pointer-events:none" x="${pad.l + 5}" y="${ty.toFixed(1)}">${esc(ln.one)}</text>`);
+      });
+    }
+
+    // budget slots not flown yet: a faint tick on the ground line and their number
+    const every = slots > 22 ? 2 : 1;
+    const y0 = sy(0);
+    for (let i = n; i < slots; i++) {
+      const cx = sx(i);
+      out.push(`<line class="pg-grid" x1="${cx.toFixed(1)}" y1="${(y0 - 3).toFixed(1)}" x2="${cx.toFixed(1)}" y2="${(y0 + 3).toFixed(1)}"/>`);
+      if (i % every === 0) out.push(`<text class="pg-xt" x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle">${i + 1}</text>`);
     }
 
     // flights
-    const y0 = sy(0);
     flights.forEach((f, i) => {
       const cx = sx(i), cy = sy(f.x_land_m);
       const sel = f.index === selected;
@@ -157,8 +202,8 @@ export function createProgression(host, { onSelect } = {}) {
       out.push(`<line class="pg-stem ${cls}" x1="${cx.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${cy.toFixed(1)}"/>`);
       out.push(`<g class="pg-mark ${cls}" fill="currentColor">${windMarkInner(f.wind, cx.toFixed(1), cy.toFixed(1), sel ? 5.4 : 4.4)}</g>`);
       if (brk) out.push(`<circle class="pg-ring" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="8"/>`);
-      const every = n > 22 ? 2 : 1;
-      if (i % every === 0 || sel) out.push(`<text class="pg-xt${sel ? " pg-xt-sel" : ""}" x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle">${f.index}</text>`);
+      // with a budget shown, flown numbers read one step brighter than the slots still to fly
+      if (i % every === 0 || sel) out.push(`<text class="pg-xt${sel ? " pg-xt-sel" : ""}"${budget && !sel ? ` style="fill:var(--ink-2)"` : ""} x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle">${f.index}</text>`);
       const title = `Test flight ${f.index}, ${String(f.wind).replace(/_/g, " ")}: landed ${f.x_land_m.toFixed(2)} m${brk ? `, break${f.break_component ? " at " + f.break_component : ""}` : ""}`;
       out.push(`<circle class="pg-hit" data-i="${f.index}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="11" tabindex="0" role="button" aria-label="${esc(title + ". Replay this flight")}"><title>${esc(title)}</title></circle>`);
     });
@@ -179,6 +224,8 @@ export function createProgression(host, { onSelect } = {}) {
   svg.addEventListener("keydown", onKey);
   const ro = new ResizeObserver(() => draw());
   ro.observe(host);
+  const onWinResize = () => draw();
+  window.addEventListener("resize", onWinResize);
 
   return {
     update(next) {
@@ -189,6 +236,7 @@ export function createProgression(host, { onSelect } = {}) {
     dispose() {
       disposed = true;
       ro.disconnect();
+      window.removeEventListener("resize", onWinResize);
       svg.removeEventListener("click", onClick);
       svg.removeEventListener("keydown", onKey);
       svg.remove();
