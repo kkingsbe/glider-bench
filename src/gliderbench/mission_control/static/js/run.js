@@ -326,6 +326,10 @@ export function mount(el, params, ctx) {
       // 0 = none. A part that goes is visually hidden with .rd-sr, so it stays in the accessibility tree and the id's title carries the line.
       const barEl = $(".rd-bar"), backEl = $(".rd-back"), actionsBox = $(".rd-actions");
       const textW = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().width; };
+      // Two hidden probes live in the bar (aria-hidden, visibility hidden): 9ch in the who-line's own type, and the widest reference figure a lead has shown in the fixtures.
+      const probeMin = h("span", { class: "rd-fitprobe rd-who dim", "aria-hidden": "true" });
+      const probeRef = h("span", { class: "rd-fitprobe rd-fitref", "aria-hidden": "true", text: "vs classic_balsa 29.33 m" });
+      barEl.append(probeMin, probeRef);
       function fitWho() {
         const model = whoEl.querySelector(".rd-model");
         if (!model) return;
@@ -333,25 +337,30 @@ export function mount(el, params, ctx) {
         const bs = getComputedStyle(barEl);
         let level = 3;
         if (bs.flexWrap === "nowrap") {
-          // measure with everything shown
-          whoEl.classList.remove("rd-sr"); mode?.classList.remove("rd-sr"); ep?.classList.remove("rd-sr");
-          barEl.dataset.who = "3";
+          // Natural widths come from text ranges, so nothing is shown or hidden to measure and a refit that changes nothing writes nothing.
           const gap = parseFloat(bs.columnGap) || 0;
           const items = [backEl, statusEl, numsEl, ...(getComputedStyle(actionsBox).display === "none" ? [] : [actionsBox])];
           const nGaps = items.length + 1;   // between the id and who included
           let used = Math.ceil(textW(idEl)) + (parseFloat(getComputedStyle(backEl).marginLeft) || 0);
           for (const it of items) used += it.getBoundingClientRect().width;
-          const avail = barEl.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) - used - nGaps * gap - 3;
-          const wm = textW(model), wmode = mode ? textW(mode) : 0, wep = ep ? textW(ep) : 0;
-          const probe = h("span"); probe.style.cssText = "position:absolute;visibility:hidden;width:9ch";
-          whoEl.append(probe); const min = probe.getBoundingClientRect().width; probe.remove();
+          // The reference figure beside the lead arrives with the paths request, after the first paint: until then keep room for it
+          // (the probe is display:none where .rd-ref is, so it reserves nothing there). Once settled, the real figure is in the numbers.
+          const lead = numsEl.querySelector(".rd-lead");
+          if (!settled && lead && !lead.classList.contains("prov") && !lead.querySelector(".rd-ref")) {
+            used += Math.ceil(textW(probeRef)) + (parseFloat(getComputedStyle(lead).columnGap) || 0) * (textW(probeRef) ? 1 : 0);
+          }
+          // Fallback fonts are measured until the web fonts arrive (the figures and the id grow by about a tenth): widen every measured width by that
+          // much meanwhile, so the first state is never wider than the settled one and parts can only be added when the fonts land.
+          const k = document.fonts?.check('16px "Atkinson Hyperlegible Next"') && document.fonts?.check('16px "Atkinson Hyperlegible Mono"') ? 1 : 1.12;
+          const avail = barEl.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) - used * k - nGaps * gap - 3;
+          const wm = textW(model) * k, wmode = mode ? textW(mode) * k : 0, wep = ep ? textW(ep) * k : 0;
+          const min = probeMin.getBoundingClientRect().width;
           level = wm + wmode + wep <= avail ? 3 : wm + wmode <= avail ? 2 : avail >= Math.min(wm, min) ? 1 : 0;
-          // Until the web fonts are in and the reference score (which widens the numbers) has been asked for, every width is a guess:
-          // paint the narrow form and let the mode and endpoint appear, never the other way round.
-          if (level > 1 && (!settled || !(document.fonts?.check('16px "Atkinson Hyperlegible Next"') && document.fonts?.check('16px "Atkinson Hyperlegible Mono"')))) level = 1;
         }
-        // the measuring pass above may have shown everything: always put the chosen level back
-        barEl.dataset.who = String(level);
+        // While the page is still loading, a part that is on screen is never taken away by a transient measurement: the level only rises until settle().
+        if (!settled && bs.flexWrap === "nowrap" && barEl.dataset.who != null && level < +barEl.dataset.who) level = +barEl.dataset.who;
+        const lv = String(level);
+        if (barEl.dataset.who !== lv) barEl.dataset.who = lv;
         ep?.classList.toggle("rd-sr", level < 3);
         mode?.classList.toggle("rd-sr", level < 2);
         whoEl.classList.toggle("rd-sr", level < 1);
