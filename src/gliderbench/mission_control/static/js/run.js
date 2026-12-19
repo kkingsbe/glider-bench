@@ -205,7 +205,7 @@ export function mount(el, params, ctx) {
             <div class="rd-trace-tools">
               <span class="rd-conn dim" hidden>Connection lost. Retrying…</span>
               <div class="rd-filters" role="group" aria-label="Filter the trace"></div>
-              <button type="button" class="btn small rd-follow" aria-pressed="false">Follow</button>
+              <button type="button" class="btn small rd-follow" aria-pressed="false"><span class="rd-mark" aria-hidden="true"></span>Follow</button>
             </div>
           </div>
           <div class="rd-feed" data-filter="all" tabindex="0" aria-label="Agent trace messages"></div>
@@ -769,7 +769,7 @@ export function mount(el, params, ctx) {
         vctl.dataset.view = view;
         vctl.replaceChildren();
         // Tools give up their words as the column narrows (container query on .rd-viz); the name stays in aria-label and title.
-        const tool = (cls, text, icon, extra) => h("button", { type: "button", class: `btn small rd-tool ${cls}`, "aria-label": text, title: text, html: `${icon}<span class="rd-lbl">${text}</span>`, ...extra });
+        const tool = (cls, text, icon, extra) => h("button", { type: "button", class: `btn small rd-tool ${cls}`, "aria-label": text, title: text, html: `${icon}<span class="rd-lbl">${extra && extra["aria-pressed"] ? `<span class="rd-mark" aria-hidden="true"></span>` : ""}${text}</span>`, ...extra });
         vbar.dataset.view = view;
         const reset = () => tool("rd-reset", "Reset view", ICONS.reset, { onclick: () => plate && plate.resetView() });
         if (view === "model") {

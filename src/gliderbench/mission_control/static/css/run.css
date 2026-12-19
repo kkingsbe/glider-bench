@@ -21,13 +21,12 @@
 .rd-back { display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-h); padding: 0 var(--s2) 0 6px; margin-left: -6px;
   color: var(--ink-2); text-decoration: none; border-radius: var(--r); font-weight: 500; }
 .rd-back:hover { color: var(--ink); background: var(--raised); }
-.rd-id { margin: 0; flex: 0 1 auto; min-width: 14ch; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+/* A short id takes only its own width. The who-line shrinks far more readily (flex-shrink 1000 against 1), so it gives up its room first and the id truncates only after that. */
+.rd-id { margin: 0; flex: 0 1 auto; min-width: 0; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 500 var(--fs-m)/var(--lh) var(--font-mono); }
-/* A short id takes only its own width; a long one still keeps about 14 characters when squeezed. */
-@supports (min-width: calc-size(max-content, size)) { .rd-id { min-width: calc-size(max-content, min(size, 14ch)); } }
 .rd-status { flex: none; }
 /* who: the model leads; the endpoint is the first thing to give way */
-.rd-who { display: flex; flex: 0 1 auto; min-width: 12ch; overflow: hidden; white-space: pre; }
+.rd-who { display: flex; flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: pre; }
 .rd-who > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .rd-model { flex: 0 1 auto; min-width: 8ch; }
 .rd-mode { flex: none; }
@@ -143,10 +142,14 @@
 .rd-badge .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--live); animation: rd-pulse 1.6s ease-in-out infinite; }
 
 /* a test flight is the event of this page: its Replay button is the one prominent thing in a row */
-.rd-replay { height: 24px; gap: 6px; padding: 0 var(--s2); border-color: var(--line-strong); color: var(--ink); }
-.rd-rp-l { font-weight: 500; }
+.rd-replay { height: 24px; gap: 6px; padding: 0 var(--s2); border-color: var(--line); color: var(--ink); }
+.rd-rp-l { font-weight: 500; color: var(--ink-2); }   /* the label is chrome; the distance is data and stays --ink */
 .rd-rp-d { font: 600 var(--fs-m)/1 var(--font-mono); font-variant-numeric: tabular-nums; }
-.rd-replay.brk, .rd-replay.brk[aria-pressed="true"] { border-color: var(--break); color: var(--break-text); }
+.rd .rd-replay[aria-pressed="true"] { background: var(--raised); border-color: var(--ink); }
+.rd .rd-replay[aria-pressed="true"] .rd-rp-l { color: var(--ink); font-weight: 600; }
+/* a break keeps its red in both states; selected adds the fill and a 2px border (padding gives the pixel back, so the button does not grow) */
+.rd .rd-replay.brk, .rd .rd-replay.brk .rd-rp-l { border-color: var(--break); color: var(--break-text); }
+.rd .rd-replay.brk[aria-pressed="true"] { border-width: 2px; padding: 0 calc(var(--s2) - 1px); }
 
 /* the live turn is the one boxed thing in the feed */
 .rd-livebox, .rd-livebox[hidden] { display: block; }
@@ -202,6 +205,28 @@
 .rd-seg .btn:last-child { border-radius: 0 var(--r) var(--r) 0; }
 .rd-seg .btn[aria-pressed="true"] { position: relative; z-index: 1; }
 
+/* Selection language. One of many (trace filters, camera): one joined control; the selected cell is inverted
+   (--ink fill, --ground text); the others are quiet. Standalone toggles (Follow, Wind, Auto-rotate): ink border,
+   --raised fill, weight 600, and a 6px square that is filled when on. Nothing here adds a hue. */
+.rd-filters { gap: 0; }
+.rd-filters .btn { border-radius: 0; margin-left: -1px; }
+.rd-filters .btn:first-child { border-radius: var(--r) 0 0 var(--r); margin-left: 0; }
+.rd-filters .btn:last-child { border-radius: 0 var(--r) var(--r) 0; }
+.rd .rd-filters .btn, .rd .rd-seg .btn { color: var(--ink-2); background: transparent; border-color: var(--line); }
+.rd .rd-filters .btn:hover:not(:disabled), .rd .rd-seg .btn:hover:not(:disabled) { color: var(--ink); background: var(--raised); }
+.rd .rd-filters .btn[aria-pressed="true"], .rd .rd-seg .btn[aria-pressed="true"],
+.rd .rd-filters .btn[aria-pressed="true"]:hover:not(:disabled), .rd .rd-seg .btn[aria-pressed="true"]:hover:not(:disabled) {
+  position: relative; z-index: 1; color: var(--ground); background: var(--ink); border-color: var(--ink); font-weight: 600; }
+.rd .rd-filters .btn:focus-visible, .rd .rd-seg .btn:focus-visible { position: relative; z-index: 2; }
+
+.rd .rd-follow, .rd .rd-tool[data-k] { color: var(--ink-2); border-color: var(--line); }
+.rd .rd-follow { gap: 6px; }
+.rd .rd-follow:hover:not(:disabled), .rd .rd-tool[data-k]:hover:not(:disabled) { color: var(--ink); }
+.rd .rd-follow[aria-pressed="true"], .rd .rd-tool[data-k][aria-pressed="true"] { color: var(--ink); background: var(--raised); border-color: var(--ink); font-weight: 600; }
+.rd .rd-tool[data-k] .rd-lbl { display: inline-flex; align-items: center; gap: 6px; color: inherit; font-weight: inherit; }
+.rd-mark { flex: none; width: 6px; height: 6px; border: 1px solid var(--ink-2); }
+.rd [aria-pressed="true"] > .rd-mark, .rd [aria-pressed="true"] .rd-lbl > .rd-mark { background: var(--ink); border-color: var(--ink); }
+
 .rd-stage { position: relative; flex: 1; min-height: 120px; background: var(--plate); }
 .rd-plate { position: absolute; inset: 0; }
 /* HUD: as narrow as its content, 16px rows. On a small stage (data-compact, set from the stage's own size) only the .core rows stay. */
@@ -231,12 +256,14 @@
 .rd-fs-list[data-more~="start"] { border-left-color: var(--line); }
 .rd-fs-list[data-more~="end"] { border-right-color: var(--line); }
 .rd-chip { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 5px; color: var(--ink);
-  background: none; border: 1px solid var(--line-strong); border-radius: var(--r); font: 500 var(--fs-xs)/1 var(--font-mono); cursor: pointer; white-space: nowrap; }
+  background: none; border: 1px solid var(--line); border-radius: var(--r); font: 500 var(--fs-xs)/1 var(--font-mono); cursor: pointer; white-space: nowrap; }
 .rd-chip .dim { font-family: var(--font-ui); font-weight: 400; }
 .rd-chip:hover { background: var(--raised); }
-.rd-chip[aria-pressed="true"] { background: var(--raised); border-color: var(--ink); }
+.rd .rd-chip[aria-pressed="true"] { background: var(--raised); border-color: var(--ink); font-weight: 600; }
+.rd .rd-chip[aria-pressed="true"] b { font-weight: 600; }
 .rd-chip.brk { border-color: var(--break); }
 .rd-chip.brk b { color: var(--break-text); }
+.rd .rd-chip.brk[aria-pressed="true"] { border-color: var(--break); border-width: 2px; padding: 0 4px; }
 .rd-chip b { font-weight: 500; }
 .wind-mark, .break-mark { flex: none; }
 
