@@ -212,7 +212,7 @@ export function mount(el, params, ctx) {
               <button type="button" class="btn small rd-follow" aria-pressed="false"><span class="rd-mark" aria-hidden="true"></span>Follow</button>
             </div>
           </div>
-          <div class="rd-feed" data-filter="all" tabindex="0" aria-label="Agent trace messages"></div>
+          <div class="rd-feed" data-filter="all" tabindex="0" role="region" aria-label="Agent trace messages"></div>
         </section>
         <section class="rd-viz" aria-label="Viewport and charts">
           <div class="rd-view">
@@ -412,7 +412,6 @@ export function mount(el, params, ctx) {
       };
       let flightsByOut = new Map();
       let selectedFlight = null;
-      let ignoreScroll = 0;
       let liveVisible = false;
       let liveParts = null;
 
@@ -438,17 +437,57 @@ export function mount(el, params, ctx) {
       function scrollEnd() {
         if (disposed) return;
         requestAnimationFrame(() => {
-          ignoreScroll = performance.now() + 120;
+          if (disposed) return;
           feed.scrollTop = feed.scrollHeight;
         });
       }
       followBtn.addEventListener("click", () => { T.follow = !T.follow; paintFollow(); if (T.follow) scrollEnd(); });
-      feed.addEventListener("scroll", () => {
-        if (performance.now() < ignoreScroll) return;
+      // Only the operator turns Follow off. A scroll event counts as theirs when it follows a wheel, touch,
+      // key or pointer press (scrollbar drag) on the feed; a scroll caused by content changing height does not.
+      let inputUntil = 0;     // wheel / touch / key / press seen on the feed: its scroll events are the operator's for a moment
+      let pressUntil = 0;     // a click or key on the feed (opening a turn, say): do not re-pin under their hands
+      let pointerHeld = false;
+      const noteInput = () => { inputUntil = performance.now() + 600; };
+      const notePress = () => { noteInput(); pressUntil = performance.now() + 1000; };
+      const onPointerDown = () => { pointerHeld = true; notePress(); };
+      const onPointerUp = () => { pointerHeld = false; };
+      const onFeedScroll = () => {
+        if (!pointerHeld && performance.now() > inputUntil) return;
         const gap = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
-        if (gap > 80 && T.follow) { T.follow = false; paintFollow(); }
+        if (gap > 6 && T.follow) { T.follow = false; paintFollow(); }
         else if (gap < 6 && !T.follow && isLive()) { T.follow = true; paintFollow(); }
-      }, { passive: true });
+      };
+      // While Follow is on the feed stays on the last line as content settles (off-screen turns replace their
+      // placeholder height when they render) or arrives.
+      const repin = () => {
+        if (disposed || !T.follow || pointerHeld || performance.now() < pressUntil) return;
+        if (feed.scrollHeight - feed.scrollTop - feed.clientHeight > 0) feed.scrollTop = feed.scrollHeight;
+      };
+      const sizeRO = new ResizeObserver(repin);
+      const watchTurns = () => { for (const c of feed.children) sizeRO.observe(c); };
+      const turnMO = new MutationObserver(watchTurns);
+      sizeRO.observe(feed);
+      watchTurns();
+      turnMO.observe(feed, { childList: true });
+      feed.addEventListener("scroll", onFeedScroll, { passive: true });
+      feed.addEventListener("wheel", noteInput, { passive: true });
+      feed.addEventListener("touchstart", noteInput, { passive: true });
+      feed.addEventListener("touchmove", noteInput, { passive: true });
+      feed.addEventListener("keydown", notePress);
+      feed.addEventListener("pointerdown", onPointerDown);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+      onCleanup(() => {
+        sizeRO.disconnect(); turnMO.disconnect();
+        feed.removeEventListener("scroll", onFeedScroll);
+        feed.removeEventListener("wheel", noteInput);
+        feed.removeEventListener("touchstart", noteInput);
+        feed.removeEventListener("touchmove", noteInput);
+        feed.removeEventListener("keydown", notePress);
+        feed.removeEventListener("pointerdown", onPointerDown);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+      });
       paintFollow();
 
       function updateNote() {
@@ -562,7 +601,7 @@ export function mount(el, params, ctx) {
         const dist = `${f.x_land_m.toFixed(1)} m`;
         const windWord = String(f.wind).replace(/_/g, " ");
         const btn = h("button", { type: "button", class: "btn small rd-replay" + (brk ? " brk" : ""), "data-index": f.index, "aria-pressed": f.index === selectedFlight ? "true" : "false", title: `Replay test flight ${f.index} in 3D · ${windWord}`,
-          "aria-label": `Replay test flight ${f.index} in 3D, ${windWord}, landed ${dist}${brk ? ", break" : ""}`,
+          "aria-label": `Replay #${f.index} in 3D, ${windWord}, landed ${dist}${brk ? ", break" : ""}`,
           html: `<span class="rd-rp-l" data-t="Replay #${f.index}">Replay #${f.index}</span>${windMarkSVG(f.wind, 10)}${brk ? `${breakMarkSVG(10)}<span class="rd-rp-b">break</span>` : ""}<b class="rd-rp-d num">${dist}</b>`,
           onclick: (e) => { e.preventDefault(); e.stopPropagation(); callbacks.onReplay(f.index); },
           onkeydown: (e) => e.stopPropagation(), onkeyup: (e) => e.stopPropagation() });
@@ -763,7 +802,16 @@ export function mount(el, params, ctx) {
     playBar.querySelector(".rd-restart").addEventListener("click", () => plate && plate.restart());
     playBar.querySelector(".rd-speedsel").addEventListener("change", (e) => plate && plate.setSpeed(e.target.value));
     // the played part of the track follows the value (drawn by the wrapper, see .rd-scrubw)
-    const paintScrub = () => { const mx = Number(scrub.max) || 1; scrub.parentNode.style.setProperty("--p", String(Math.min(1, Math.max(0, Number(scrub.value) / mx)))); };
+    const paintScrub = () => {
+      const mx = Number(scrub.max) || 1;
+      scrub.parentNode.style.setProperty("--p", String(Math.min(1, Math.max(0, Number(scrub.value) / mx))));
+      // the same two numbers as the readout beside it, in words: "2.94 of 5.02 seconds"
+      const rep = plate && plate.getState().replay;
+      if (rep && rep.frames.length) {
+        const f = rep.frames[Math.min(Math.max(0, Number(scrub.value) || 0), rep.frames.length - 1)];
+        scrub.setAttribute("aria-valuetext", `${f.t.toFixed(2)} of ${rep.frames[rep.frames.length - 1].t.toFixed(2)} seconds`);
+      } else scrub.removeAttribute("aria-valuetext");
+    };
     scrub.addEventListener("input", () => { paintScrub(); plate && plate.seek(Number(scrub.value)); });
 
     function seg(label, items, onPick) {
@@ -1018,7 +1066,7 @@ export function mount(el, params, ctx) {
 
     // yaml
     const yamlPanel = $("#rd-p-yaml");
-    const yamlPre = h("pre", { class: "rd-yaml", tabindex: "0" });
+    const yamlPre = h("pre", { class: "rd-yaml", tabindex: "0", "aria-label": "design.yaml" });
     yamlPanel.append(h("div", { class: "rd-yaml-bar" }, h("span", { class: "dim", text: "design.yaml as the agent last wrote it" }), copyButton(() => yamlPre.textContent, "Copy")), yamlPre);
     function paintYaml() {
       const t = (R.design && R.design.yaml_text) || "";

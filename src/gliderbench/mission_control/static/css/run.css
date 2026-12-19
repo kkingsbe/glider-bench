@@ -16,9 +16,9 @@
 .rd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .rd .ico { flex: none; }
 
-.rd-state { padding: var(--s6) var(--s4); max-width: 64ch; }
-.rd-state h2 { font-size: var(--fs-m); }
-.rd-state p { margin: var(--s2) 0 0; }
+.rd-state { padding: var(--s6) var(--s4); max-width: 64ch; min-width: 0; }
+.rd-state h2 { font-size: var(--fs-m); overflow-wrap: anywhere; }
+.rd-state p { margin: var(--s2) 0 0; overflow-wrap: anywhere; }
 .rd-state-actions { display: flex; gap: var(--s2); margin-top: var(--s4); }
 .rd-state a.btn { text-decoration: none; }
 

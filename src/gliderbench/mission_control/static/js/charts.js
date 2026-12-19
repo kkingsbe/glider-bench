@@ -89,9 +89,18 @@ export function createProgression(host, { onSelect } = {}) {
   let data = { flights: [], score: null, reference: null, selected: null, budget: null };
   let w = 0, h = 0;
   let disposed = false;
+  let rove = null;   // flight index of the one Tab stop; null = follow the selection (else the first flight)
 
   function draw() {
     if (disposed) return;
+    // the chart is redrawn as a whole: keep keyboard focus on the same flight across it
+    const ae = document.activeElement;
+    const focusedI = ae && svg.contains(ae) && ae.dataset ? ae.dataset.i : undefined;
+    const refocus = () => {
+      if (focusedI === undefined) return;
+      const el = svg.querySelector(`.pg-hit[data-i="${focusedI}"]`);
+      if (el) el.focus({ preventScroll: true });
+    };
     w = Math.max(240, host.clientWidth);
     h = Math.max(150, host.clientHeight);
     svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
@@ -225,7 +234,8 @@ export function createProgression(host, { onSelect } = {}) {
       if (i % every === 0) out.push(`<text class="pg-xt" x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle">${i + 1}</text>`);
     }
 
-    // flights
+    // flights. One Tab stop for the chart: the flight chosen by the arrow keys, else the selected one, else the first.
+    const stop = flights.some((f) => f.index === rove) ? rove : flights.some((f) => f.index === selected) ? selected : flights[0].index;
     flights.forEach((f, i) => {
       const cx = sx(i), cy = sy(f.x_land_m);
       const sel = f.index === selected;
@@ -237,9 +247,10 @@ export function createProgression(host, { onSelect } = {}) {
       // flown numbers read --ink, the slots still to fly --ink-2 (both pass 4.5:1 in both themes)
       if (i % every === 0 || sel) out.push(`<text class="pg-xt pg-xt-f${sel ? " pg-xt-sel" : ""}" x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle">${f.index}</text>`);
       const title = `Test flight ${f.index}, ${String(f.wind).replace(/_/g, " ")}: landed ${f.x_land_m.toFixed(2)} m${brk ? `, break${f.break_component ? " at " + f.break_component : ""}` : ""}`;
-      out.push(`<circle class="pg-hit" data-i="${f.index}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="11" tabindex="0" role="button" aria-label="${esc(title + ". Replay this flight")}"><title>${esc(title)}</title></circle>`);
+      out.push(`<circle class="pg-hit" data-i="${f.index}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="11" tabindex="${f.index === stop ? 0 : -1}" role="button" aria-label="${esc(title + ". Replay this flight")}"><title>${esc(title)}</title></circle>`);
     });
     svg.innerHTML = out.join("");
+    refocus();
   }
 
   function onClick(e) {
@@ -247,10 +258,23 @@ export function createProgression(host, { onSelect } = {}) {
     if (t && onSelect) onSelect(Number(t.dataset.i));
   }
   function onKey(e) {
-    if ((e.key === "Enter" || e.key === " ") && e.target.classList && e.target.classList.contains("pg-hit")) {
+    if (!e.target.classList || !e.target.classList.contains("pg-hit") || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       if (onSelect) onSelect(Number(e.target.dataset.i));
+      return;
     }
+    // Left/Right step through the flights, Home/End jump to the ends; the other keys are not ours
+    const hits = [...svg.querySelectorAll(".pg-hit")];
+    const at = hits.indexOf(e.target);
+    const to = e.key === "ArrowRight" ? at + 1 : e.key === "ArrowLeft" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? hits.length - 1 : null;
+    if (to === null) return;
+    e.preventDefault();
+    const next = hits[Math.max(0, Math.min(hits.length - 1, to))];
+    if (!next || next === e.target) return;
+    for (const hit of hits) hit.setAttribute("tabindex", hit === next ? "0" : "-1");
+    rove = Number(next.dataset.i);
+    next.focus({ preventScroll: true });
   }
   svg.addEventListener("click", onClick);
   svg.addEventListener("keydown", onKey);
@@ -261,6 +285,7 @@ export function createProgression(host, { onSelect } = {}) {
 
   return {
     update(next) {
+      if (next.selected !== undefined && next.selected !== data.selected) rove = null;   // the Tab stop follows the selection
       data = { ...data, ...next };
       draw();
     },
