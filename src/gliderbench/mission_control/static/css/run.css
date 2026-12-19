@@ -276,17 +276,27 @@
 .rd-time { min-width: 108px; text-align: right; color: var(--ink-2); font-size: var(--fs-xs); }
 
 .rd-fstrip { flex: none; display: flex; align-items: center; gap: var(--s2); height: 38px; padding: 0 var(--s2); border-top: 1px solid var(--line); }
-.rd-fs-label { flex: none; color: var(--ink-2); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
-/* The label is pinned; the chips scroll in their own list, and the list rests on a whole chip (run.js restStrip; proximity snap does the same for a hand scroll).
-   Padding-left is 0 so a chip's offsetLeft is the scroll position that puts it on the list's left edge. A 1px rule marks the edge that has more chips beyond it. */
-.rd-fs-list { position: relative; flex: 1 1 0; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden;
-  scroll-snap-type: x proximity; border-left: 1px solid transparent; border-right: 1px solid transparent; padding: 0 2px 0 0; }
-.rd-fs-list[data-more~="start"] { border-left-color: var(--line-strong); }
-.rd-fs-list[data-more~="end"] { border-right-color: var(--line-strong); }
-.rd-chip { scroll-snap-align: start; flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 5px; color: var(--ink);
+.rd-fs-label { flex: none; display: flex; align-items: center; gap: var(--s2); color: var(--ink-2); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
+/* The break count after the label: the chips' mark and the count in the break colour; plain text, only present when something broke. */
+.rd-fs-brk { display: inline-flex; align-items: center; gap: 4px; color: var(--break-text); font-weight: 500; }
+/* The label is pinned; the chips scroll in their own list. Padding-left is 0 so a chip's offsetLeft is its scroll position (run.js restStrip).
+   Chips scrolled out of view are replaced at that edge by a cue cell (run.js paintStripEdges): an opaque, non-interactive cell over the edge with a chevron
+   and the number of hidden flights, ruled off from the chips by a 1px line; its content sits against the chips. A count only: never red, no break mark (the label says how many broke). scroll-padding keeps
+   a focused chip clear of the cue. Chips dense (.dense): the wind word is visually hidden (.rd-sr, set by run.js) and the rest is unchanged. */
+.rd-fs-wrap { position: relative; flex: 1 1 0; min-width: 0; align-self: stretch; --cue-w: 46px; }
+.rd-fs-list { position: relative; width: 100%; height: 100%; display: flex; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden; padding: 0 2px 0 0; scroll-padding-inline: var(--cue-w); }
+.rd-fs-cue { position: absolute; top: 0; bottom: 0; z-index: 1; box-sizing: border-box; display: flex; align-items: center; gap: 4px; overflow: hidden;
+  background: var(--ground); color: var(--ink-2); font: 500 var(--fs-xs)/1 var(--font-mono); white-space: nowrap; }
+.rd-fs-cue[hidden] { display: none; }
+.rd-fs-cue[data-side="start"] { left: 0; justify-content: flex-end; padding-right: 7px; border-right: 1px solid var(--line-strong); }
+.rd-fs-cue[data-side="end"] { right: 0; justify-content: flex-start; padding-left: 7px; border-left: 1px solid var(--line-strong); }
+.rd-fs-cue svg { flex: none; }
+.rd-chip { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 5px; color: var(--ink);
   background: none; border: 1px solid var(--line); border-radius: var(--r); font: 500 var(--fs-xs)/1 var(--font-mono); cursor: pointer; white-space: nowrap; }
 .rd-chip .dim { font-family: var(--font-ui); font-weight: 400; }
 .rd-chip:hover { background: var(--raised); }
+.rd .rd-chip:hover:not([aria-pressed="true"]):not(.brk) { border-color: var(--line-strong); }   /* hover: the same step as the other small controls (label to --ink, border one step stronger); break chips keep red, selected ones do not move */
+.rd .rd-chip:hover:not([aria-pressed="true"]) .dim { color: var(--ink); }
 .rd .rd-chip[aria-pressed="true"] { background: var(--raised); border-color: var(--ink); font-weight: 600; }
 .rd .rd-chip[aria-pressed="true"] b { font-weight: 600; }
 .rd-chip.brk:not([aria-pressed="true"]) { border-color: var(--break); }   /* selection always wins the border; the red text and the mark stay */
@@ -505,6 +515,9 @@ table.data.rd-sc-table th.n { font-family: var(--font-ui); }
   .rd .rd-chip[aria-pressed="true"] .wind-mark, .rd .rd-replay[aria-pressed="true"] .wind-mark { color: HighlightText; fill: HighlightText; }
   .rd .rd-replay .wind-mark, .rd-chip .wind-mark { fill: currentColor; }
   .break-mark path { stroke: CanvasText; }
+  .rd-fs-cue[data-side="start"] { border-right-color: CanvasText; }
+  .rd-fs-cue[data-side="end"] { border-left-color: CanvasText; }
+  .rd-fs-cue { color: CanvasText; }
   .rd-turn.is-flight-selected::before { background: Highlight; }
   /* status marks in the header: shape plus a system colour */
   .status svg [fill]:not([fill="none"]) { fill: CanvasText; }
