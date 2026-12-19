@@ -536,12 +536,21 @@ export function mount(el, params, ctx) {
         if (!rec.isFly || rec.btn) return;
         const f = flightsByOut.get(rec.outDir);
         if (!f) return;
-        const btn = h("button", { type: "button", class: "btn small rd-replay", "data-index": f.index, "aria-pressed": f.index === selectedFlight ? "true" : "false", title: `Replay test flight ${f.index} in 3D`,
-          html: `<span>Replay 3D</span><span class="num dim">${f.x_land_m.toFixed(1)} m</span>`,
+        const brk = !!f.structural_failure;
+        const dist = `${f.x_land_m.toFixed(1)} m`;
+        const btn = h("button", { type: "button", class: "btn small rd-replay" + (brk ? " brk" : ""), "data-index": f.index, "aria-pressed": f.index === selectedFlight ? "true" : "false", title: `Replay test flight ${f.index} in 3D`,
+          "aria-label": `Replay test flight ${f.index} in 3D, landed ${dist}${brk ? ", break" : ""}`,
+          html: `<span class="rd-rp-l">Replay #${f.index}</span>${brk ? `${breakMarkSVG(10)}<span class="rd-rp-b">break</span>` : ""}<b class="rd-rp-d num">${dist}</b>`,
           onclick: (e) => { e.preventDefault(); e.stopPropagation(); callbacks.onReplay(f.index); },
           onkeydown: (e) => e.stopPropagation(), onkeyup: (e) => e.stopPropagation() });
         rec.btn = btn;
         rec.right.prepend(btn);
+        markSelectedTurns();
+      }
+
+      // the turn that holds the selected flight's fly call gets a rule on its left edge
+      function markSelectedTurns() {
+        for (const rec of T.fly) rec.turnEl?.classList.toggle("is-flight-selected", !!rec.btn && Number(rec.btn.dataset.index) === selectedFlight);
       }
 
       // ---- message rendering
@@ -589,14 +598,15 @@ export function mount(el, params, ctx) {
           if (tc.id) { T.pending.add(tc.id); }
           body.append(rec.d);
           paintBadge(rec);
+          rec.turnEl = el;
           if (rec.isFly) { T.fly.push(rec); hasFly = true; attachReplay(rec); }
         }
         if (tcs.length) { el.classList.add("has-tools"); T.counts.tools++; }
         if (hasFly) { el.classList.add("has-fly"); T.counts.flights++; }
         if (!reasoning && !content && !tcs.length) body.append(h("div", { class: "dim", text: "Empty response." }));
         el.insertBefore(h("header", { class: "rd-turn-head" },
-          h("span", { class: "rd-turn-no", text: `Turn ${String(T.turns).padStart(2, "0")}` }),
-          h("span", { class: "dim num", text: tcs.length ? `${tcs.length} tool call${tcs.length > 1 ? "s" : ""}` : "response" })), body);
+          h("span", { class: "rd-turn-no", title: tcs.length ? `${tcs.length} tool call${tcs.length > 1 ? "s" : ""}` : "response", html: `<span class="rd-sr">Turn </span>${String(T.turns).padStart(2, "0")}` }),
+          h("span", { class: "dim num rd-sr", text: tcs.length ? `${tcs.length} tool call${tcs.length > 1 ? "s" : ""}` : "response" })), body);
         return el;
       }
 
@@ -691,6 +701,7 @@ export function mount(el, params, ctx) {
         setSelected(idx) {
           selectedFlight = idx;
           for (const rec of T.fly) if (rec.btn) rec.btn.setAttribute("aria-pressed", Number(rec.btn.dataset.index) === idx ? "true" : "false");
+          markSelectedTurns();
         },
         refreshPending() { for (const id of T.pending) { const rec = T.items.get(id); if (rec) { paintBadge(rec); if (rec.outPre && rec.out == null) rec.outPre.textContent = pendingText(); } } },
         count: () => T.n + T.queue.length,
