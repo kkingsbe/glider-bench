@@ -23,6 +23,8 @@
 .rd-back:hover { color: var(--ink); background: var(--raised); }
 .rd-id { margin: 0; flex: 0 1 auto; min-width: 14ch; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 500 var(--fs-m)/var(--lh) var(--font-mono); }
+/* A short id takes only its own width; a long one still keeps about 14 characters when squeezed. */
+@supports (min-width: calc-size(max-content, size)) { .rd-id { min-width: calc-size(max-content, min(size, 14ch)); } }
 .rd-status { flex: none; }
 /* who: the model leads; the endpoint is the first thing to give way */
 .rd-who { display: flex; flex: 0 1 auto; min-width: 12ch; overflow: hidden; white-space: pre; }
@@ -175,22 +177,25 @@
 .rd-feed:not([data-filter="all"]) .rd-livebox { display: none; }
 
 /* ------------------------------------------------------------------ viewport */
-.rd-viz { display: grid; grid-template-rows: var(--rd-view-h, 64%) 6px minmax(0, 1fr); min-width: 0; min-height: 0; }
+.rd-viz { display: grid; grid-template-rows: var(--rd-view-h, 64%) 6px minmax(0, 1fr); min-width: 0; min-height: 0; container: viz / inline-size; }
 .rd-split { position: relative; cursor: row-resize; touch-action: none; background: var(--ground); }
 .rd-split::after { content: ""; position: absolute; left: 50%; top: 2px; width: 32px; height: 2px; margin-left: -16px; border-radius: 1px; background: var(--line-strong); }
 .rd-split:hover::after, .rd-split.dragging::after, .rd-split:focus-visible::after { background: var(--ink-2); }
 .rd-split:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
 .rd-dock { border-top: 0 !important; }
-.rd-expand { flex: none; align-self: center; gap: 6px; margin-left: 6px; }
+.rd-expand { flex: none; margin-left: 4px; }
 .rd-work.is-expanded { grid-template-columns: minmax(0, 1fr); }
 .rd-work.is-expanded .rd-trace, .rd-work.is-expanded .rd-split, .rd-work.is-expanded .rd-dock { display: none; }
 .rd-work.is-expanded .rd-viz { grid-template-rows: minmax(0, 1fr); }
 .rd-view { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.rd-vbar { flex: none; display: flex; align-items: stretch; justify-content: space-between; gap: var(--s2); min-height: 36px; padding: 0 var(--s2) 0 4px;
-  border-bottom: 1px solid var(--line); overflow: hidden; }
+/* Tabs left, tools right, never over each other. The tools drop their words (below, by the column's own width), and only as a last resort scroll. */
+.rd-vbar { flex: none; display: flex; align-items: stretch; gap: var(--s2); min-height: 36px; padding: 0 var(--s2) 0 4px; border-bottom: 1px solid var(--line); }
 .rd-vbar .tabs { flex: none; }
-.rd-vctl { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
-.rd-vctl .btn { gap: 6px; }
+.rd-vtools { display: flex; align-items: center; flex: 1 1 0; min-width: 0; padding: 0 3px; overflow-x: auto; overflow-y: hidden; }
+.rd-vctl { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
+.rd-vbar .btn.small { height: 24px; min-width: 24px; }
+.rd-vbar .rd-tool { gap: 6px; }
+.rd-vbar .rd-seg .btn { gap: 0; }
 .rd-seg { display: inline-flex; }
 .rd-seg .btn { border-radius: 0; margin-left: -1px; }
 .rd-seg .btn:first-child { border-radius: var(--r) 0 0 var(--r); margin-left: 0; }
@@ -199,13 +204,17 @@
 
 .rd-stage { position: relative; flex: 1; min-height: 120px; background: var(--plate); }
 .rd-plate { position: absolute; inset: 0; }
-.rd-hud { position: absolute; left: var(--s3); top: var(--s3); min-width: 206px; max-width: 280px; padding: var(--s2) 10px; pointer-events: none;
-  background: var(--plate); border: 1px solid var(--line); border-radius: var(--r); font-size: var(--fs-xs); line-height: 17px; }
+/* HUD: as narrow as its content, 16px rows. On a small stage (data-compact, set from the stage's own size) only the .core rows stay. */
+.rd-hud { position: absolute; left: var(--s2); top: var(--s2); width: max-content; max-width: min(300px, calc(100% - 16px)); padding: 5px var(--s2); pointer-events: none;
+  background: var(--plate); border: 1px solid var(--line); border-radius: var(--r); font-size: var(--fs-xs); line-height: 16px; }
 .rd-hud dl { margin: 0; }
-.rd-hud-row { display: flex; justify-content: space-between; gap: var(--s3); }
+.rd-hud-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s2); min-height: 16px; }
 .rd-hud-row dt { color: var(--ink-2); white-space: nowrap; }
-.rd-hud-row dd { margin: 0; font: 400 var(--fs-xs)/17px var(--font-mono); text-align: right; display: inline-flex; align-items: center; gap: 5px; justify-content: flex-end; }
-.rd-hud-err { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); color: var(--break-text); }
+.rd-hud-row dd { margin: 0; max-width: 26ch; font: 400 var(--fs-xs)/16px var(--font-mono); text-align: right; display: inline-flex; align-items: center; gap: 5px; justify-content: flex-end; }
+.rd-hud-row dd.note { color: var(--ink-2); font-family: var(--font-ui); text-wrap: balance; }
+.rd-hud-err { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); color: var(--break-text); }
+.rd-hud[data-compact="1"] .rd-hud-row:not(.core) { display: none; }
+.rd-hud[data-compact="1"] .rd-hud-err { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .rd-stage-note { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: var(--s5); pointer-events: none; color: var(--ink-2); }
 
 .rd-play { flex: none; display: flex; align-items: center; gap: var(--s2); height: 36px; padding: 0 var(--s2); border-top: 1px solid var(--line); }
@@ -214,9 +223,14 @@
 .rd-scrub { flex: 1; min-width: 80px; }
 .rd-time { min-width: 108px; text-align: right; color: var(--ink-2); font-size: var(--fs-xs); }
 
-.rd-fstrip { position: relative; flex: none; display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 var(--s2); border-top: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; }
-.rd-fs-label { flex: none; color: var(--ink-2); font-size: var(--fs-xs); font-weight: 600; margin-right: 2px; white-space: nowrap; }
-.rd-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 var(--s2); color: var(--ink);
+.rd-fstrip { flex: none; display: flex; align-items: center; gap: var(--s2); height: 38px; padding: 0 var(--s2); border-top: 1px solid var(--line); }
+.rd-fs-label { flex: none; color: var(--ink-2); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
+/* The label is pinned; the chips scroll in their own list. A 1px rule marks the edge that has more chips beyond it. */
+.rd-fs-list { position: relative; flex: 1 1 0; min-width: 0; align-self: stretch; display: flex; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden;
+  border-left: 1px solid transparent; border-right: 1px solid transparent; padding: 0 2px; }
+.rd-fs-list[data-more~="start"] { border-left-color: var(--line); }
+.rd-fs-list[data-more~="end"] { border-right-color: var(--line); }
+.rd-chip { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 5px; color: var(--ink);
   background: none; border: 1px solid var(--line-strong); border-radius: var(--r); font: 500 var(--fs-xs)/1 var(--font-mono); cursor: pointer; white-space: nowrap; }
 .rd-chip .dim { font-family: var(--font-ui); font-weight: 400; }
 .rd-chip:hover { background: var(--raised); }
@@ -228,9 +242,8 @@
 
 /* ------------------------------------------------------------------ dock */
 .rd-dock { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-top: 1px solid var(--line); }
-.rd-dock-bar { flex: none; display: flex; align-items: stretch; justify-content: space-between; height: 36px; padding: 0 var(--s3) 0 4px; border-bottom: 1px solid var(--line); gap: var(--s2); }
-.rd-dock-bar .tabs { overflow: hidden; }
-.rd-dock-meta { align-self: center; font-size: var(--fs-xs); white-space: nowrap; }
+.rd-dock-bar { flex: none; display: flex; align-items: stretch; height: 36px; padding: 0 var(--s3) 0 4px; border-bottom: 1px solid var(--line); }
+.rd-dock-bar .tabs { flex: 0 1 auto; min-width: 0; position: relative; overflow-x: auto; overflow-y: hidden; }   /* never clipped: if the four tabs outgrow the bar they scroll */
 .rd-panel { flex: 1; min-height: 0; position: relative; }
 .rd-scroll { overflow: auto; padding: var(--s3); }
 #rd-p-progression { background: var(--plate); overflow: hidden; }
@@ -327,9 +340,17 @@
 }
 .rd-dock-bar .tabs > * { white-space: nowrap; }
 @media (max-width: 760px) {
-  .rd-expand span { display: none; }
-  .rd-vbar { overflow-x: auto; }
   .rd-bar { flex-wrap: wrap; }
   .rd-nums { flex-wrap: wrap; row-gap: var(--s2); }
-  .rd-dock-meta { display: none; }
 }
+/* The viewport bar adapts to the right column's own width (it also depends on the 980px single-column switch).
+   Order of giving up words: Reset view, Auto-rotate, Wind, Expand. The Chase/Orbit/Side/Top words go last: the tools scroll before that. */
+@container viz (max-width: 720px) { .rd-vbar[data-view="replay"] .rd-reset .rd-lbl { display: none; } }
+@container viz (max-width: 670px) { .rd-vbar[data-view="replay"] .rd-wind .rd-lbl { display: none; } }
+@container viz (max-width: 620px) { .rd-vbar[data-view="replay"] .rd-expand .rd-lbl { display: none; } }
+@container viz (max-width: 600px) { .rd-vbar[data-view="model"] .rd-reset .rd-lbl { display: none; } }
+@container viz (max-width: 540px) { .rd-vbar[data-view="model"] .rd-rotate .rd-lbl { display: none; } }
+@container viz (max-width: 500px) { .rd-vbar[data-view="model"] .rd-expand .rd-lbl { display: none; } }
+@container viz (max-width: 460px) { .rd-vbar[data-view="exposure"] .rd-reset .rd-lbl { display: none; } }
+@container viz (max-width: 400px) { .rd-vbar[data-view="exposure"] .rd-expand .rd-lbl { display: none; } }
+

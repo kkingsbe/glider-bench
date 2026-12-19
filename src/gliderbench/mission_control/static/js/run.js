@@ -212,18 +212,18 @@ export function mount(el, params, ctx) {
         </section>
         <section class="rd-viz" aria-label="Viewport and charts">
           <div class="rd-view">
-            <div class="rd-vbar"><div class="tabs rd-vtabs"></div><div class="rd-vctl"></div><button type="button" class="btn small quiet rd-expand" aria-pressed="false"></button></div>
+            <div class="rd-vbar"><div class="tabs rd-vtabs"></div><div class="rd-vtools"><div class="rd-vctl"></div><button type="button" class="btn small quiet rd-tool rd-expand" aria-pressed="false"></button></div></div>
             <div class="rd-stage">
               <div class="rd-plate"></div>
               <div class="rd-hud" aria-live="off"></div>
               <div class="rd-stage-note" hidden></div>
             </div>
             <div class="rd-play" hidden></div>
-            <div class="rd-fstrip" role="group" aria-label="Test flights"></div>
+            <div class="rd-fstrip" role="group" aria-label="Test flights"><span class="rd-fs-label"></span><div class="rd-fs-list" tabindex="-1"></div></div>
           </div>
           <div class="rd-split" role="separator" aria-orientation="horizontal" aria-label="Resize the 3D view against the charts" tabindex="0"></div>
           <div class="rd-dock">
-            <div class="rd-dock-bar"><div class="tabs rd-dtabs"></div><span class="rd-dock-meta num dim"></span></div>
+            <div class="rd-dock-bar"><div class="tabs rd-dtabs"></div></div>
             <div class="rd-panel" id="rd-p-progression" role="tabpanel"></div>
             <div class="rd-panel" id="rd-p-telemetry" role="tabpanel" hidden></div>
             <div class="rd-panel rd-scroll" id="rd-p-scorecard" role="tabpanel" hidden></div>
@@ -736,8 +736,11 @@ export function mount(el, params, ctx) {
     const hud = $(".rd-hud");
     const stageNote = $(".rd-stage-note");
     const vctl = $(".rd-vctl");
+    const vbar = $(".rd-vbar");
     const playBar = $(".rd-play");
     const fstrip = $(".rd-fstrip");
+    const fslabel = $(".rd-fs-label");
+    const fscroll = $(".rd-fs-list");
 
     // playback bar
     playBar.innerHTML = `
@@ -765,13 +768,16 @@ export function mount(el, params, ctx) {
       if (vctl.dataset.view !== view) {
         vctl.dataset.view = view;
         vctl.replaceChildren();
-        const reset = () => h("button", { type: "button", class: "btn small", html: `${ICONS.reset}<span>Reset view</span>`, onclick: () => plate && plate.resetView() });
+        // Tools give up their words as the column narrows (container query on .rd-viz); the name stays in aria-label and title.
+        const tool = (cls, text, icon, extra) => h("button", { type: "button", class: `btn small rd-tool ${cls}`, "aria-label": text, title: text, html: `${icon}<span class="rd-lbl">${text}</span>`, ...extra });
+        vbar.dataset.view = view;
+        const reset = () => tool("rd-reset", "Reset view", ICONS.reset, { onclick: () => plate && plate.resetView() });
         if (view === "model") {
-          vctl.append(h("button", { type: "button", class: "btn small", "data-k": "autorotate", "aria-pressed": "false", html: `${ICONS.rotate}<span>Auto-rotate</span>`, onclick: () => plate && plate.setAutoRotate(!plate.getState().autoRotate) }), reset());
+          vctl.append(tool("rd-rotate", "Auto-rotate", ICONS.rotate, { "data-k": "autorotate", "aria-pressed": "false", onclick: () => plate && plate.setAutoRotate(!plate.getState().autoRotate) }), reset());
         } else if (view === "replay") {
           vctl.append(
             seg("Camera", [["chase", "Chase"], ["orbit", "Orbit"], ["side", "Side"], ["top", "Top"]], (id) => plate && plate.setCamera(id)),
-            h("button", { type: "button", class: "btn small", "data-k": "wind", "aria-pressed": "false", html: `${ICONS.wind}<span>Wind</span>`, onclick: () => plate && plate.setWind(!plate.getState().wind) }),
+            tool("rd-wind", "Wind", ICONS.wind, { "data-k": "wind", "aria-pressed": "false", onclick: () => plate && plate.setWind(!plate.getState().wind) }),
             reset());
         } else vctl.append(reset());
       }
@@ -831,9 +837,17 @@ export function mount(el, params, ctx) {
     }
 
     // HUD
-    function hudRows(rows) {
-      return rows.map(([k, v, cls]) => `<div class="rd-hud-row"><dt>${esc(k)}</dt><dd class="${cls || ""}">${v}</dd></div>`).join("");
+    // `core` names the rows that stay when the stage is too small to spare the room (hud[data-compact]); omit it and every row is core.
+    function hudRows(rows, core) {
+      return rows.map(([k, v, cls]) => `<div class="rd-hud-row${!core || core.includes(k) ? " core" : ""}"><dt>${esc(k)}</dt><dd class="${cls || ""}">${v}</dd></div>`).join("");
     }
+    // Decided by the stage's own size, not the window's.
+    const stageEl = $(".rd-stage");
+    const hudFit = () => { hud.dataset.compact = stageEl.clientHeight < 420 || stageEl.clientWidth < 520 ? "1" : ""; };
+    const hudRO = new ResizeObserver(hudFit);
+    hudRO.observe(stageEl);
+    hudFit();
+    onCleanup(() => hudRO.disconnect());
     let hudSig = "";
     function paintHud() {
       const view = vtabs.current();
@@ -853,9 +867,9 @@ export function mount(el, params, ctx) {
           ["Roll / pitch / yaw", `${f.roll_deg.toFixed(0)}° / ${f.pitch_deg.toFixed(0)}° / ${f.yaw_deg.toFixed(0)}°`],
           ["Load / stress", `${f.load_factor_g.toFixed(2)} g / ${(f.peak_stress_ratio * 100).toFixed(0)}%`, stress],
           // Flights logged before airframes were recorded can only be shown with the current design.
-          ["Airframe", rep.airframe_source === "flight_record" ? "as flown" : "current design (not recorded for this flight)", rep.airframe_source === "flight_record" ? "" : "brk"],
+          ["Airframe", rep.airframe_source === "flight_record" ? "as flown" : "current design (not recorded for this flight)", rep.airframe_source === "flight_record" ? "" : "note"],
           ...(rep.termination && rep.termination !== "ground_contact" ? [["Ended", esc(String(rep.termination).replace(/_/g, " ")), "brk"]] : []),
-        ]);
+        ], ["Flight", "t", "Airspeed", "Ended"]);
       } else if (view === "exposure") {
         const sel = st && st.flightIndex != null ? R.flights.find((f) => f.index === st.flightIndex) : null;
         const ref = R.paths && R.paths.reference;
@@ -874,7 +888,7 @@ export function mount(el, params, ctx) {
           rows.push(["Peak stress", `${(sel.peak_stress_ratio * 100).toFixed(0)}%`]);
           rows.push(["Break", sel.structural_failure ? esc(String(sel.break_component || "yes").replace(/^surface:/, "").replace(/:/g, " ")) : "none", sel.structural_failure ? "brk" : ""]);
         }
-        html = hudRows(rows);
+        html = hudRows(rows, R.flights.length ? ["Best", "Playing", "Landed", "Reached", "Ended"] : null);
       } else {
         const d = R.design;
         if (!d || !d.exists) html = hudRows([["Design", "No design.yaml yet"]]);
@@ -889,7 +903,7 @@ export function mount(el, params, ctx) {
             ["Length", d.length_m != null ? `${d.length_m.toFixed(2)} m` : "—"],
             ["CG x", d.cg_m ? `${(d.cg_m[0] * 1000).toFixed(1)} mm` : "—"],
             ["Launch", d.launch ? `${d.launch.speed_mps.toFixed(1)} m/s @ ${d.launch.elevation_deg.toFixed(1)}°` : "—"],
-          ]) + errs;
+          ], ["Design", "Static check", "Mass"]) + errs;
         }
       }
       if (html !== hudSig) { hudSig = html; hud.innerHTML = `<dl>${html}</dl>`; }
@@ -901,14 +915,15 @@ export function mount(el, params, ctx) {
       const sig = JSON.stringify(R.flights.map((f) => [f.index, f.wind, f.x_land_m, f.structural_failure]));
       if (sig !== stripSig) {
         stripSig = sig;
-        fstrip.replaceChildren();
+        fscroll.replaceChildren();
         if (!R.flights.length) {
-          fstrip.append(h("span", { class: "rd-fs-label", text: "Test flights" }), h("span", { class: "dim", text: "None yet. Each one appears here when it lands." }));
+          fslabel.textContent = "Test flights";
+          fscroll.append(h("span", { class: "dim", text: "None yet. Each one appears here when it lands." }));
         } else {
-          fstrip.append(h("span", { class: "rd-fs-label", text: `Test flights ${R.flights.length}` }));
+          fslabel.textContent = `Test flights ${R.flights.length}`;
           for (const f of R.flights) {
             const brk = f.structural_failure;
-            fstrip.append(h("button", { type: "button", class: "rd-chip" + (brk ? " brk" : ""), "data-index": f.index, "aria-pressed": "false",
+            fscroll.append(h("button", { type: "button", class: "rd-chip" + (brk ? " brk" : ""), "data-index": f.index, "aria-pressed": "false",
               title: `Test flight ${f.index}, ${String(f.wind).replace(/_/g, " ")}, landed ${f.x_land_m.toFixed(2)} m${brk ? `, break${f.break_component ? " at " + f.break_component : ""}` : ""}. Replay it.`,
               html: `${windMarkSVG(f.wind, 10)}<span class="num">${f.index}</span><span class="dim">${esc(String(f.wind).replace(/_/g, " "))}</span><b class="num">${f.x_land_m.toFixed(1)}</b>${brk ? breakMarkSVG(10) + `<span class="rd-sr">break</span>` : ""}`,
               onclick: () => selectFlight(f.index) }));
@@ -917,33 +932,56 @@ export function mount(el, params, ctx) {
       }
       syncSelected();
     }
+    // A 1px rule at whichever edge of the chip list has more chips beyond it; nothing when they all fit.
+    function paintStripEdges() {
+      const max = fscroll.scrollWidth - fscroll.clientWidth;
+      const more = max > 1 ? [fscroll.scrollLeft > 1 ? "start" : "", fscroll.scrollLeft < max - 1 ? "end" : ""].filter(Boolean).join(" ") : "";
+      if (fscroll.dataset.more !== more) fscroll.dataset.more = more;
+    }
+    fscroll.addEventListener("scroll", paintStripEdges, { passive: true });
+    const stripRO = new ResizeObserver(paintStripEdges);
+    stripRO.observe(fscroll);
+    onCleanup(() => stripRO.disconnect());
     function syncSelected() {
       const idx = plate ? plate.getState().flightIndex : null;
-      for (const c of fstrip.querySelectorAll(".rd-chip")) {
+      for (const c of fscroll.querySelectorAll(".rd-chip")) {
         const on = Number(c.dataset.index) === idx;
         c.setAttribute("aria-pressed", on ? "true" : "false");
-        if (on && c._seen !== idx) {
-          const left = c.offsetLeft, right = left + c.offsetWidth;
-          if (left < fstrip.scrollLeft + 60) fstrip.scrollLeft = Math.max(0, left - 90);
-          else if (right > fstrip.scrollLeft + fstrip.clientWidth - 12) fstrip.scrollLeft = right - fstrip.clientWidth + 24;
+        if (!on) c._seen = null;
+        else if (c._seen !== idx) {
+          c._seen = idx;
+          // Only a list that overflows scrolls, and only as far as the selected chip needs.
+          if (fscroll.scrollWidth > fscroll.clientWidth + 1) {
+            const cb = c.getBoundingClientRect(), sb = fscroll.getBoundingClientRect();
+            if (cb.left < sb.left + 24) fscroll.scrollLeft += cb.left - sb.left - 48;
+            else if (cb.right > sb.right - 24) fscroll.scrollLeft += cb.right - sb.right + 48;
+          }
         }
       }
+      paintStripEdges();
       trace.setSelected(idx);
       progression.update({ selected: idx });
     }
 
     // ------------------------------------------------------------ dock
     const dock = (() => {
-      const meta = $(".rd-dock-meta");
-      const tabs = makeTablist($(".rd-dtabs"), [{ id: "progression", label: "Flight progression" }, { id: "telemetry", label: "Flight telemetry" }, { id: "scorecard", label: "Scorecard" }, { id: "yaml", label: "design.yaml" }],
+      const host = $(".rd-dtabs");
+      const tabs = makeTablist(host, [{ id: "progression", label: "Flight progression" }, { id: "telemetry", label: "Flight telemetry" }, { id: "scorecard", label: "Scorecard" }, { id: "yaml", label: "design.yaml" }],
         { label: "Dock", panelId: (id) => `rd-p-${id}`, onSelect: (id) => {
+          // If the four tabs ever outgrow the bar they scroll; the chosen one is kept in view.
+          const b = tabs.button(id);
+          if (b && host.scrollWidth > host.clientWidth + 1) {
+            const hb = host.getBoundingClientRect(), bb = b.getBoundingClientRect();
+            if (bb.left < hb.left) host.scrollLeft += bb.left - hb.left;
+            else if (bb.right > hb.right) host.scrollLeft += bb.right - hb.right;
+          }
           for (const p of root.querySelectorAll(".rd-panel")) p.hidden = p.id !== `rd-p-${id}`;
           if (id === "progression") progression.resize();
           if (id === "telemetry") tele.resize();
           if (id === "scorecard") drawLandingRule();
         } });
       tabs.select("progression", false, true);
-      return { tabs, meta };
+      return { tabs };
     })();
     const progression = createProgression($("#rd-p-progression"), { onSelect: (i) => selectFlight(i) });
     const tele = createTelemetry($("#rd-p-telemetry"), { onSeek: (i) => plate && plate.seek(i) });
@@ -1014,9 +1052,8 @@ export function mount(el, params, ctx) {
     }
     onCleanup(() => lrObserver && lrObserver.disconnect());
 
-    function paintDockMeta() {
-      dock.meta.textContent = `${R.flights.length} test flight${R.flights.length === 1 ? "" : "s"} · ${trace.count()} messages`;
-    }
+    // The dock bar no longer carries a flight/message tally (the header and the trace head already say both); callers stay.
+    function paintDockMeta() {}
 
     // ------------------------------------------------------------ data in
     function pushProgression() {
@@ -1209,7 +1246,8 @@ export function mount(el, params, ctx) {
       const paintExpand = () => {
         const on = work.classList.contains("is-expanded");
         btn.setAttribute("aria-pressed", on ? "true" : "false");
-        btn.innerHTML = `${on ? ICONS.collapse : ICONS.expand}<span>${on ? "Restore" : "Expand"}</span>`;
+        btn.innerHTML = `${on ? ICONS.collapse : ICONS.expand}<span class="rd-lbl">${on ? "Restore" : "Expand"}</span>`;
+        btn.setAttribute("aria-label", on ? "Restore" : "Expand");
         btn.title = on ? "Show the trace and charts again (F or Esc)" : "Give the whole page to the 3D view (F)";
       };
       const toggle = (force) => { work.classList.toggle("is-expanded", force); paintExpand(); requestAnimationFrame(apply); };
