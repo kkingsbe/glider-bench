@@ -342,7 +342,7 @@ export function mount(el, params, ctx) {
           if (sc != null) {
             lead = `<dl class="rd-lead"><dt>Primary score</dt><dd class="rd-fig">${fmtMetres(sc)}<span> m</span></dd>${ref ? `<dd class="rd-ref">${ref.name ? esc(ref.name) + " " : ""}${fmtMetres(ref.primary_score_m)} m</dd>` : ""}</dl>`;
           } else if (best) {
-            lead = `<div class="rd-lead"><dt>Best test flight</dt><dd class="rd-fig">${best.x_land_m.toFixed(1)}<span> m</span></dd><dd class="rd-ref">#${best.index} ${esc(String(best.wind).replace(/_/g, " "))}</dd></dl>`;
+            lead = `<dl class="rd-lead prov"><dt>Best test flight</dt><dd class="rd-fig">${best.x_land_m.toFixed(1)}<span> m</span></dd><dd class="rd-ref">#${best.index} ${esc(String(best.wind).replace(/_/g, " "))}</dd></dl>`;
           }
           numsEl.innerHTML = `
             <dl class="rd-prog">
@@ -555,9 +555,10 @@ export function mount(el, params, ctx) {
         if (!f) return;
         const brk = !!f.structural_failure;
         const dist = `${f.x_land_m.toFixed(1)} m`;
-        const btn = h("button", { type: "button", class: "btn small rd-replay" + (brk ? " brk" : ""), "data-index": f.index, "aria-pressed": f.index === selectedFlight ? "true" : "false", title: `Replay test flight ${f.index} in 3D`,
-          "aria-label": `Replay test flight ${f.index} in 3D, landed ${dist}${brk ? ", break" : ""}`,
-          html: `<span class="rd-rp-l">Replay #${f.index}</span>${brk ? `${breakMarkSVG(10)}<span class="rd-rp-b">break</span>` : ""}<b class="rd-rp-d num">${dist}</b>`,
+        const windWord = String(f.wind).replace(/_/g, " ");
+        const btn = h("button", { type: "button", class: "btn small rd-replay" + (brk ? " brk" : ""), "data-index": f.index, "aria-pressed": f.index === selectedFlight ? "true" : "false", title: `Replay test flight ${f.index} in 3D · ${windWord}`,
+          "aria-label": `Replay test flight ${f.index} in 3D, ${windWord}, landed ${dist}${brk ? ", break" : ""}`,
+          html: `<span class="rd-rp-l" data-t="Replay #${f.index}">Replay #${f.index}</span>${windMarkSVG(f.wind, 10)}${brk ? `${breakMarkSVG(10)}<span class="rd-rp-b">break</span>` : ""}<b class="rd-rp-d num">${dist}</b>`,
           onclick: (e) => { e.preventDefault(); e.stopPropagation(); callbacks.onReplay(f.index); },
           onkeydown: (e) => e.stopPropagation(), onkeyup: (e) => e.stopPropagation() });
         rec.btn = btn;
@@ -747,7 +748,7 @@ export function mount(el, params, ctx) {
       <button type="button" class="btn quiet rd-ico rd-playbtn" aria-label="Pause" title="Pause (space)"></button>
       <button type="button" class="btn quiet rd-ico rd-restart" aria-label="Restart flight" title="Restart">${ICONS.restart}</button>
       <label class="rd-speed"><span class="rd-sr">Playback speed</span><select class="select rd-speedsel" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
-      <input type="range" class="rd-scrub" min="0" max="1" step="1" value="0" aria-label="Flight timeline">
+      <span class="rd-scrubw"><input type="range" class="rd-scrub" min="0" max="1" step="1" value="0" aria-label="Flight timeline"></span>
       <span class="rd-time num"></span>`;
     const playBtn = playBar.querySelector(".rd-playbtn");
     const scrub = playBar.querySelector(".rd-scrub");
@@ -755,7 +756,9 @@ export function mount(el, params, ctx) {
     playBtn.addEventListener("click", () => plate && plate.toggle());
     playBar.querySelector(".rd-restart").addEventListener("click", () => plate && plate.restart());
     playBar.querySelector(".rd-speedsel").addEventListener("change", (e) => plate && plate.setSpeed(e.target.value));
-    scrub.addEventListener("input", () => plate && plate.seek(Number(scrub.value)));
+    // the played part of the track follows the value (drawn by the wrapper, see .rd-scrubw)
+    const paintScrub = () => { const mx = Number(scrub.max) || 1; scrub.parentNode.style.setProperty("--p", String(Math.min(1, Math.max(0, Number(scrub.value) / mx)))); };
+    scrub.addEventListener("input", () => { paintScrub(); plate && plate.seek(Number(scrub.value)); });
 
     function seg(label, items, onPick) {
       const g = h("div", { class: "rd-seg", role: "group", "aria-label": label });
@@ -795,6 +798,7 @@ export function mount(el, params, ctx) {
       playBtn.setAttribute("aria-label", st.playing ? "Pause" : "Play");
       playBtn.title = st.playing ? "Pause (space)" : "Play (space)";
       scrub.max = String(Math.max(0, (st.frameCount || 1) - 1));
+      paintScrub();
       paintStageNote();
     }
     function paintStageNote() {
@@ -939,25 +943,44 @@ export function mount(el, params, ctx) {
       if (fscroll.dataset.more !== more) fscroll.dataset.more = more;
     }
     fscroll.addEventListener("scroll", paintStripEdges, { passive: true });
-    const stripRO = new ResizeObserver(paintStripEdges);
+    // The strip rests on a whole chip: the left edge of the list is always the left edge of a chip (the right edge may cut one),
+    // and the selected chip is always completely visible. Chips are laid out from offset 0, so a chip's offsetLeft is the scrollLeft that aligns it.
+    // When the selected chip is the last one, no chip edge lies far enough right to show it whole inside the scroll range, so the list gets a tail of empty room.
+    function restStrip(force) {
+      const chips = fscroll.querySelectorAll(".rd-chip");
+      const cw = fscroll.clientWidth;
+      if (!chips.length || !cw) return;
+      const last = chips[chips.length - 1];
+      const contentW = last.offsetLeft + last.offsetWidth;
+      if (contentW <= cw + 1) { fscroll.style.paddingRight = ""; fscroll.scrollLeft = 0; return; }
+      const sel = fscroll.querySelector(`.rd-chip[aria-pressed="true"]`);
+      if (!sel) return;
+      const cur = fscroll.scrollLeft;
+      const aligned = [...chips].some((c) => Math.abs(c.offsetLeft - cur) <= 1);
+      if (sel && !force && aligned && sel.offsetLeft >= cur - 1 && sel.offsetLeft + sel.offsetWidth <= cur + cw + 1) return;   // already at rest on a whole chip with the selection in view
+      let target = 0;
+      if (sel) {
+        const need = sel.offsetLeft + sel.offsetWidth - cw;   // the smallest scrollLeft that shows the selected chip whole
+        const maxBase = contentW - cw;
+        const pick = [...chips].find((c) => c.offsetLeft >= need - 1 && c.offsetLeft <= sel.offsetLeft + 1);
+        target = pick ? pick.offsetLeft : Math.max(0, need);
+        fscroll.style.paddingRight = target > maxBase ? `${Math.ceil(target - maxBase)}px` : "";
+      }
+      fscroll.scrollLeft = target;
+    }
+    const stripRO = new ResizeObserver(() => { restStrip(false); paintStripEdges(); });
     stripRO.observe(fscroll);
     onCleanup(() => stripRO.disconnect());
     function syncSelected() {
       const idx = plate ? plate.getState().flightIndex : null;
+      let changed = false;
       for (const c of fscroll.querySelectorAll(".rd-chip")) {
         const on = Number(c.dataset.index) === idx;
         c.setAttribute("aria-pressed", on ? "true" : "false");
         if (!on) c._seen = null;
-        else if (c._seen !== idx) {
-          c._seen = idx;
-          // Only a list that overflows scrolls, and only as far as the selected chip needs.
-          if (fscroll.scrollWidth > fscroll.clientWidth + 1) {
-            const cb = c.getBoundingClientRect(), sb = fscroll.getBoundingClientRect();
-            if (cb.left < sb.left + 24) fscroll.scrollLeft += cb.left - sb.left - 48;
-            else if (cb.right > sb.right - 24) fscroll.scrollLeft += cb.right - sb.right + 48;
-          }
-        }
+        else if (c._seen !== idx) { c._seen = idx; changed = true; }
       }
+      if (changed) restStrip(false);
       paintStripEdges();
       trace.setSelected(idx);
       progression.update({ selected: idx });
@@ -1048,7 +1071,7 @@ export function mount(el, params, ctx) {
               <div class="rd-fig"><small>Break rate</small><b${sc.structural_failure_rate > 0 ? ' class="brk"' : ""}>${fmtPercent(sc.structural_failure_rate)}</b></div>
             </div>
             <div class="rd-lr" aria-hidden="false"></div>
-            <div class="rd-sc-links"><small>Replays of the best, median and worst seeds</small><div>${lk || '<span class="dim">None saved</span>'}</div></div>
+            <div class="rd-sc-links"><small>Replays of the best, median and worst seeds</small><div role="group" aria-label="Replays of the best, median and worst seeds">${lk || '<span class="dim">None saved</span>'}</div></div>
           </div>
           <div class="rd-sc-tw"><table class="data rd-sc-table"><thead><tr><th class="n">#</th><th>Seed</th><th>Regime</th><th class="n">Landing, m</th><th class="n c-drift">Drift y, m</th><th class="n">Flight time</th><th class="n">Peak stress</th><th>Break</th></tr></thead><tbody>${rows}</tbody></table></div>
         </div>`;
@@ -1184,7 +1207,7 @@ export function mount(el, params, ctx) {
       p.on("flight", (payload) => {
         tele.setFrames(payload.frames);
         tele.setCursor(p.getState().frameIdx);
-        scrub.value = "0";
+        scrub.value = "0"; paintScrub();
         paintStrip(); paintHud();
       });
       p.on("view", (v) => { vtabs.select(v, false, true); paintControls(); paintHud(); });
@@ -1197,7 +1220,7 @@ export function mount(el, params, ctx) {
       };
       p.onFrame((i, f) => {
         tele.setCursor(i);
-        scrub.value = String(i);
+        scrub.value = String(i); paintScrub();
         timeEl.textContent = timeFmt(p.getState());
         if (vtabs.current() === "replay") paintHud();
       });
