@@ -64,7 +64,18 @@ rid = run_dir.name
 def live(status, **kw):
     d = {"run_id": rid, "status": status, "phase": status, "pid": os.getpid(), "updated_at": time.time()}
     d.update(kw)
-    (run_dir / "live_state.json.w").write_text(json.dumps(d)); (run_dir / "live_state.json.w").replace(run_dir / "live_state.json")
+    tmp = run_dir / "live_state.json.w"
+    tmp.write_text(json.dumps(d))
+    # Like the real worker: Windows refuses the replace while Mission Control has the file open.
+    deadline = time.time() + 10
+    while True:
+        try:
+            tmp.replace(run_dir / "live_state.json")
+            break
+        except PermissionError:
+            if time.time() > deadline:
+                raise
+            time.sleep(0.02)
 def hb(): (run_dir / "heartbeat").write_text(str(time.time()))
 with order.open("a") as f: f.write("start " + rid + "\n")
 hb(); live("running")
