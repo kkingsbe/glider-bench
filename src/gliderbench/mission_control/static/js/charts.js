@@ -96,7 +96,26 @@ export function createProgression(host, { onSelect } = {}) {
     const CH = 6.6; // mono 11px advance
     const gutterW = lines.length ? Math.ceil(Math.max(...lines.map((l) => Math.max(l.a.length, l.b.length))) * CH) + 16 : 0;
     const gutter = lines.length > 0 && w - 58 - gutterW >= 520;
-    const pad = { l: 58, r: gutter ? gutterW : 22, t: 30, b: 24 };
+    // Narrow plot (no gutter): the two line labels leave the plot and go in the legend row, right-aligned, each after a 14px sample of its own line.
+    // Full names first; if the wind legend would touch them the reference drops its name ("ref 29.33 m"); if even that does not fit, the wind legend takes a second row.
+    const winds = [...new Set(flights.map((f) => f.wind))];
+    const hasBreak = flights.some((f) => f.structural_failure);
+    const windLegendW = winds.reduce((a, wd) => a + 22 + String(wd).length * CH, 0) + (hasBreak ? 16 + 5 * CH : 0);
+    let keyEntries = [], keyW = 0, wrapWind = false;
+    if (!gutter && lines.length) {
+      const refLine = lines.find((l) => l.cls === "pg-ref"), meanLine = lines.find((l) => l.cls === "pg-mean");
+      const build = (shortRef) => [
+        refLine && { cls: refLine.cls, text: `${shortRef ? "ref" : (data.referenceName || "reference")} ${refLine.v.toFixed(2)} m` },
+        meanLine && { cls: meanLine.cls, text: `held-out mean ${meanLine.v.toFixed(2)} m` },
+      ].filter(Boolean);
+      const widthOf = (es) => es.reduce((a, e) => a + 14 + 5 + e.text.length * CH, 0) + Math.max(0, es.length - 1) * 14;
+      const room = w - 22 - (58 + windLegendW + 16);
+      keyEntries = build(false);
+      if (widthOf(keyEntries) > room) keyEntries = build(true);
+      if (widthOf(keyEntries) > room) { wrapWind = true; keyEntries = build(false); }   // the wind legend takes row 2; row 1 is the key's alone, with the full name
+      keyW = widthOf(keyEntries);
+    }
+    const pad = { l: 58, r: gutter ? gutterW : 22, t: wrapWind ? 46 : 30, b: 24 };
     const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
     const budget = Number(data.budget) > 0 ? Math.floor(Number(data.budget)) : 0;
     const ys = flights.map((f) => f.x_land_m);
@@ -115,17 +134,23 @@ export function createProgression(host, { onSelect } = {}) {
 
     const out = [];
     // legend: wind shapes present, then break
-    const winds = [...new Set(flights.map((f) => f.wind))];
+    const wy = wrapWind ? 28 : 12;   // centre line of the wind legend row (a second row only when the narrow key cannot share the first)
     let lx = pad.l;
     out.push(`<g class="pg-legend">`);
     for (const wd of winds) {
-      out.push(`<g fill="currentColor">${windMarkInner(wd, lx + 5, 12, 3.6)}</g><text x="${lx + 14}" y="16">${esc(String(wd).replace(/_/g, " "))}</text>`);
+      out.push(`<g fill="currentColor">${windMarkInner(wd, lx + 5, wy, 3.6)}</g><text x="${lx + 14}" y="${wy + 4}">${esc(String(wd).replace(/_/g, " "))}</text>`);
       lx += 22 + String(wd).length * 6.6;
     }
-    if (flights.some((f) => f.structural_failure)) {
-      out.push(`<circle class="pg-ring" cx="${lx + 5}" cy="12" r="5.5"/><text x="${lx + 16}" y="16" class="brk">break</text>`);
+    if (hasBreak) {
+      out.push(`<circle class="pg-ring" cx="${lx + 5}" cy="${wy}" r="5.5"/><text x="${lx + 16}" y="${wy + 4}" class="brk">break</text>`);
     }
     out.push(`</g>`);
+    // narrow key: sample + label per line, right-aligned in the first legend row
+    let kx = w - pad.r - keyW;
+    for (const e of keyEntries) {
+      out.push(`<line class="${e.cls}" x1="${kx.toFixed(1)}" y1="12" x2="${(kx + 14).toFixed(1)}" y2="12"/><text class="pg-line-label ${e.cls}-t" x="${(kx + 19).toFixed(1)}" y="16">${esc(e.text)}</text>`);
+      kx += 14 + 5 + e.text.length * CH + 14;
+    }
     const selF = flights.findIndex((f) => f.index === selected);
     if (selF >= 0) {
       const bw = Math.min(slot, 40);
@@ -169,17 +194,10 @@ export function createProgression(host, { onSelect } = {}) {
         out.push(`<text class="pg-line-label ${ln.cls}-t" x="${plotR + 9}" y="${(py[k] + 11).toFixed(1)}">${esc(ln.b)}</text>`);
       });
     } else {
-      // narrow: label above its line at the left end, on a plate-coloured backing
-      let lastTy = null;
+      // narrow: the lines are named in the legend row above (the key), nothing is written over the data
       lines.forEach((ln, k) => {
         const y = ly[k];
         out.push(`<line class="${ln.cls}" x1="${pad.l - 4}" y1="${y.toFixed(1)}" x2="${plotR}" y2="${y.toFixed(1)}"/>`);
-        let ty = y - 5;
-        if (lastTy != null && Math.abs(ty - lastTy) < 15) ty = y + 15;
-        if (ty < pad.t + 9) ty = y + 15;
-        lastTy = ty;
-        out.push(`<rect style="fill:var(--plate);pointer-events:none" x="${pad.l + 1}" y="${(ty - 11).toFixed(1)}" width="${Math.ceil(ln.one.length * CH) + 8}" height="15"/>`);
-        out.push(`<text class="pg-line-label ${ln.cls}-t" style="pointer-events:none" x="${pad.l + 5}" y="${ty.toFixed(1)}">${esc(ln.one)}</text>`);
       });
     }
 
@@ -201,8 +219,8 @@ export function createProgression(host, { onSelect } = {}) {
       out.push(`<line class="pg-stem ${cls}" x1="${cx.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${cy.toFixed(1)}"/>`);
       out.push(`<g class="pg-mark ${cls}" fill="currentColor">${windMarkInner(f.wind, cx.toFixed(1), cy.toFixed(1), sel ? 5.4 : 4.4)}</g>`);
       if (brk) out.push(`<circle class="pg-ring" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="8"/>`);
-      // with a budget shown, flown numbers read one step brighter than the slots still to fly
-      if (i % every === 0 || sel) out.push(`<text class="pg-xt${sel ? " pg-xt-sel" : ""}"${budget && !sel ? ` style="fill:var(--ink-2)"` : ""} x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle">${f.index}</text>`);
+      // flown numbers read --ink, the slots still to fly --ink-2 (both pass 4.5:1 in both themes)
+      if (i % every === 0 || sel) out.push(`<text class="pg-xt pg-xt-f${sel ? " pg-xt-sel" : ""}" x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle">${f.index}</text>`);
       const title = `Test flight ${f.index}, ${String(f.wind).replace(/_/g, " ")}: landed ${f.x_land_m.toFixed(2)} m${brk ? `, break${f.break_component ? " at " + f.break_component : ""}` : ""}`;
       out.push(`<circle class="pg-hit" data-i="${f.index}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="11" tabindex="0" role="button" aria-label="${esc(title + ". Replay this flight")}"><title>${esc(title)}</title></circle>`);
     });
