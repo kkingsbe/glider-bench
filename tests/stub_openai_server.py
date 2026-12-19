@@ -9,6 +9,8 @@ Scripts:
   hang    never responds to chat completions
   fly     like submit, but flies three test flights (calm, light_breeze, gusty) before submitting;
           every reply waits `delay` s first so a live UI has something to watch
+  python  turn 1 run_python (reads design.yaml with numpy and yaml, writes sandbox_check.txt in the
+          workspace), then like submit: proves the analysis sandbox can see and write the workspace
 
 `studio=True` (or --studio) also answers the parts of Unsloth Studio's API that model configs use:
 POST /v1/load (recorded in `.loads`), saved per-model settings, chat presets, the VRAM budget,
@@ -47,11 +49,24 @@ def _tool_call(name: str, args: dict[str, Any], idx: int) -> dict[str, Any]:
     return {"id": f"call_stub_{idx}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
 
+SCRIPTS = ("submit", "slow", "hang", "fly", "python")
+
+# Run by the `python` script's run_python call: fails unless the sandbox has numpy and yaml and the
+# workspace mounted read-write.
+SANDBOX_CHECK_CODE = """import numpy, yaml
+with open("design.yaml") as f:
+    design = yaml.safe_load(f)
+with open("sandbox_check.txt", "w") as f:
+    f.write("ok %d keys\\n" % len(design))
+print("sandbox ok:", numpy.__version__, sorted(design)[:3])
+"""
+
+
 class StubServer:
     def __init__(
         self, script: str = "submit", port: int = 0, delay: float = 3.0, host: str = "127.0.0.1", studio: bool = False
     ) -> None:
-        if script not in ("submit", "slow", "hang", "fly"):
+        if script not in SCRIPTS:
             raise ValueError(f"unknown script {script!r}")
         self.script = script
         self.delay = delay
@@ -175,6 +190,12 @@ class StubServer:
 
     def _reply_for(self, req: dict[str, Any]) -> tuple[str, list[dict[str, Any]]]:
         turn = sum(1 for m in req.get("messages", []) if m.get("role") == "assistant") + 1
+        if self.script == "python":
+            if turn == 1:
+                return "", [_tool_call("run_python", {"code": SANDBOX_CHECK_CODE}, turn)]
+            if turn == 2:
+                return "", [_tool_call("run_soarsim", {"command": "submit", "args": ["design.yaml"]}, turn)]
+            return "Design submitted.", []
         if self.script == "submit":
             if turn == 1:
                 return "", [_tool_call("run_soarsim", {"command": "validate", "args": ["design.yaml"]}, turn)]
@@ -250,11 +271,12 @@ class StubServer:
 def main() -> None:
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--port", type=int, default=8899)
-    ap.add_argument("--script", choices=["submit", "slow", "hang", "fly"], default="submit")
+    ap.add_argument("--script", choices=SCRIPTS, default="submit")
+    ap.add_argument("--host", default="127.0.0.1", help="Bind address (0.0.0.0 to be reachable from containers).")
     ap.add_argument("--delay", type=float, default=3.0)
     ap.add_argument("--studio", action="store_true", help="Also answer Unsloth Studio's load and settings API.")
     args = ap.parse_args()
-    server = StubServer(script=args.script, port=args.port, delay=args.delay, studio=args.studio).start()
+    server = StubServer(script=args.script, port=args.port, delay=args.delay, host=args.host, studio=args.studio).start()
     print(f"Stub OpenAI server ({args.script}) at {server.base_url}", flush=True)
     try:
         while True:

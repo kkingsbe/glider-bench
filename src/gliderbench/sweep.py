@@ -210,7 +210,7 @@ def run_model_sweep(
             allow_python=cfg.allow_python,
             stream=not bool(merged.get("no_stream", False)),
             verbose=verbose,
-            python_sandbox=str(merged.get("python_sandbox", "auto")),
+            python_sandbox=str(merged.get("python_sandbox", os.environ.get("GLIDERBENCH_PYTHON_SANDBOX", "auto"))),
             efficiency=bool(merged.get("efficiency", True)),
             model_config=_model_config(merged),
         )

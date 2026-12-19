@@ -95,12 +95,16 @@ gliderbench ghost-race examples/classic_balsa.yaml examples/canard.yaml examples
 gliderbench sweep examples/sweep_roster.yaml --out ./sweep_runs --resume
 ```
 
-### Docker (Reproducible Cross-Platform Execution)
+### Docker Compose (Mission Control + sandboxed runs)
 ```bash
-docker build -t gliderbench .
-docker run --rm gliderbench eval examples/classic_balsa.yaml --out /tmp/eval_out
-docker run --rm -p 8770:8770 -v "$PWD/agent_runs:/app/agent_runs" gliderbench ui --host 0.0.0.0 --port 8770
+cp .env.example .env      # optional: port, file owner, model server URL
+docker compose up -d      # pulls a release image, or builds this checkout if none is published
+# Mission Control: http://localhost:8770/  (runs, endpoints and presets are kept in ./data)
+
+# The CLI runs in the same image:
+docker compose run --rm app eval /app/examples/classic_balsa.yaml --out /data/eval_out
 ```
+The app starts each `run_python` sandbox as a sibling container through the mounted Docker socket (pulling or building the sandbox image on first start), so every run uses the `docker` sandbox. A model server on this machine is reachable as `http://host.docker.internal:<port>/v1`; on Linux it must listen on more than `127.0.0.1`.
 
 ---
 
@@ -112,7 +116,7 @@ The agent works through five tools. Its files stay in the workspace; `run_soarsi
 
 | `--python-sandbox` | What it is | Use it for |
 | :--- | :--- | :--- |
-| `docker` | Container with no network, a read-only root, only the workspace mounted; image has Python, numpy and PyYAML. Build once with `gliderbench sandbox build`. | Results you publish. This is the isolation boundary. |
+| `docker` | Container with no network, a read-only root, only the workspace mounted; image has Python, numpy and PyYAML. Build once with `gliderbench sandbox build` (the compose stack does this for you). | Results you publish. This is the isolation boundary. |
 | `jail` | Local interpreter in isolated mode, scrubbed environment, and an audit hook that refuses imports beyond the standard library, numpy and yaml, any file access outside the workspace, processes, and network. | Development. It stops every ordinary route and reports attempts, but a CPython audit hook is not proof against a deliberate interpreter exploit. |
 | `auto` (default) | `docker` if the image is built, otherwise `jail`. | |
 

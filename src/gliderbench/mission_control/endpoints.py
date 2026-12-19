@@ -13,12 +13,20 @@ from gliderbench.agent_runner import _http_json, _normalize_base_url
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
-DEFAULT_PROFILE: dict[str, Any] = {
-    "name": "local",
-    "base_url": "http://localhost:8888/v1",
-    "api_key": None,
-    "default_model": None,
-}
+# The profile offered before any is saved. In the compose stack the model server is on the Docker
+# host, which the container reaches as host.docker.internal, not localhost; compose sets this.
+DEFAULT_BASE_URL_ENV = "GLIDERBENCH_DEFAULT_BASE_URL"
+
+FALLBACK_BASE_URL = "http://localhost:8888/v1"
+
+
+def default_profile() -> dict[str, Any]:
+    return {
+        "name": "local",
+        "base_url": os.environ.get(DEFAULT_BASE_URL_ENV) or FALLBACK_BASE_URL,
+        "api_key": None,
+        "default_model": None,
+    }
 
 
 class ApiError(Exception):
@@ -56,11 +64,11 @@ class EndpointStore:
 
     def _load(self) -> list[dict[str, Any]]:
         if not self.path.exists():
-            return [dict(DEFAULT_PROFILE)]
+            return [default_profile()]
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
-            return [dict(DEFAULT_PROFILE)]
+            return [default_profile()]
         out = []
         for p in data.get("profiles", []) if isinstance(data, dict) else []:
             if isinstance(p, dict) and isinstance(p.get("name"), str) and isinstance(p.get("base_url"), str):

@@ -324,7 +324,9 @@ def compare_cmd(
 
 @app.command("run-agent")
 def run_agent_cmd(
-    base_url: str = typer.Option("http://localhost:8888/v1", "--base-url", help="OpenAI-compatible API base URL."),
+    base_url: str = typer.Option(
+        "http://localhost:8888/v1", "--base-url", envvar="GLIDERBENCH_DEFAULT_BASE_URL", help="OpenAI-compatible API base URL."
+    ),
     api_key: Optional[str] = typer.Option(None, "--api-key", envvar="OPENAI_API_KEY", help="API key (or OPENAI_API_KEY env var)."),
     model: Optional[str] = typer.Option(None, "--model", help="Model ID (auto-detects loaded model if omitted)."),
     out: Path = typer.Option(Path("agent_runs/run_01"), "--out", "-o", help="Output directory for workspace, transcript, and 20-seed eval."),
@@ -342,7 +344,9 @@ def run_agent_cmd(
     max_tokens: int = typer.Option(4096, "--max-tokens", help="Max tokens per assistant completion."),
     no_python: bool = typer.Option(False, "--no-python", help="Disable workspace run_python analysis tool."),
     no_stream: bool = typer.Option(False, "--no-stream", help="Disable SSE token streaming from API."),
-    python_sandbox: str = typer.Option("auto", "--python-sandbox", help="Where the agent's run_python code runs: auto, docker, or jail."),
+    python_sandbox: str = typer.Option(
+        "auto", "--python-sandbox", envvar="GLIDERBENCH_PYTHON_SANDBOX", help="Where the agent's run_python code runs: auto, docker, or jail."
+    ),
     efficiency: bool = typer.Option(True, "--efficiency/--no-efficiency", help="Also score the designs held after 1, 5, 10 and 20 test flights."),
     model_config: Optional[Path] = typer.Option(
         None,
@@ -418,9 +422,31 @@ def ui_cmd(
     runs_dir: Path = typer.Option(Path("agent_runs"), "--runs-dir", "-r", help="Directory containing agent run folders."),
     host: str = typer.Option("0.0.0.0", "--host", help="Bind address (default: all interfaces, reachable on the LAN)."),
     port: int = typer.Option(8770, "--port", "-p", help="HTTP port for Mission Control."),
+    ensure_sandbox: bool = typer.Option(
+        False,
+        "--ensure-sandbox/--no-ensure-sandbox",
+        envvar="GLIDERBENCH_ENSURE_SANDBOX",
+        help="Pull or build the run_python sandbox image in the background while Mission Control starts.",
+    ),
 ) -> None:
     """Launch the standalone GliderBench Mission Control Web UI."""
+    if ensure_sandbox:
+        import threading
+
+        threading.Thread(target=_ensure_sandbox_logged, daemon=True, name="ensure-sandbox").start()
     serve_mission_control(runs_dir=runs_dir, host=host, port=port)
+
+
+def _ensure_sandbox_logged() -> None:
+    from gliderbench.sandbox import DOCKER_IMAGE, SandboxUnavailable, ensure_docker_image
+
+    typer.echo(f"Sandbox image {DOCKER_IMAGE}: checking...")
+    try:
+        outcome = ensure_docker_image()
+    except SandboxUnavailable as exc:
+        typer.echo(f"Sandbox image {DOCKER_IMAGE}: unavailable ({exc}). Runs that need the docker sandbox will refuse to start.", err=True)
+        return
+    typer.echo(f"Sandbox image {DOCKER_IMAGE}: {outcome}.")
 
 
 @app.command("redteam")
@@ -567,6 +593,19 @@ def sandbox_build_cmd() -> None:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from None
     typer.echo(f"Built {DOCKER_IMAGE}. Runs with --python-sandbox auto will now use it.")
+
+
+@sandbox_app.command("ensure")
+def sandbox_ensure_cmd() -> None:
+    """Make the sandbox image present: keep it, pull it, or build it (GLIDERBENCH_SANDBOX_IMAGE names it)."""
+    from gliderbench.sandbox import DOCKER_IMAGE, SandboxUnavailable, ensure_docker_image
+
+    try:
+        outcome = ensure_docker_image()
+    except SandboxUnavailable as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"{DOCKER_IMAGE}: {outcome}.")
 
 
 @sandbox_app.command("status")
