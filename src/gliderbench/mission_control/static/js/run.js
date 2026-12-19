@@ -622,7 +622,6 @@ export function mount(el, params, ctx) {
           const rec = T.items.get(msg.tool_call_id);
           T.pending.delete(msg.tool_call_id);
           if (rec) { setOutput(rec, String(msg.content ?? "")); return null; }
-          const o = { d: null };
           const el = h("article", { class: "rd-turn orphan has-tools" },
             h("header", { class: "rd-turn-head" }, h("span", { class: "rd-turn-no", text: "Tool result" }), h("span", { class: "dim mono", text: msg.name || "" })),
             h("div", { class: "rd-turn-body" }, preDetails({ cls: "it-tool", label: msg.name || "tool", preview: String(msg.content || "").split("\n")[0].slice(0, 120), text: String(msg.content ?? "") })));
@@ -934,6 +933,7 @@ export function mount(el, params, ctx) {
       const view = vtabs.current();
       const st = plate ? plate.getState() : null;
       let html = "";
+      let tail = "";   // static views only: markup that follows the <dl>
       let live = null;
       if (view !== "model" && !R.flights.length) {
         html = hudRows([["Test flights", "None yet"]]);
@@ -975,7 +975,8 @@ export function mount(el, params, ctx) {
         const d = R.design;
         if (!d || !d.exists) html = hudRows([["Design", "No design.yaml yet"]]);
         else {
-          const errs = !d.valid && d.errors && d.errors.length ? `<div class="rd-hud-err">${esc(d.errors.slice(0, 2).join("; "))}</div>` : "";
+          // the error text is a sibling of the <dl>, not a child of it (a bare div is not valid inside a dl)
+          tail = !d.valid && d.errors && d.errors.length ? `<div class="rd-hud-err">${esc(d.errors.slice(0, 2).join("; "))}</div>` : "";
           html = hudRows([
             ["Design", esc(d.name || "unnamed")],
             ["Static check", d.valid ? `${ICONS.pass} passed` : `${ICONS.fail} failed`, d.valid ? "ok" : "brk"],
@@ -985,11 +986,11 @@ export function mount(el, params, ctx) {
             ["Length", d.length_m != null ? `${d.length_m.toFixed(2)} m` : "—"],
             ["CG x", d.cg_m ? `${(d.cg_m[0] * 1000).toFixed(1)} mm` : "—"],
             ["Launch", d.launch ? `${d.launch.speed_mps.toFixed(1)} m/s @ ${d.launch.elevation_deg.toFixed(1)}°` : "—"],
-          ], ["Design", "Static check", "Mass"]) + errs;
+          ], ["Design", "Static check", "Mass"]);
         }
       }
       if (live) hudRender(live, ["Flight", "t", "Airspeed", "Ended"], "", true);
-      else if (html !== hudSig) { hudSig = html; hud.innerHTML = `<dl>${html}</dl>`; hudCells = []; }
+      else if (html + "\u0003" + tail !== hudSig) { hudSig = html + "\u0003" + tail; hud.innerHTML = `<dl>${html}</dl>${tail}`; hudCells = []; }
     }
 
     // flight strip
@@ -1155,7 +1156,7 @@ export function mount(el, params, ctx) {
               <div class="rd-fig"><small>Max</small><b>${fmtMetres(sc.max_distance_m)}<span> m</span></b></div>
               <div class="rd-fig"><small>Break rate</small><b${sc.structural_failure_rate > 0 ? ' class="brk"' : ""}>${fmtPercent(sc.structural_failure_rate)}</b></div>
             </div>
-            <div class="rd-lr" aria-hidden="false"></div>
+            <div class="rd-lr"></div>
             <div class="rd-sc-links"><small>Replays of the best, median and worst seeds</small><div role="group" aria-label="Replays of the best, median and worst seeds">${lk || '<span class="dim">None saved</span>'}</div></div>
           </div>
           <div class="rd-sc-tw"><table class="data rd-sc-table"><thead><tr><th class="n">#</th><th>Seed</th><th>Regime</th><th class="n">Landing, m</th><th class="n c-drift">Drift y, m</th><th class="n">Flight time</th><th class="n">Peak stress</th><th>Break</th></tr></thead><tbody>${rows}</tbody></table></div>
@@ -1166,9 +1167,6 @@ export function mount(el, params, ctx) {
       lrObserver.observe(lr);
     }
     onCleanup(() => lrObserver && lrObserver.disconnect());
-
-    // The dock bar no longer carries a flight/message tally (the header and the trace head already say both); callers stay.
-    function paintDockMeta() {}
 
     // ------------------------------------------------------------ data in
     function pushProgression() {
@@ -1230,7 +1228,6 @@ export function mount(el, params, ctx) {
       }
       pushProgression();
       paintScorecard();
-      paintDockMeta();
       header.update();
       paintHud();
     }
@@ -1270,7 +1267,7 @@ export function mount(el, params, ctx) {
     trace.callbacks.onReplay = (i) => selectFlight(i);
     trace.callbacks.onGap = () => {
       // we missed messages: take the full state once, rebuild once
-      api.state(runId).then((s) => { if (!disposed) { trace.reset(s.messages || []); paintDockMeta(); } }).catch(() => {});
+      api.state(runId).then((s) => { if (!disposed) { trace.reset(s.messages || []); } }).catch(() => {});
     };
 
     // ------------------------------------------------------------ first paint
@@ -1281,12 +1278,10 @@ export function mount(el, params, ctx) {
     paintStrip();
     paintYaml();
     paintScorecard();
-    paintDockMeta();
     paintControls();
     paintHud();
     flightsSig = JSON.stringify(R.flights.map((f) => [f.index, f.x_land_m, f.structural_failure, f.wind]));
     pushProgression();
-    if (!isLive() && trace.count()) { /* finished runs open at the top of the trace */ }
 
     // the 3D plate arrives when three.js has loaded; the rest of the page does not wait for it
     (async () => {
@@ -1426,7 +1421,6 @@ export function mount(el, params, ctx) {
       messages: (d) => {
         connEl.hidden = true;
         if (d.reset) trace.reset(d.messages || []); else trace.append(d.start, d.messages || []);
-        paintDockMeta();
       },
       error: () => { connEl.hidden = false; },
     });

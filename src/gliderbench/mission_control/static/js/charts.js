@@ -459,7 +459,7 @@ export function createTelemetry(host, { onSeek } = {}) {
     if (rb) {
       ctx.textAlign = "left";
       for (const v of tkb) {
-        ctx.fillStyle = ink3;
+        ctx.fillStyle = ink2;   // tick labels are text: --ink-2 in both themes (--ink-3 stays for the dashed series line)
         ctx.fillText(lab(v), px1 + 5, Math.round(syb(v)) + 0.5);
       }
     }
