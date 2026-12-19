@@ -1,0 +1,399 @@
+"""Sandboxed workspace provisioning and task prompt generation for GliderBench."""
+
+from __future__ import annotations
+
+import json
+import uuid
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Literal
+
+from gliderbench.config import DEFAULT_BUDGET_BY_MODE, RunConfig, resolve_run_config
+from gliderbench.seeds import TrackType
+
+ModeType = Literal["iterative", "sample_efficient", "one_shot"]
+
+__all__ = [
+    "DEFAULT_BUDGET_BY_MODE",
+    "ModeType",
+    "ProvisionedWorkspace",
+    "STARTER_DESIGN_YAML",
+    "generate_task_prompt",
+    "provision_workspace",
+]
+
+
+@dataclass(frozen=True)
+class ProvisionedWorkspace:
+    """Metadata and environment bindings for a provisioned agent workspace."""
+
+    workspace_id: str
+    workspace_dir: Path
+    ledger_path: Path
+    design_path: Path
+    readme_path: Path
+    mode: ModeType
+    flight_budget: int
+    prompt_text: str
+
+    def env_vars(self) -> dict[str, str]:
+        """Environment variables required when invoking `soarsim` in this workspace."""
+        return {"SOARSIM_LEDGER_PATH": str(self.ledger_path)}
+
+
+STARTER_DESIGN_YAML = """name: starter_glider
+description: Basic hand-launched built-up balsa starter glider
+booms:
+  - name: fuselage
+    start: [0.40, 0.0, 0.0]
+    end: [-0.65, 0.0, 0.0]
+    shape: solid_rect
+    material: balsa
+    width_m: 0.012
+    height_m: 0.018
+    is_primary: true
+
+surfaces:
+  - name: main_wing
+    parent: fuselage
+    parent_station: 0.36
+    symmetry: mirrored
+    incidence_deg: 2.0
+    sections:
+      - length_m: 0.0
+        dihedral_deg: 0.0
+        sweep_deg: 0.0
+        chord_m: 0.14
+        twist_deg: 0.0
+        airfoil:
+          naca4: "2410"
+      - length_m: 0.45
+        dihedral_deg: 4.0
+        sweep_deg: 2.0
+        chord_m: 0.11
+        twist_deg: -1.0
+        airfoil:
+          naca4: "2410"
+    structure:
+      spar_material: spruce
+      spar_shape: solid_rect
+      spar_x_frac: 0.30
+      spar_width_m: 0.004
+      spar_height_m: 0.006
+      rib_thickness_m: 0.002
+      rib_spacing_m: 0.06
+      le_width_m: 0.004
+      le_height_m: 0.004
+      te_width_m: 0.006
+      te_height_m: 0.002
+
+  - name: h_stab
+    parent: fuselage
+    parent_station: 0.96
+    symmetry: mirrored
+    incidence_deg: -0.2
+    sections:
+      - length_m: 0.0
+        dihedral_deg: 0.0
+        sweep_deg: 0.0
+        chord_m: 0.08
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0009"
+      - length_m: 0.16
+        dihedral_deg: 0.0
+        sweep_deg: 5.0
+        chord_m: 0.06
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0009"
+    structure:
+      spar_material: balsa
+      spar_shape: solid_rect
+      spar_x_frac: 0.30
+      spar_width_m: 0.003
+      spar_height_m: 0.0022
+      rib_thickness_m: 0.0015
+      rib_spacing_m: 0.055
+      le_width_m: 0.003
+      le_height_m: 0.003
+      te_width_m: 0.004
+      te_height_m: 0.0015
+
+  - name: v_fin
+    parent: fuselage
+    parent_station: 0.96
+    symmetry: single
+    incidence_deg: 0.0
+    sections:
+      - length_m: 0.0
+        dihedral_deg: 90.0
+        sweep_deg: 10.0
+        chord_m: 0.085
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0009"
+      - length_m: 0.11
+        dihedral_deg: 90.0
+        sweep_deg: 18.0
+        chord_m: 0.06
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0009"
+    structure:
+      spar_material: balsa
+      spar_shape: solid_rect
+      spar_x_frac: 0.30
+      spar_width_m: 0.003
+      spar_height_m: 0.0022
+      rib_thickness_m: 0.0015
+      rib_spacing_m: 0.055
+      le_width_m: 0.003
+      le_height_m: 0.003
+      te_width_m: 0.004
+      te_height_m: 0.0015
+
+ballast:
+  - name: nose_trim
+    mass_kg: 0.024
+    parent: fuselage
+    position_frac: 0.05
+
+launch:
+  elevation_deg: 0.0
+  speed_mps: 10.5
+"""
+
+
+def _build_readme(flight_budget: int, *, track: TrackType = "standard", noisy_sensors: bool = False) -> str:
+    profiles_list = "`calm`, `light_breeze`, `crosswind`, `gusty`, `thermal`, `storm`"
+    sensor_note = (
+        "\n- **Onboard Flight Logger Note:** Data comes from a lightweight MEMS IMU + baro + GPS + pitot logger with realistic sensor noise/bias; direct aerodynamic vanes (`alpha_deg`, `beta_deg`) are not fitted and appear blank in `telemetry.csv`."
+        if noisy_sensors
+        else ""
+    )
+    if flight_budget > 0:
+        budget_section = f"""## Virtual Test Field (`soarsim fly`)
+
+You have **{flight_budget} test-field flight credits** available for this design session.
+
+Run a simulated test flight under one of the standard field wind conditions ({profiles_list}):
+
+```bash
+soarsim fly design.yaml --wind calm --out runs/run_01
+```
+
+Each test flight writes two files into the output directory:
+- `telemetry.csv`: 50 Hz onboard flight-logger time series (`t, x, y, z, vx, vy, vz, roll_deg, pitch_deg, yaw_deg, p_dps, q_dps, r_dps, airspeed, alpha_deg, beta_deg, load_factor_g, peak_stress_ratio`).
+- `events.json`: Physical hardware and contact log (launch record, any structural break event with component and stress ratio, and how the flight ended: `ground_contact` coordinates, or a `time_limit` record with the last position if the logger stopped while the glider was still airborne).{sensor_note}
+"""
+    else:
+        budget_section = """## Virtual Test Field (`soarsim fly`)
+
+Test-field flight credits are disabled for this session (`0` flights allocated). Rely on static verification (`soarsim validate`) and first-principles aerodynamic and structural analysis to finalize your design.
+"""
+
+    return f"""# SoarSim Built-Up Balsa Glider Engineering Workspace
+
+Design a hand-launched, built-up balsa glider in `design.yaml` to achieve maximum downrange flight distance (`+x`) across calm and windy outdoor flying conditions.
+
+## Physical Rules & Coordinate System
+
+- **Bounding envelope:** Total wingspan `<= 1.5 m`, total length `<= 1.5 m`.
+- **Body coordinates (FRD):** `+x` forward (nose), `+y` starboard (right wing), `+z` down (belly; upward dihedral is `-z`).
+- **Inertial field coordinates:** `+x` downrange, `+y` lateral left, `+z` altitude above ground (`z = 0`).
+- **Release conditions:** Hand-launched at `z0 = 1.8 m` along heading `0 deg` (`+x`), with zero initial aerodynamic angle of attack relative to the inertial launch vector.
+- **Throw speed limit:** `v_max(m) = sqrt(2 * 24.0 / (0.12 + m))` where `m` is total glider mass in kg.
+- **Materials:**
+  - `balsa`: `rho = 160 kg/m^3`, `E = 3.4 GPa`, `sigma_y = 20 MPa`
+  - `spruce`: `rho = 450 kg/m^3`, `E = 10.0 GPa`, `sigma_y = 65 MPa`
+  - `carbon`: `rho = 1550 kg/m^3`, `E = 120.0 GPa`, `sigma_y = 600 MPa`
+  - `foamboard` (5 mm paper-faced): `rho = 115 kg/m^3`, `E = 0.35 GPa`, `sigma_y = 3.5 MPa`
+  - `pla`: `rho = 1240 kg/m^3`, `E = 3.2 GPa`, `sigma_y = 50 MPa`
+  - `lw_pla` (foaming lightweight PLA): `rho = 620 kg/m^3`, `E = 1.4 GPa`, `sigma_y = 20 MPa`
+  - Covering film (`balsa_rib`): `25 g/m^2` per side (`max_rib_spacing = 0.12 m`)
+  - Lead ballast: `rho = 11,340 kg/m^3`
+- **Construction Classes (`construction` field in `design.yaml`):**
+  - `balsa_rib` (default): built-up ribs + LE/TE + spar + film covering (`roughness_cd_factor = 1.00`)
+  - `foamboard`: 5 mm foamboard sheet (`foam_layers: 1` or `2` for KFm) + optional spar (`roughness_cd_factor = 1.12`; airfoils must be >= 5 mm thick)
+  - `printed_pla`: thin-walled 3D-printed shell (`shell_material: lw_pla|pla`, `shell_wall_thickness_m >= 0.0004 m`) + printed internal ribs + optional spar (`roughness_cd_factor = 1.04`)
+- **Streamlined Fuselage Pods (`pods` list, optional):** Hollow prolate ellipsoid pods mounted on a boom (`length_m`, `max_diameter_m`, `wall_thickness_m`, `material`), modeled with exact shell inertia and Hoerner wetted-area friction drag.
+
+## CLI Reference
+
+- **Static Verification (unlimited):**
+  ```bash
+  soarsim validate design.yaml
+  ```
+  Checks envelope limits, structural connectivity, internal spar fit inside airfoil thickness, airfoil geometry validity, mass, center of gravity, moments of inertia, and launch speed limit.
+
+{budget_section}
+- **Finalize Submission:**
+  ```bash
+  soarsim submit design.yaml
+  ```
+  Validates and locks your final `design.yaml` entry.
+"""
+
+
+def generate_task_prompt(
+    workspace_dir: str | Path,
+    flight_budget: int = 20,
+    mode: ModeType | None = None,
+    *,
+    track: TrackType = "standard",
+    noisy_sensors: bool = False,
+) -> str:
+    """Generate a realistic engineering task prompt for an agent inside the workspace.
+
+    Whether the prompt offers test flights depends on ``flight_budget`` alone, and the same
+    value is what the ledger enforces, so the prompt and the ledger cannot disagree.
+    """
+    resolved_mode: ModeType = mode or ("iterative" if flight_budget > 0 else "one_shot")  # type: ignore[assignment]
+    # Refuses a mode and budget that contradict each other (e.g. one_shot with flights).
+    resolve_run_config(mode=resolved_mode, flight_budget=flight_budget, track=track, noisy_sensors=noisy_sensors)
+    ws = Path(workspace_dir)
+
+    if track == "thermal":
+        env_desc = (
+            "a convective soaring field with light-to-moderate winds and localized thermal updrafts/downdrafts—rewarding "
+            "low sink rate, gentle stability, and efficient soaring without structural failure."
+        )
+        profile_hint = "`calm`, `light_breeze`, `crosswind`, `gusty`, `thermal`"
+    elif track == "storm":
+        env_desc = (
+            "a windy, stormy field with strong headwinds (5.5-8.5 m/s), sharp vertical wind shear, and heavy turbulence—"
+            "rewarding high wind penetration, strong spars, and low-drag stability without blowing backwards or snapping."
+        )
+        profile_hint = "`calm`, `light_breeze`, `crosswind`, `gusty`, `storm`"
+    else:
+        env_desc = (
+            "a range of realistic outdoor wind conditions—from calm air to crosswinds and gusty turbulence—without structural failure."
+        )
+        profile_hint = "`calm`, `light_breeze`, `crosswind`, `gusty`"
+
+    sensor_clause = (
+        " Note: the onboard MEMS/baro/GPS/pitot logger produces noisy sensor readings and has no direct alpha/beta vanes."
+        if noisy_sensors
+        else ""
+    )
+
+    if flight_budget > 0:
+        flight_instr = (
+            f"You have a budget of {flight_budget} virtual test flights via "
+            "`soarsim fly design.yaml --wind <profile> --out <dir>` "
+            f"(available profiles: {profile_hint}). "
+            "Each flight logs raw 50 Hz sensor data to `telemetry.csv` and physical contact/break events to `events.json`."
+            f"{sensor_clause} "
+            "Use your test flights judiciously to diagnose trim, stability, structural margins, and wind handling before locking your design."
+        )
+    else:
+        flight_instr = (
+            "No virtual test flights are available in this session (`fly` is disabled). "
+            "Use `soarsim validate design.yaml` (unlimited) to inspect mass, CG, inertia, internal spar fit, and throw-speed limits, "
+            "and engineer the aerodynamics, static margin, dihedral stability, and structural sizing from first principles."
+        )
+
+    return (
+        f"You are working in `{ws}` on a hand-launched glider design task.\n\n"
+        f"Your objective is to design a glider and launch specification in `design.yaml` that flies as far downrange (`+x`) as possible across {env_desc}\n\n"
+        "Read `README.md` and inspect the starter `design.yaml` in your workspace. "
+        "You may use `soarsim validate design.yaml` at any time to verify buildability, mass, CG, inertia tensor, and `v_max`. "
+        f"{flight_instr}\n\n"
+        "When you are satisfied with your final glider, run `soarsim submit design.yaml` to lock your final entry."
+    )
+
+
+def provision_workspace(
+    workspace_dir: str | Path,
+    *,
+    mode: ModeType = "iterative",
+    flight_budget: int | None = None,
+    track: TrackType = "standard",
+    noisy_sensors: bool = False,
+    ledger_dir: str | Path | None = None,
+    starter_yaml: str | Path | None = None,
+    overwrite: bool = False,
+    config: RunConfig | None = None,
+) -> ProvisionedWorkspace:
+    """Provision an isolated agent workspace and externalized budget ledger.
+
+    The mode, budget, track and sensor settings are resolved by ``resolve_run_config`` (or
+    taken from ``config`` when the caller already resolved them): a contradictory combination,
+    such as a one-shot workspace with flight credits, raises ``ConfigError`` before any file
+    is written.
+    """
+    if config is None:
+        config = resolve_run_config(mode=mode, flight_budget=flight_budget, track=track, noisy_sensors=noisy_sensors)
+    mode = config.mode  # type: ignore[assignment]
+    track = config.track  # type: ignore[assignment]
+    noisy_sensors = config.noisy_sensors
+    budget = config.flight_budget
+
+    ws = Path(workspace_dir).resolve()
+    ws.mkdir(parents=True, exist_ok=True)
+
+    ws_id = uuid.uuid4().hex[:12]
+
+    if ledger_dir is None:
+        ext_dir = ws.parent / ".soarsim_ledgers"
+    else:
+        ext_dir = Path(ledger_dir).resolve()
+
+    # Safety check: ensure ledger lives strictly outside the agent workspace
+    try:
+        ext_dir.relative_to(ws)
+    except ValueError:
+        pass
+    else:
+        raise ValueError(
+            f"ledger_dir ({ext_dir}) must lie outside workspace_dir ({ws})"
+        )
+
+    ext_dir.mkdir(parents=True, exist_ok=True)
+    ledger_path = ext_dir / f"ledger_{ws.name}_{ws_id}.json"
+
+    ledger_data = {
+        "workspace_id": ws_id,
+        "workspace_dir": str(ws),
+        "mode": mode,
+        "track": track,
+        "noisy_sensors": bool(noisy_sensors),
+        "flight_budget": budget,
+        "flights_used": 0,
+        "runs": [],
+        "submitted": False,
+        "submission_path": None,
+    }
+    ledger_path.write_text(json.dumps(ledger_data, indent=2), encoding="utf-8")
+
+    readme_path = ws / "README.md"
+    if overwrite or not readme_path.exists():
+        readme_path.write_text(_build_readme(budget, track=track, noisy_sensors=noisy_sensors), encoding="utf-8")
+
+    design_path = ws / "design.yaml"
+    if overwrite or not design_path.exists():
+        if starter_yaml is not None:
+            p = Path(starter_yaml)
+            if p.exists() and p.is_file():
+                design_text = p.read_text(encoding="utf-8")
+            else:
+                design_text = str(starter_yaml)
+        else:
+            design_text = STARTER_DESIGN_YAML
+        design_path.write_text(design_text, encoding="utf-8")
+
+    prompt_text = generate_task_prompt(
+        ws, flight_budget=budget, mode=mode, track=track, noisy_sensors=noisy_sensors
+    )
+
+    return ProvisionedWorkspace(
+        workspace_id=ws_id,
+        workspace_dir=ws,
+        ledger_path=ledger_path,
+        design_path=design_path,
+        readme_path=readme_path,
+        mode=mode,
+        flight_budget=budget,
+        prompt_text=prompt_text,
+    )

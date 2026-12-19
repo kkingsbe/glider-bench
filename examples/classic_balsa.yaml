@@ -1,0 +1,128 @@
+name: classic_balsa
+description: Well-trimmed polyhedral built-up balsa thermal/distance glider
+booms:
+  - name: fuselage
+    start: [0.42, 0.0, 0.0]
+    end: [-0.66, 0.0, 0.0]
+    shape: hollow_circle
+    material: carbon
+    width_m: 0.010
+    wall_thickness_m: 0.001
+    is_primary: true
+
+surfaces:
+  - name: main_wing
+    parent: fuselage
+    parent_station: 0.36
+    symmetry: mirrored
+    incidence_deg: 1.5
+    sections:
+      - length_m: 0.0
+        dihedral_deg: 0.0
+        sweep_deg: 0.0
+        chord_m: 0.165
+        twist_deg: 0.0
+        airfoil:
+          naca4: "2410"
+      - length_m: 0.38
+        dihedral_deg: 2.5
+        sweep_deg: 2.0
+        chord_m: 0.145
+        twist_deg: -0.5
+        airfoil:
+          naca4: "2410"
+      - length_m: 0.32
+        dihedral_deg: 11.0
+        sweep_deg: 6.0
+        chord_m: 0.095
+        twist_deg: -1.5
+        airfoil:
+          naca4: "2410"
+    structure:
+      spar_material: carbon
+      spar_shape: solid_rect
+      spar_x_frac: 0.30
+      spar_width_m: 0.004
+      spar_height_m: 0.006
+      rib_thickness_m: 0.002
+      rib_spacing_m: 0.06
+      le_width_m: 0.004
+      le_height_m: 0.004
+      te_width_m: 0.006
+      te_height_m: 0.002
+
+  - name: h_stab
+    parent: fuselage
+    parent_station: 0.96
+    symmetry: mirrored
+    incidence_deg: -0.2
+    sections:
+      - length_m: 0.0
+        dihedral_deg: 0.0
+        sweep_deg: 0.0
+        chord_m: 0.085
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0008"
+      - length_m: 0.19
+        dihedral_deg: 0.0
+        sweep_deg: 6.0
+        chord_m: 0.060
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0008"
+    structure:
+      spar_material: spruce
+      spar_shape: solid_rect
+      spar_x_frac: 0.30
+      spar_width_m: 0.003
+      spar_height_m: 0.003
+      rib_thickness_m: 0.0015
+      rib_spacing_m: 0.06
+      le_width_m: 0.003
+      le_height_m: 0.003
+      te_width_m: 0.005
+      te_height_m: 0.0015
+
+  - name: v_fin
+    parent: fuselage
+    parent_station: 0.96
+    symmetry: single
+    incidence_deg: 0.0
+    sections:
+      - length_m: 0.0
+        dihedral_deg: 90.0
+        sweep_deg: 10.0
+        chord_m: 0.090
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0008"
+      - length_m: 0.13
+        dihedral_deg: 90.0
+        sweep_deg: 18.0
+        chord_m: 0.055
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0008"
+    structure:
+      spar_material: spruce
+      spar_shape: solid_rect
+      spar_x_frac: 0.30
+      spar_width_m: 0.003
+      spar_height_m: 0.003
+      rib_thickness_m: 0.0015
+      rib_spacing_m: 0.06
+      le_width_m: 0.003
+      le_height_m: 0.003
+      te_width_m: 0.005
+      te_height_m: 0.0015
+
+ballast:
+  - name: nose_trim
+    mass_kg: 0.030
+    parent: fuselage
+    position_frac: 0.04
+
+launch:
+  elevation_deg: -1.0
+  speed_mps: 11.5

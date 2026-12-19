@@ -1,0 +1,25 @@
+# Example multi-model batch sweep roster for `gliderbench sweep`
+defaults:
+  mode: iterative
+  budget: 20
+  track: standard
+  split: val
+  max_turns: 100
+  temperature: 0.6
+  # Independent runs per model. One run cannot show run-to-run variation; use 5 or more
+  # for a ranking you publish. Runs are saved as <name>__r01, <name>__r02, ...
+  repeats: 5
+  # Where the agent's run_python code runs: auto (docker if `gliderbench sandbox build`
+  # was run, otherwise jail), docker, or jail.
+  python_sandbox: auto
+
+models:
+  - name: qwen4_35b_a3b
+    base_url: http://localhost:8888/v1
+    api_key_env: UNSLOTH_API_KEY
+    model: unsloth/Qwen4-35B-A3B-GGUF
+
+  - name: lfm2_5_24b_a2b
+    base_url: http://localhost:8888/v1
+    api_key_env: UNSLOTH_API_KEY
+    model: unsloth/LFM2.5-24B-A2B-GGUF

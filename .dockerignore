@@ -1,0 +1,16 @@
+.git
+.evaluator
+.venv
+__pycache__
+*.pyc
+.pytest_cache
+.pytest_tmp*
+agent_runs
+calibration_out
+compare_out
+dashboard_out
+eval_out
+replays
+sweep_runs
+ws_*
+.soarsim_ledgers

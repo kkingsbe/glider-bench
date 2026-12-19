@@ -1,0 +1,859 @@
+"""Mission Control server: derived status, run creation, queue, stop, endpoints, SSE, static."""
+
+from __future__ import annotations
+
+import http.client
+import http.server
+import json
+import socket
+import sys
+import threading
+import time
+from pathlib import Path
+
+import pytest
+
+from gliderbench.mission_control import create_mission_control_server
+from gliderbench.mission_control.runs import derive_status, list_runs, list_runs_with_queue
+
+NOW = 1_000_000.0
+
+
+# ---------------------------------------------------------------------------
+# helpers
+# ---------------------------------------------------------------------------
+
+def wjson(path: Path, data) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.write_text(json.dumps(data), encoding="utf-8")
+
+
+def make_run(root: Path, name: str, *, live=None, heartbeat_age=None, run_json=None, summary=None, transcript=None) -> Path:
+    d = root / name
+    d.mkdir(parents=True, exist_ok=True)
+    if live is not None:
+        wjson(d / "live_state.json", live)
+    if heartbeat_age is not None:
+        (d / "heartbeat").write_text(str(time.time() - heartbeat_age), encoding="utf-8")
+    if run_json is not None:
+        wjson(d / "run.json", run_json)
+    if summary is not None:
+        wjson(d / "run_summary.json", summary)
+    if transcript is not None:
+        wjson(d / "transcript.json", transcript)
+    return d
+
+
+def wait_for(pred, timeout=20.0, interval=0.05, what="condition"):
+    end = time.time() + timeout
+    while time.time() < end:
+        val = pred()
+        if val:
+            return val
+        time.sleep(interval)
+    raise AssertionError(f"timed out waiting for {what}")
+
+
+# Fake workers (small python programs written to tmp_path) -------------------
+
+OK_WORKER = r"""
+import json, os, sys, time
+from pathlib import Path
+run_dir = Path(sys.argv[1]); work = float(sys.argv[2]); order = Path(sys.argv[3])
+rid = run_dir.name
+def live(status, **kw):
+    d = {"run_id": rid, "status": status, "phase": status, "pid": os.getpid(), "updated_at": time.time()}
+    d.update(kw)
+    (run_dir / "live_state.json.w").write_text(json.dumps(d)); (run_dir / "live_state.json.w").replace(run_dir / "live_state.json")
+def hb(): (run_dir / "heartbeat").write_text(str(time.time()))
+with order.open("a") as f: f.write("start " + rid + "\n")
+hb(); live("running")
+end = time.time() + work
+while time.time() < end:
+    hb(); time.sleep(0.05)
+with order.open("a") as f: f.write("end " + rid + "\n")
+live("completed")
+"""
+
+KEY_WORKER = r"""
+import json, os, sys, time
+from pathlib import Path
+run_dir = Path(sys.argv[1])
+(run_dir / "key.txt").write_text(os.environ.get("OPENAI_API_KEY", "NONE"))
+(run_dir / "argv.txt").write_text(" ".join(sys.argv))
+print("worker log line, key not printed")
+(run_dir / "heartbeat").write_text(str(time.time()))
+(run_dir / "live_state.json").write_text(json.dumps({"run_id": run_dir.name, "status": "completed", "phase": "completed", "updated_at": time.time()}))
+"""
+
+CRASH_WORKER = r"""
+import sys
+for i in range(1, 31):
+    print("log line", i)
+sys.exit(1)
+"""
+
+
+@pytest.fixture
+def scripts(tmp_path):
+    out = {}
+    for name, src in (("ok", OK_WORKER), ("key", KEY_WORKER), ("crash", CRASH_WORKER)):
+        p = tmp_path / f"{name}_worker.py"
+        p.write_text(src, encoding="utf-8")
+        out[name] = p
+    return out
+
+
+class Env:
+    def __init__(self, tmp_path: Path, scripts: dict[str, Path]):
+        self.tmp = tmp_path
+        self.runs = tmp_path / "runs"
+        self.order = tmp_path / "order.log"
+        self.scripts = scripts
+        self.script = "ok"
+        self.work = 0.3
+        self.server = None
+        self.thread = None
+
+    def factory(self, run_dir: Path, run_json: dict) -> list[str]:
+        if self.script == "ok":
+            return [sys.executable, str(self.scripts["ok"]), str(run_dir), str(self.work), str(self.order)]
+        return [sys.executable, str(self.scripts[self.script]), str(run_dir)]
+
+    def start(self, scheduler: bool = False):
+        self.server = create_mission_control_server(
+            self.runs, "127.0.0.1", 0, start_scheduler=False, command_factory=self.factory,
+            endpoints_path=self.tmp / "endpoints.json",
+        )
+        self.launcher = self.server.launcher
+        self.launcher.interval = 0.1
+        if scheduler:
+            self.launcher.start()
+        self.thread = threading.Thread(target=self.server.serve_forever, kwargs={"poll_interval": 0.05}, daemon=True)
+        self.thread.start()
+        self.port = self.server.server_address[1]
+        return self
+
+    def stop(self):
+        if self.server is not None:
+            self.server.shutdown()
+            self.server.server_close()
+
+    # http ---------------------------------------------------------------
+    def req(self, method, path, body=None, *, ctype="application/json", host=None, origin=None, raw=None):
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=15)
+        try:
+            conn.putrequest(method, path, skip_host=True)
+            conn.putheader("Host", host or f"127.0.0.1:{self.port}")
+            if origin:
+                conn.putheader("Origin", origin)
+            data = raw if raw is not None else (json.dumps(body).encode() if body is not None else b"")
+            if method == "POST" and ctype:
+                conn.putheader("Content-Type", ctype)
+            conn.putheader("Content-Length", str(len(data)))
+            conn.endheaders(data)
+            resp = conn.getresponse()
+            payload = resp.read()
+            try:
+                parsed = json.loads(payload)
+            except ValueError:
+                parsed = payload
+            return resp.status, parsed
+        finally:
+            conn.close()
+
+    def post(self, path, body=None, **kw):
+        if "raw" in kw:
+            return self.req("POST", path, None, **kw)
+        return self.req("POST", path, {} if body is None else body, **kw)
+
+    def get(self, path, **kw):
+        return self.req("GET", path, **kw)
+
+    def add_endpoint(self, name="ep1", base_url="http://127.0.0.1:9/v1", **extra):
+        st, _ = self.post("/api/endpoints", {"name": name, "base_url": base_url, **extra})
+        assert st == 200
+        return name
+
+    def status_of(self, run_id):
+        return derive_status(self.runs / run_id)
+
+
+@pytest.fixture
+def env(tmp_path, scripts):
+    e = Env(tmp_path, scripts)
+    yield e
+    e.stop()
+
+
+# ---------------------------------------------------------------------------
+# derived status
+# ---------------------------------------------------------------------------
+
+def _hb(d: Path, age: float) -> None:
+    (d / "heartbeat").write_text(str(NOW - age), encoding="utf-8")
+
+
+@pytest.mark.parametrize("status", ["completed", "failed", "stopped"])
+def test_status_terminal_wins_over_heartbeat(tmp_path, status):
+    d = make_run(tmp_path, "r", live={"status": status, "updated_at": NOW})
+    assert derive_status(d, NOW) == status
+    _hb(d, 500)  # a stale heartbeat does not matter for terminal states
+    assert derive_status(d, NOW) == status
+
+
+@pytest.mark.parametrize("status", ["starting", "running"])
+def test_status_fresh_heartbeat_keeps_live_status(tmp_path, status):
+    d = make_run(tmp_path, "r", live={"status": status, "updated_at": NOW - 1000})
+    _hb(d, 14)
+    assert derive_status(d, NOW) == status
+
+
+def test_status_stale_heartbeat_is_interrupted(tmp_path):
+    d = make_run(tmp_path, "r", live={"status": "running", "updated_at": NOW - 1})
+    _hb(d, 16)
+    assert derive_status(d, NOW) == "interrupted"
+
+
+def test_status_no_heartbeat_grace_then_interrupted(tmp_path):
+    d = make_run(tmp_path, "r", live={"status": "starting", "updated_at": NOW - 59})
+    assert derive_status(d, NOW) == "starting"
+    d2 = make_run(tmp_path, "r2", live={"status": "running", "updated_at": NOW - 61})
+    assert derive_status(d2, NOW) == "interrupted"
+    # started_at from run.json is used when live_state has no updated_at
+    d3 = make_run(tmp_path, "r3", live={"status": "starting"}, run_json={"started_at": NOW - 10})
+    assert derive_status(d3, NOW) == "starting"
+    d4 = make_run(tmp_path, "r4", live={"status": "starting"}, run_json={"started_at": NOW - 100})
+    assert derive_status(d4, NOW) == "interrupted"
+
+
+def test_status_queued_only_run_json(tmp_path):
+    d = make_run(tmp_path, "q", run_json={"run_id": "q", "queued_at": NOW})
+    assert derive_status(d, NOW) == "queued"
+
+
+def test_status_legacy_rules(tmp_path):
+    # run_summary.json exists -> completed (even with a stale non-terminal phase)
+    d = make_run(tmp_path, "a", live={"phase": "idle", "updated_at": NOW - 9999}, summary={"model": "m"})
+    assert derive_status(d, NOW) == "completed"
+    # no live_state at all, only a summary
+    assert derive_status(make_run(tmp_path, "b", summary={}, transcript=[]), NOW) == "completed"
+    # phase == completed without summary
+    d = make_run(tmp_path, "c", live={"phase": "completed", "updated_at": NOW - 9999})
+    assert derive_status(d, NOW) == "completed"
+    # heartbeat-less, old -> interrupted ; recent -> running
+    d = make_run(tmp_path, "d", live={"phase": "thinking", "updated_at": NOW - 16})
+    assert derive_status(d, NOW) == "interrupted"
+    d = make_run(tmp_path, "e", live={"phase": "thinking", "updated_at": NOW - 5})
+    assert derive_status(d, NOW) == "running"
+    # run.json + transcript but no live_state is a legacy run, not queued
+    d = make_run(tmp_path, "f", run_json={"run_id": "f"}, transcript=[{"role": "user"}])
+    assert derive_status(d, NOW) != "queued"
+
+
+def test_list_runs_filters_and_legacy(tmp_path):
+    make_run(tmp_path, "_trash", live={"status": "running"})
+    make_run(tmp_path, ".soarsim_ledgers", live={"status": "running"})
+    (tmp_path / "plain_dir").mkdir()
+    make_run(tmp_path, "queued_one", run_json={"run_id": "queued_one", "queued_at": 5.0, "source": "ui", "params": {"model": "m1"}})
+    legacy = make_run(tmp_path, "legacy", summary={"model": "old", "turns_used": 3}, transcript=[{"role": "user", "content": "x"}])
+    (legacy / "workspace").mkdir()
+    runs, queue = list_runs_with_queue(tmp_path)
+    ids = {r["run_id"]: r for r in runs}
+    assert set(ids) == {"queued_one", "legacy"}
+    assert ids["legacy"]["status"] == "completed" and ids["legacy"]["can_stop"] is False
+    assert ids["queued_one"]["status"] == "queued" and ids["queued_one"]["can_stop"] is True
+    assert queue == {"active": None, "queued": ["queued_one"]}
+    assert [r["run_id"] for r in list_runs(tmp_path)] == [r["run_id"] for r in runs]
+
+
+def test_list_runs_sort_order(tmp_path):
+    make_run(tmp_path, "done_old", live={"status": "completed", "updated_at": 100.0})
+    make_run(tmp_path, "done_new", live={"status": "completed", "updated_at": 200.0})
+    make_run(tmp_path, "q2", run_json={"queued_at": 20.0})
+    make_run(tmp_path, "q1", run_json={"queued_at": 10.0})
+    make_run(tmp_path, "act", live={"status": "running", "updated_at": time.time()}, heartbeat_age=1)
+    runs, queue = list_runs_with_queue(tmp_path)
+    assert [r["run_id"] for r in runs] == ["act", "q1", "q2", "done_new", "done_old"]
+    assert queue == {"active": "act", "queued": ["q1", "q2"]}
+
+
+# ---------------------------------------------------------------------------
+# POST /api/runs
+# ---------------------------------------------------------------------------
+
+def test_create_run_writes_run_json_and_queues(env):
+    env.start()
+    env.add_endpoint("ep1", "http://127.0.0.1:9", api_key="sk-secret-123")
+    st, body = env.post("/api/runs", {"endpoint": "ep1", "name": "my_run", "mode": "one_shot", "budget": 0,
+                                       "max_turns": 7, "temperature": 0.2, "max_tokens": 512,
+                                       "allow_python": False, "stream": False, "models": ["org/Some-Model"]})
+    assert st == 201 and body == {"run_ids": ["my_run"]}
+    rj = json.loads((env.runs / "my_run" / "run.json").read_text())
+    assert rj["run_id"] == "my_run" and rj["source"] == "ui" and rj["batch_id"] is None
+    assert rj["started_at"] is None and rj["pid"] is None and isinstance(rj["queued_at"], float)
+    assert rj["params"] == {
+        "endpoint": "ep1", "base_url": "http://127.0.0.1:9/v1", "model": "org/Some-Model", "mode": "one_shot",
+        "budget": 0, "max_turns": 7, "temperature": 0.2, "max_tokens": 512, "allow_python": False, "stream": False,
+    }
+    assert "sk-secret-123" not in json.dumps(rj)
+    assert env.status_of("my_run") == "queued"
+    st, listing = env.get("/api/runs")
+    assert listing["queue"] == {"active": None, "queued": ["my_run"]}
+    assert listing["runs"][0]["endpoint"] == "ep1" and listing["runs"][0]["source"] == "ui"
+
+
+def test_create_run_defaults(env):
+    env.start()
+    st, body = env.post("/api/runs", {"endpoint": "local"})
+    assert st == 201 and body == {"run_ids": ["auto_iter_01"]}
+    params = json.loads((env.runs / "auto_iter_01" / "run.json").read_text())["params"]
+    assert params["model"] is None and params["mode"] == "iterative" and params["budget"] is None
+    assert params["max_turns"] == 100 and params["temperature"] == 0.6 and params["max_tokens"] == 4096
+    assert params["allow_python"] is True and params["stream"] is True
+    assert env.post("/api/runs", {"endpoint": "local", "mode": "one_shot"})[1] == {"run_ids": ["auto_oneshot_01"]}
+    assert env.post("/api/runs", {"endpoint": "local"})[1] == {"run_ids": ["auto_iter_02"]}
+
+
+def test_auto_naming_models_times_repeats(env):
+    env.start()
+    (env.runs / "b_iter_01").mkdir(parents=True)  # existing name is skipped
+    st, body = env.post("/api/runs", {"endpoint": "local", "models": ["org/Model-A.gguf", "b"], "repeats": 2})
+    assert st == 201
+    assert body["run_ids"] == ["model_a_gguf_iter_01", "model_a_gguf_iter_02", "b_iter_02", "b_iter_03"]
+    rjs = [json.loads((env.runs / r / "run.json").read_text()) for r in body["run_ids"]]
+    assert len({r["batch_id"] for r in rjs}) == 1 and rjs[0]["batch_id"].startswith("batch_")
+    assert [r["queued_at"] for r in rjs] == sorted(r["queued_at"] for r in rjs)
+    assert [r["params"]["model"] for r in rjs] == ["org/Model-A.gguf"] * 2 + ["b"] * 2
+
+
+def test_model_slug_is_capped(env):
+    env.start()
+    st, body = env.post("/api/runs", {"endpoint": "local", "models": ["x/" + "A" * 80]})
+    assert body["run_ids"] == ["a" * 40 + "_iter_01"]
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"mode": "weird"}, {"budget": 201}, {"budget": -1}, {"budget": 1.5}, {"max_turns": 0}, {"max_turns": 501},
+        {"temperature": 2.5}, {"temperature": -0.1}, {"max_tokens": 255}, {"max_tokens": 70000},
+        {"repeats": 0}, {"repeats": 21}, {"endpoint": None}, {"endpoint": "nope"}, {"name": "../evil"},
+        {"name": "_hidden"}, {"models": "m"}, {"models": [1]}, {"allow_python": "yes"}, {"stream": 1},
+        {"name": "two", "models": ["a", "b"]}, {"name": "two", "repeats": 2}, {"max_turns": True},
+    ],
+)
+def test_create_run_validation_400(env, patch):
+    env.start()
+    body = {"endpoint": "local", **patch}
+    st, resp = env.post("/api/runs", body)
+    assert st == 400 and "error" in resp
+    assert not env.runs.exists() or not [d for d in env.runs.iterdir() if d.is_dir()]
+
+
+def test_create_run_bad_body(env):
+    env.start()
+    assert env.post("/api/runs", raw=b"{not json")[0] == 400
+    assert env.post("/api/runs", [1, 2])[0] == 400
+
+
+def test_create_run_name_collision_409(env):
+    env.start()
+    assert env.post("/api/runs", {"endpoint": "local", "name": "dup"})[0] == 201
+    st, resp = env.post("/api/runs", {"endpoint": "local", "name": "dup"})
+    assert st == 409 and "dup" in resp["error"]
+
+
+def test_api_key_goes_to_child_env_only(env, monkeypatch):
+    monkeypatch.setenv("OPENAI_API_KEY", "ambient-key")
+    env.script = "key"
+    env.start()
+    env.add_endpoint("keyed", "http://127.0.0.1:9/v1", api_key="sk-secret-123")
+    env.add_endpoint("nokey", "http://127.0.0.1:9/v1")
+    ids = env.post("/api/runs", {"endpoint": "keyed", "name": "withkey"})[1]["run_ids"]
+    ids += env.post("/api/runs", {"endpoint": "nokey", "name": "nokey_run"})[1]["run_ids"]
+
+    for rid in ids:
+        assert env.launcher.tick() == rid
+        wait_for(lambda rid=rid: env.status_of(rid) == "completed", what=f"{rid} completed")
+        wait_for(lambda rid=rid: (env.runs / rid / "argv.txt").exists())
+    assert (env.runs / "withkey" / "key.txt").read_text() == "sk-secret-123"
+    assert (env.runs / "nokey_run" / "key.txt").read_text() == "NONE"  # ambient key removed
+    for rid in ids:
+        for f in ("run.json", "run.log", "argv.txt", "live_state.json"):
+            assert "sk-secret-123" not in (env.runs / rid / f).read_text()
+    assert "worker log line" in (env.runs / "withkey" / "run.log").read_text()
+
+
+def test_default_command_matches_contract(tmp_path):
+    from gliderbench.mission_control.launcher import default_command
+
+    rj = {"params": {"base_url": "http://h/v1", "model": "m", "mode": "iterative", "budget": 5, "max_turns": 9,
+                     "temperature": 0.5, "max_tokens": 600, "allow_python": False, "stream": False}}
+    cmd = default_command(tmp_path, rj)
+    assert cmd[1:5] == ["-m", "gliderbench.runner", "run-agent", "--out"]
+    assert cmd[5] == str(tmp_path.resolve())
+    assert cmd[cmd.index("--model") + 1] == "m" and cmd[cmd.index("--budget") + 1] == "5"
+    assert "--no-python" in cmd and "--no-stream" in cmd
+    rj["params"].update(model=None, budget=None, allow_python=True, stream=True)
+    cmd = default_command(tmp_path, rj)
+    assert "--model" not in cmd and "--budget" not in cmd and "--no-python" not in cmd and "--no-stream" not in cmd
+
+
+# ---------------------------------------------------------------------------
+# POST guard
+# ---------------------------------------------------------------------------
+
+def test_post_guard(env):
+    env.start()
+    body = {"endpoint": "local", "name": "g1"}
+    assert env.post("/api/runs", body, ctype="text/plain")[0] == 415
+    assert env.post("/api/runs", body, ctype=None)[0] == 415
+    assert env.post("/api/runs", body, origin="http://evil.example")[0] == 403
+    assert env.post("/api/runs", body, origin="null")[0] == 403
+    assert env.post("/api/runs", body, host="evil.example")[0] == 403
+    assert env.post("/api/runs", body, host="evil.example", origin="http://evil.example")[0] == 403
+    assert env.req("DELETE", "/api/endpoints/local", host="evil.example")[0] == 403
+    assert not (env.runs / "g1").exists()
+    # same-origin and "application/json; charset=utf-8" pass
+    ok_origin = f"http://127.0.0.1:{env.port}"
+    assert env.post("/api/runs", body, origin=ok_origin, ctype="application/json; charset=utf-8")[0] == 201
+    assert env.post("/api/runs", {"endpoint": "local", "name": "g2"}, host=f"localhost:{env.port}",
+                    origin=f"http://localhost:{env.port}")[0] == 201
+
+
+# ---------------------------------------------------------------------------
+# queue / scheduler
+# ---------------------------------------------------------------------------
+
+def test_queue_runs_one_at_a_time_in_order(env):
+    env.work = 0.4
+    env.start(scheduler=True)
+    ids = env.post("/api/runs", {"endpoint": "local", "models": ["a", "b", "c"]})[1]["run_ids"]
+    assert ids == ["a_iter_01", "b_iter_01", "c_iter_01"]
+    wait_for(lambda: all(env.status_of(i) == "completed" for i in ids), timeout=40, what="all runs complete")
+    assert env.order.read_text().split("\n")[:-1] == [
+        "start a_iter_01", "end a_iter_01", "start b_iter_01", "end b_iter_01", "start c_iter_01", "end c_iter_01",
+    ]
+
+
+def test_cli_run_blocks_queue(env):
+    env.start()
+    cli = make_run(env.runs, "cli_run", live={"status": "running", "updated_at": time.time()},
+                   heartbeat_age=0, run_json={"source": "cli", "queued_at": 1.0, "started_at": 1.0})
+    rid = env.post("/api/runs", {"endpoint": "local", "name": "waiting"})[1]["run_ids"][0]
+    for _ in range(3):
+        assert env.launcher.tick() is None
+    assert env.status_of(rid) == "queued"
+    assert env.get("/api/runs")[1]["queue"] == {"active": "cli_run", "queued": ["waiting"]}
+    wjson(cli / "live_state.json", {"status": "completed", "updated_at": time.time()})
+    assert env.launcher.tick() == rid
+    wait_for(lambda: env.status_of(rid) == "completed")
+
+
+def test_tick_never_double_spawns(env):
+    env.work = 1.0
+    env.start()
+    rid = env.post("/api/runs", {"endpoint": "local", "name": "once"})[1]["run_ids"][0]
+    results = []
+    threads = [threading.Thread(target=lambda: results.append(env.launcher.tick())) for _ in range(6)]
+    for t in threads:
+        t.start()
+    for t in threads:
+        t.join()
+    assert results.count(rid) == 1
+    wait_for(lambda: env.status_of(rid) == "completed")
+    assert env.order.read_text().count("start once") == 1
+
+
+# ---------------------------------------------------------------------------
+# stop
+# ---------------------------------------------------------------------------
+
+def test_stop_queued_removes_dir(env):
+    env.start()
+    rid = env.post("/api/runs", {"endpoint": "local", "name": "qq"})[1]["run_ids"][0]
+    st, body = env.post(f"/api/run/{rid}/stop")
+    assert st == 200 and body == {"status": "removed"}
+    assert not (env.runs / "qq").exists()
+
+
+def test_stop_queued_with_extra_files_409(env):
+    env.start()
+    rid = env.post("/api/runs", {"endpoint": "local", "name": "qq"})[1]["run_ids"][0]
+    (env.runs / rid / "something.txt").write_text("x")
+    assert env.post(f"/api/run/{rid}/stop")[0] == 409
+    assert (env.runs / rid).exists()
+
+
+def test_stop_running_creates_stop_requested(env):
+    env.start()
+    d = make_run(env.runs, "live1", live={"status": "running", "updated_at": time.time()}, heartbeat_age=0)
+    st, body = env.post("/api/run/live1/stop")
+    assert st == 200 and body == {"status": "stopping"}
+    assert (d / "stop_requested").exists()
+
+
+def test_stop_interrupted_marks_stopped(env):
+    env.start()
+    d = make_run(env.runs, "gone", live={"status": "running", "updated_at": time.time() - 100, "turn": 3},
+                 heartbeat_age=100)
+    assert env.status_of("gone") == "interrupted"
+    st, body = env.post("/api/run/gone/stop")
+    assert st == 200 and body == {"status": "stopped"}
+    live = json.loads((d / "live_state.json").read_text())
+    assert live["status"] == "stopped" and live["error"] == "Marked stopped: worker was no longer running"
+    assert live["turn"] == 3
+    assert env.status_of("gone") == "stopped"
+
+
+def test_stop_completed_409_and_unknown_404(env):
+    env.start()
+    make_run(env.runs, "fin", live={"status": "completed", "updated_at": time.time()})
+    assert env.post("/api/run/fin/stop")[0] == 409
+    assert env.post("/api/run/missing/stop")[0] == 404
+
+
+# ---------------------------------------------------------------------------
+# exit watcher
+# ---------------------------------------------------------------------------
+
+def test_exit_watcher_marks_failed_with_log_tail(env):
+    env.script = "crash"
+    env.start()
+    rid = env.post("/api/runs", {"endpoint": "local", "name": "boom"})[1]["run_ids"][0]
+    assert env.launcher.tick() == rid
+    wait_for(lambda: env.status_of(rid) == "failed", what="failed status")
+    live = json.loads((env.runs / rid / "live_state.json").read_text())
+    assert live["status"] == "failed" and live["phase"] == "failed"
+    lines = live["error"].splitlines()
+    assert len(lines) == 20 and lines[-1] == "log line 30" and lines[0] == "log line 11"
+    item = env.get("/api/runs")[1]["runs"][0]
+    assert item["status"] == "failed" and item["error"] == live["error"] and item["can_stop"] is False
+
+
+def test_exit_watcher_keeps_worker_terminal_status(env):
+    env.script = "key"
+    env.start()
+    rid = env.post("/api/runs", {"endpoint": "local", "name": "fine"})[1]["run_ids"][0]
+    env.launcher.tick()
+    wait_for(lambda: env.status_of(rid) == "completed")
+    time.sleep(0.3)
+    assert env.status_of(rid) == "completed"
+
+
+# ---------------------------------------------------------------------------
+# endpoints
+# ---------------------------------------------------------------------------
+
+def test_endpoints_default_local_without_file(env):
+    env.start()
+    st, body = env.get("/api/endpoints")
+    assert st == 200
+    assert body == {"profiles": [{"name": "local", "base_url": "http://localhost:8888/v1", "default_model": None, "has_key": False}]}
+    assert not (env.tmp / "endpoints.json").exists()
+
+
+def test_endpoints_upsert_key_semantics_and_never_leak(env):
+    env.start()
+    path = env.tmp / "endpoints.json"
+    st, body = env.post("/api/endpoints", {"name": "ep", "base_url": "http://h:1/v1", "api_key": "sk-abc", "default_model": "m"})
+    assert st == 200 and body["has_key"] is True
+    assert "sk-abc" not in json.dumps(body)
+    assert json.loads(path.read_text())["profiles"][-1]["api_key"] == "sk-abc"
+    # absent api_key keeps the key
+    env.post("/api/endpoints", {"name": "ep", "base_url": "http://h:2/v1"})
+    prof = [p for p in json.loads(path.read_text())["profiles"] if p["name"] == "ep"][0]
+    assert prof["api_key"] == "sk-abc" and prof["base_url"] == "http://h:2/v1" and prof["default_model"] == "m"
+    # GET never returns a key
+    st, listing = env.get("/api/endpoints")
+    assert "sk-abc" not in json.dumps(listing)
+    assert {p["name"]: p["has_key"] for p in listing["profiles"]} == {"local": False, "ep": True}
+    # "" clears it
+    env.post("/api/endpoints", {"name": "ep", "base_url": "http://h:2/v1", "api_key": ""})
+    prof = [p for p in json.loads(path.read_text())["profiles"] if p["name"] == "ep"][0]
+    assert prof["api_key"] is None
+    assert [p["has_key"] for p in env.get("/api/endpoints")[1]["profiles"] if p["name"] == "ep"] == [False]
+
+
+def test_endpoints_validation_and_delete(env):
+    env.start()
+    assert env.post("/api/endpoints", {"name": "bad name", "base_url": "http://h/v1"})[0] == 400
+    assert env.post("/api/endpoints", {"name": "ok", "base_url": "ftp://h"})[0] == 400
+    assert env.post("/api/endpoints", {"name": "ok", "base_url": "http://h/v1", "api_key": 5})[0] == 400
+    env.add_endpoint("gone")
+    assert env.req("DELETE", "/api/endpoints/gone")[0] == 200
+    assert env.req("DELETE", "/api/endpoints/gone")[0] == 404
+    assert "gone" not in [p["name"] for p in env.get("/api/endpoints")[1]["profiles"]]
+
+
+class _ModelsHandler(http.server.BaseHTTPRequestHandler):
+    seen_auth: list = []
+
+    def do_GET(self):
+        if self.path == "/v1/models":
+            _ModelsHandler.seen_auth.append(self.headers.get("Authorization"))
+            body = json.dumps({"data": [
+                {"id": "idle-model"},
+                {"id": "router-loaded", "status": {"value": "loaded"}},
+                {"id": "flag-loaded", "loaded": True},
+            ]}).encode()
+            self.send_response(200)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+        else:
+            self.send_response(404)
+            self.send_header("Content-Length", "0")
+            self.end_headers()
+
+    def log_message(self, *a):
+        pass
+
+
+@pytest.fixture
+def model_server():
+    _ModelsHandler.seen_auth = []
+    srv = http.server.ThreadingHTTPServer(("127.0.0.1", 0), _ModelsHandler)
+    t = threading.Thread(target=srv.serve_forever, daemon=True)
+    t.start()
+    yield srv.server_address[1]
+    srv.shutdown()
+    srv.server_close()
+
+
+def test_endpoint_models_listing(env, model_server):
+    env.start()
+    expected = [{"id": "router-loaded", "loaded": True}, {"id": "flag-loaded", "loaded": True}, {"id": "idle-model", "loaded": False}]
+    # by profile (with its key); a base_url without /v1 is normalized
+    env.add_endpoint("m", f"http://127.0.0.1:{model_server}", api_key="sk-models")
+    st, body = env.post("/api/endpoints/models", {"endpoint": "m"})
+    assert st == 200 and body == {"models": expected}
+    assert _ModelsHandler.seen_auth[-1] == "Bearer sk-models"
+    # ad-hoc base_url + key
+    st, body = env.post("/api/endpoints/models", {"base_url": f"http://127.0.0.1:{model_server}/v1", "api_key": "k2"})
+    assert st == 200 and body == {"models": expected}
+    assert _ModelsHandler.seen_auth[-1] == "Bearer k2"
+    assert env.post("/api/endpoints/models", {"endpoint": "nope"})[0] == 404
+    assert env.post("/api/endpoints/models", {})[0] == 400
+
+
+def test_endpoint_models_502_on_dead_port(env):
+    env.start()
+    s = socket.socket()
+    s.bind(("127.0.0.1", 0))
+    dead = s.getsockname()[1]
+    s.close()
+    st, body = env.post("/api/endpoints/models", {"base_url": f"http://127.0.0.1:{dead}/v1"})
+    assert st == 502 and "error" in body
+
+
+# ---------------------------------------------------------------------------
+# SSE
+# ---------------------------------------------------------------------------
+
+class SSEClient:
+    def __init__(self, env: Env, run_id: str, since: int | None = None):
+        q = "" if since is None else f"?since={since}"
+        self.conn = http.client.HTTPConnection("127.0.0.1", env.port, timeout=10)
+        self.conn.request("GET", f"/api/run/{run_id}/stream{q}")
+        self.resp = self.conn.getresponse()
+        assert self.resp.status == 200
+
+    def event(self):
+        name, data = None, []
+        while True:
+            line = self.resp.readline()
+            if not line:
+                raise EOFError
+            line = line.decode().rstrip("\r\n")
+            if line.startswith(":"):
+                continue
+            if line == "":
+                if name:
+                    return name, json.loads("\n".join(data))
+                continue
+            if line.startswith("event:"):
+                name = line[6:].strip()
+            elif line.startswith("data:"):
+                data.append(line[5:].strip())
+
+    def until(self, wanted: str):
+        for _ in range(50):
+            name, data = self.event()
+            if name == wanted:
+                return data
+        raise AssertionError(f"no {wanted} event")
+
+    def close(self):
+        self.conn.close()
+
+
+def _msgs(n):
+    return [{"role": "user" if i % 2 == 0 else "assistant", "content": f"m{i}"} for i in range(n)]
+
+
+def test_sse_since_and_incremental_messages(env):
+    env.start()
+    d = make_run(env.runs, "sse", live={"status": "completed", "updated_at": time.time(), "model": "mm"},
+                 transcript=[{"role": "system", "content": "sys"}] + _msgs(4))
+    c = SSEClient(env, "sse", since=2)
+    try:
+        assert [c.event()[0] for _ in range(3)] == ["meta", "design", "flights"]
+        name, data = c.event()
+        assert name == "messages" and data["start"] == 2 and [m["content"] for m in data["messages"]] == ["m2", "m3"]
+        # append exactly one message
+        wjson(d / "transcript.json", [{"role": "system", "content": "sys"}] + _msgs(5))
+        data = c.until("messages")
+        assert data["start"] == 4 and [m["content"] for m in data["messages"]] == ["m4"]
+        # a meta change arrives on its own, without re-sending messages
+        wjson(d / "live_state.json", {"status": "completed", "updated_at": time.time(), "model": "mm", "turn": 9})
+        name, data = c.event()
+        assert name == "meta" and data["turn"] == 9 and data["status"] == "completed"
+        # shrinking transcript -> reset
+        wjson(d / "transcript.json", [{"role": "system", "content": "sys"}] + _msgs(2))
+        data = c.until("messages")
+        assert data["reset"] is True and data["start"] == 0 and len(data["messages"]) == 2
+    finally:
+        c.close()
+
+
+def test_sse_default_since_sends_everything_and_unknown_run_404(env):
+    env.start()
+    make_run(env.runs, "sse2", live={"status": "completed", "updated_at": 1.0}, transcript=_msgs(3))
+    c = SSEClient(env, "sse2")
+    try:
+        data = c.until("messages")
+        assert data["start"] == 0 and len(data["messages"]) == 3
+    finally:
+        c.close()
+    assert env.get("/api/run/nothere/stream")[0] == 404
+
+
+def test_state_route_has_new_meta_fields(env):
+    env.start()
+    rid = env.post("/api/runs", {"endpoint": "local", "name": "st"})[1]["run_ids"][0]
+    st, state = env.get(f"/api/run/{rid}/state")
+    assert st == 200
+    meta = state["meta"]
+    assert meta["status"] == "queued" and meta["can_stop"] is True and meta["source"] == "ui"
+    assert meta["endpoint"] == "local" and meta["params"]["mode"] == "iterative" and meta["error"] is None
+    assert set(state) == {"meta", "design", "messages", "flights", "scorecard", "eval_replays"}
+    assert env.get("/api/run/zzz/state")[0] == 404
+
+
+# ---------------------------------------------------------------------------
+# flight paths
+# ---------------------------------------------------------------------------
+
+def _make_flight(ws: Path, name: str, n: int, *, break_t: float | None = None, backwards: bool = False) -> None:
+    d = ws / "runs" / name
+    d.mkdir(parents=True, exist_ok=True)
+    lines = ["t,x,y,z"]
+    for i in range(n):
+        x = (-0.5 if backwards else 1.0) * i * 0.1
+        lines.append(f"{i * 0.02},{x},0,{max(0.0, 1.8 - i * 0.004)}")
+    (d / "telemetry.csv").write_text("\n".join(lines), encoding="utf-8")
+    events = [{"type": "launch", "t": 0.0}]
+    if break_t is not None:
+        events.append({"type": "structural_failure", "t": break_t, "component": "surface:wing:left"})
+    events.append({"type": "ground_contact", "t": (n - 1) * 0.02, "x": (n - 1) * 0.1, "y": 0, "z": 0})
+    wjson(d / "events.json", {"events": events})
+
+
+def _make_paths_run(root: Path, with_scorecard: bool) -> Path:
+    d = make_run(root, "pr", live={"status": "completed", "phase": "completed", "updated_at": 5.0})
+    ws = d / "workspace"
+    _make_flight(ws, "f1", 400)
+    _make_flight(ws, "f2", 300, break_t=1.0)
+    _make_flight(ws, "f3", 50, backwards=True)
+    runs = [{"run_index": i + 1, "wind": w, "out_dir": f"runs\\{n}"} for i, (n, w) in enumerate([("f1", "calm"), ("f2", "gusty"), ("f3", "crosswind")])]
+    wjson(d / "_ledger" / "ledger_ws.json", {"flight_budget": 20, "flights_used": 3, "runs": runs})
+    if with_scorecard:
+        wjson(d / "eval" / "scorecard.json", {
+            "valid": True, "primary_score_m": 21.82,
+            "seed_results": [
+                {"name": "calm_dead_air", "regime": "calm", "x_land_m": 29.1, "structural_failure": False},
+                {"name": "gusty_head", "regime": "gusty", "x_land_m": 3.0, "structural_failure": True},
+            ],
+        })
+    return d
+
+
+def test_paths_shape_downsample_and_breaks(env):
+    env.start()
+    _make_paths_run(env.runs, with_scorecard=True)
+    st, body = env.get("/api/run/pr/paths")
+    assert st == 200
+    assert body["run_id"] == "pr" and body["reference"] == {"name": "classic_balsa", "primary_score_m": 29.33}
+    assert body["primary_score_m"] == 21.82
+    f1, f2, f3 = body["flights"]
+    assert [f["index"] for f in body["flights"]] == [1, 2, 3]
+    assert f1["wind"] == "calm" and not f1["structural_failure"] and f1["break_component"] is None
+    assert len(f1["points"]) <= 48 and len(f1["points"]) > 20
+    assert f1["points"][0] == [0.0, 1.8] and f1["points"][-1][0] == pytest.approx(39.9, abs=0.01)
+    xs = [p[0] for p in f1["points"]]
+    assert xs == sorted(xs)
+    assert f2["structural_failure"] is True and f2["break_component"] == "surface:wing:left"
+    assert f2["break_index"] is not None and 0 <= f2["break_index"] < len(f2["points"])
+    assert len(f3["points"]) == len(set(map(tuple, f3["points"]))) and f3["points"][-1][0] < 0
+    assert body["seeds"] == [
+        {"name": "calm_dead_air", "regime": "calm", "x_land_m": 29.1, "structural_failure": False},
+        {"name": "gusty_head", "regime": "gusty", "x_land_m": 3.0, "structural_failure": True},
+    ]
+
+
+def test_paths_without_scorecard_and_cache_invalidation(env):
+    env.start()
+    d = _make_paths_run(env.runs, with_scorecard=False)
+    st, body = env.get("/api/run/pr/paths")
+    assert st == 200 and body["seeds"] == [] and body["primary_score_m"] is None and len(body["flights"]) == 3
+    # adding a flight to the ledger changes the fingerprint, so the cached payload is rebuilt
+    _make_flight(d / "workspace", "f4", 60)
+    ledger = d / "_ledger" / "ledger_ws.json"
+    data = json.loads(ledger.read_text(encoding="utf-8"))
+    data["runs"].append({"run_index": 4, "wind": "calm", "out_dir": "runs\\f4"})
+    time.sleep(0.02)
+    wjson(ledger, data)
+    assert len(env.get("/api/run/pr/paths")[1]["flights"]) == 4
+
+
+def test_paths_run_with_no_ledger_and_unknown_run(env):
+    env.start()
+    make_run(env.runs, "empty", run_json={"run_id": "empty", "queued_at": 1.0, "params": {}})
+    st, body = env.get("/api/run/empty/paths")
+    assert st == 200 and body["flights"] == [] and body["seeds"] == []
+    assert env.get("/api/run/nope/paths")[0] == 404
+
+
+def test_paths_real_legacy_shape_events_dict(env):
+    """events.json written as {"events": [...]} (real worker output) is understood."""
+    env.start()
+    d = _make_paths_run(env.runs, with_scorecard=False)
+    assert env.get("/api/run/pr/paths")[1]["flights"][1]["break_component"] == "surface:wing:left"
+
+
+# ---------------------------------------------------------------------------
+# static
+# ---------------------------------------------------------------------------
+
+def test_static_index_and_files(env):
+    env.start()
+    st, body = env.get("/")
+    assert st == 200 and b"<!DOCTYPE html" in body
+    st, body2 = env.get("/static/index.html")
+    assert st == 200 and body2 == body
+    assert env.get("/static/nope.js")[0] == 404
+
+
+@pytest.mark.parametrize(
+    "path",
+    ["/static/../server.py", "/static/%2e%2e/server.py", "/static/..%5cserver.py", "/static/..%2fserver.py",
+     "/static/../../runs.py", "/static/C:/Windows/win.ini"],
+)
+def test_static_path_traversal_refused(env, path):
+    env.start()
+    st, body = env.get(path)
+    assert st in (403, 404)
+    assert b"_make_handler" not in (body if isinstance(body, bytes) else json.dumps(body).encode())

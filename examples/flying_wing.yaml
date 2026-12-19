@@ -1,0 +1,101 @@
+name: flying_wing
+description: Swept reflex-airfoil built-up balsa flying wing with twin winglets
+booms:
+  - name: center_pod
+    start: [0.24, 0.0, 0.0]
+    end: [-0.26, 0.0, 0.0]
+    shape: solid_rect
+    material: balsa
+    width_m: 0.014
+    height_m: 0.020
+    is_primary: true
+
+surfaces:
+  - name: swept_wing
+    parent: center_pod
+    parent_station: 0.16
+    symmetry: mirrored
+    incidence_deg: 1.0
+    sections:
+      - length_m: 0.0
+        dihedral_deg: 0.0
+        sweep_deg: 0.0
+        chord_m: 0.21
+        twist_deg: 0.0
+        airfoil:
+          name: reflex_root
+          cst_upper: [0.16, 0.09, 0.02, 0.00]
+          cst_lower: [-0.10, -0.06, -0.08, -0.08]
+      - length_m: 0.34
+        dihedral_deg: 3.0
+        sweep_deg: 22.0
+        chord_m: 0.165
+        twist_deg: -1.5
+        airfoil:
+          name: reflex_mid
+          cst_upper: [0.16, 0.09, 0.02, 0.00]
+          cst_lower: [-0.10, -0.06, -0.08, -0.08]
+      - length_m: 0.30
+        dihedral_deg: 4.5
+        sweep_deg: 24.0
+        chord_m: 0.115
+        twist_deg: -3.5
+        airfoil:
+          name: reflex_tip
+          cst_upper: [0.16, 0.09, 0.02, 0.00]
+          cst_lower: [-0.10, -0.06, -0.08, -0.08]
+    structure:
+      spar_material: carbon
+      spar_shape: solid_rect
+      spar_x_frac: 0.28
+      spar_width_m: 0.004
+      spar_height_m: 0.0055
+      rib_thickness_m: 0.002
+      rib_spacing_m: 0.06
+      le_width_m: 0.004
+      le_height_m: 0.004
+      te_width_m: 0.006
+      te_height_m: 0.002
+
+  - name: winglet
+    parent: swept_wing
+    parent_station: 1.0
+    symmetry: mirrored
+    incidence_deg: 0.0
+    sections:
+      - length_m: 0.0
+        dihedral_deg: 82.0
+        sweep_deg: 18.0
+        chord_m: 0.11
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0008"
+      - length_m: 0.11
+        dihedral_deg: 82.0
+        sweep_deg: 26.0
+        chord_m: 0.065
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0008"
+    structure:
+      spar_material: balsa
+      spar_shape: solid_rect
+      spar_x_frac: 0.30
+      spar_width_m: 0.003
+      spar_height_m: 0.0025
+      rib_thickness_m: 0.0015
+      rib_spacing_m: 0.055
+      le_width_m: 0.003
+      le_height_m: 0.003
+      te_width_m: 0.004
+      te_height_m: 0.0015
+
+ballast:
+  - name: nose_trim
+    mass_kg: 0.042
+    parent: center_pod
+    position_frac: 0.08
+
+launch:
+  elevation_deg: 0.0
+  speed_mps: 11.0

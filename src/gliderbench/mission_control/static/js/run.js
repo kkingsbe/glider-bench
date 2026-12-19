@@ -1,0 +1,1224 @@
+// Run detail page, #/run/<id>: header, agent trace (left), 3D viewport and dock (right).
+// The trace is incremental: messages are appended to the DOM as they arrive and never rebuilt
+// (except on a stream `reset`), so anything the reader opened stays open.
+
+import { statusHTML, LIVE_STATUSES } from "./status.js";
+import { esc, fmtDuration, fmtMetres, fmtPercent, modelName, modeLabel } from "./format.js";
+import { createPlate } from "./plate3d.js";
+import { createProgression, createTelemetry, landingRuleSVG, windMarkSVG, breakMarkSVG } from "./charts.js";
+
+// ---------------------------------------------------------------- tiny helpers
+
+function h(tag, props, ...kids) {
+  const el = document.createElement(tag);
+  for (const [k, v] of Object.entries(props || {})) {
+    if (v == null || v === false) continue;
+    if (k === "class") el.className = v;
+    else if (k === "html") el.innerHTML = v;
+    else if (k === "text") el.textContent = v;
+    else if (k.startsWith("on")) el.addEventListener(k.slice(2), v);
+    else el.setAttribute(k, v === true ? "" : v);
+  }
+  for (const kid of kids.flat()) if (kid != null && kid !== false) el.append(kid.nodeType ? kid : document.createTextNode(kid));
+  return el;
+}
+
+const ICON = (body, size = 14) =>
+  `<svg class="ico" width="${size}" height="${size}" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
+const ICONS = {
+  back: ICON(`<path d="M10 3 5 8l5 5"/>`),
+  play: ICON(`<path d="M5 3.2v9.6L13 8z" fill="currentColor"/>`),
+  pause: ICON(`<path d="M5.5 3.5v9M10.5 3.5v9"/>`),
+  restart: ICON(`<path d="M3.5 3.5v4h4"/><path d="M3.8 7.5A5 5 0 1 1 5 11.6"/>`),
+  copy: ICON(`<rect x="5.5" y="5.5" width="8" height="8" rx="1"/><path d="M10.5 3.5v-.5a1 1 0 0 0-1-1h-6a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h.5"/>`),
+  check: ICON(`<path d="M3 8.5l3.2 3L13 4.5"/>`),
+  stop: ICON(`<rect x="3.5" y="3.5" width="9" height="9" rx="1" fill="currentColor"/>`),
+  rotate: ICON(`<path d="M13 8a5 5 0 1 1-1.6-3.7"/><path d="M13 2.5v3h-3"/>`),
+  reset: ICON(`<circle cx="8" cy="8" r="2.2"/><path d="M8 1.5v2.3M8 12.2v2.3M1.5 8h2.3M12.2 8h2.3"/>`),
+  wind: ICON(`<path d="M2 6h7a2 2 0 1 0-2-2M2 10h9a2 2 0 1 1-2 2"/>`),
+  chevron: ICON(`<path d="M6 3.5 10.5 8 6 12.5"/>`, 12),
+  expand: ICON(`<path d="M9.5 2.5h4v4M13.5 2.5 9 7M6.5 13.5h-4v-4M2.5 13.5 7 9"/>`),
+  collapse: ICON(`<path d="M13.5 6.5h-4v-4M9.5 6.5l4.5-4.5M2.5 9.5h4v4M6.5 9.5 2 14"/>`),
+  link: ICON(`<path d="M9.5 3H13v3.5M13 3 7.5 8.5M11 9.5V12a1 1 0 0 1-1 1H4a1 1 0 0 1-1-1V6a1 1 0 0 1 1-1h2.5"/>`, 12),
+  pass: `<svg class="ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M2 6.3l2.6 2.6L10 3.3"/></svg>`,
+  fail: `<svg class="ico" width="12" height="12" viewBox="0 0 12 12" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" aria-hidden="true"><path d="M2.5 2.5l7 7M9.5 2.5l-7 7"/></svg>`,
+};
+
+const num = (v, d = 1) => (v == null || !isFinite(v) ? "—" : Number(v).toFixed(d));
+const normPath = (p) => String(p || "").replace(/\\/g, "/").replace(/^\.\//, "").replace(/\/+$/, "");
+const BIG = 20000;
+const clip = (s) => (s.length > BIG ? s.slice(0, BIG) + `\n… ${s.length - BIG} more characters not shown` : s);
+
+async function copyText(text) {
+  try {
+    await navigator.clipboard.writeText(text);
+    return true;
+  } catch {
+    const ta = h("textarea", { class: "rd-sr", "aria-hidden": "true" });
+    ta.value = text;
+    document.body.append(ta);
+    ta.select();
+    let ok = false;
+    try { ok = document.execCommand("copy"); } catch { /* blocked */ }
+    ta.remove();
+    return ok;
+  }
+}
+
+/** Copy button that flips to "Copied" for a moment. */
+function copyButton(getText, label = "Copy") {
+  const btn = h("button", { type: "button", class: "btn small", html: `${ICONS.copy}<span>${label}</span>` });
+  let t = 0;
+  btn.addEventListener("click", async () => {
+    const ok = await copyText(getText());
+    const span = btn.querySelector("span");
+    btn.firstElementChild.outerHTML = ok ? ICONS.check : ICONS.copy;
+    span.textContent = ok ? "Copied" : "Copy failed";
+    clearTimeout(t);
+    t = setTimeout(() => { btn.querySelector(".ico").outerHTML = ICONS.copy; btn.querySelector("span").textContent = label; }, 1600);
+  });
+  return btn;
+}
+
+/** Roving-tabindex tablist. items: [{id, label, count?}] */
+function makeTablist(host, items, { label, onSelect, panelId }) {
+  host.setAttribute("role", "tablist");
+  host.setAttribute("aria-label", label);
+  const btns = new Map();
+  let cur = null;
+  function select(id, focus = false, silent = false) {
+    cur = id;
+    for (const [bid, b] of btns) {
+      const on = bid === id;
+      b.setAttribute("aria-selected", on ? "true" : "false");
+      b.tabIndex = on ? 0 : -1;
+    }
+    if (focus) btns.get(id).focus();
+    if (!silent) onSelect(id);
+  }
+  for (const it of items) {
+    const b = h("button", { type: "button", role: "tab", "aria-selected": "false", tabindex: "-1", "aria-controls": panelId ? panelId(it.id) : null, onclick: () => select(it.id) }, it.label);
+    btns.set(it.id, b);
+    host.append(b);
+  }
+  host.addEventListener("keydown", (e) => {
+    const ids = items.map((i) => i.id);
+    const i = ids.indexOf(cur);
+    let n = null;
+    if (e.key === "ArrowRight") n = ids[(i + 1) % ids.length];
+    else if (e.key === "ArrowLeft") n = ids[(i - 1 + ids.length) % ids.length];
+    else if (e.key === "Home") n = ids[0];
+    else if (e.key === "End") n = ids[ids.length - 1];
+    if (n) { e.preventDefault(); select(n, true); }
+  });
+  return { select, current: () => cur, button: (id) => btns.get(id) };
+}
+
+function lazyFill(details, fill) {
+  let done = false;
+  const go = () => { if (done || !details.open) return; done = true; fill(); };
+  details.addEventListener("toggle", go);
+  if (details.open) go();
+}
+
+// ---------------------------------------------------------------- mount
+
+export function mount(el, params, ctx) {
+  const runId = params.runId;
+  const api = ctx.api;
+  let disposed = false;
+  const cleanups = [];
+  const onCleanup = (fn) => cleanups.push(fn);
+
+  el.replaceChildren();
+  const root = h("div", { class: "rd", "aria-busy": "true" });
+  el.append(root);
+  root.append(h("div", { class: "rd-state" }, h("p", { class: "dim", text: `Loading ${runId}…` })));
+
+  load();
+
+  return () => {
+    disposed = true;
+    for (const fn of cleanups.reverse()) { try { fn(); } catch (e) { console.error(e); } }
+    cleanups.length = 0;
+    el.replaceChildren();
+  };
+
+  async function load() {
+    let state;
+    try {
+      state = await api.state(runId);
+    } catch (e) {
+      if (disposed) return;
+      root.removeAttribute("aria-busy");
+      const missing = e && e.status === 404;
+      root.replaceChildren(
+        h("div", { class: "rd-state" },
+          h("h2", { text: missing ? "Run not found" : "Can't load this run" }),
+          h("p", { class: "dim", text: missing ? `There is no run called ${runId}. It may have been removed, or the id is mistyped.` : (e && e.message) || "Mission Control did not answer." }),
+          h("div", { class: "rd-state-actions" },
+            h("a", { class: "btn", href: "#/", html: `${ICONS.back}<span>Back to runs</span>` }),
+            missing ? null : h("button", { class: "btn primary", type: "button", text: "Try again", onclick: () => { root.replaceChildren(h("div", { class: "rd-state" }, h("p", { class: "dim", text: `Loading ${runId}…` }))); load(); } })),
+        ),
+      );
+      return;
+    }
+    if (disposed) return;
+    root.removeAttribute("aria-busy");
+    build(state);
+  }
+
+  // ------------------------------------------------------------ build the page
+  function build(state) {
+    const R = {
+      meta: state.meta,
+      design: state.design,
+      flights: state.flights || [],
+      scorecard: state.scorecard || null,
+      evalReplays: state.eval_replays || [],
+      paths: null,
+      msgCount: (state.messages || []).length,
+      metaAt: performance.now(),
+      userPickedFlight: false,
+      stopRequested: false,
+    };
+    const isLive = () => LIVE_STATUSES.has(R.meta.status);
+
+    root.replaceChildren();
+    root.innerHTML = `
+      <header class="rd-head">
+        <div class="rd-bar">
+          <a class="rd-back" href="#/" aria-label="Back to runs">${ICONS.back}<span>Runs</span></a>
+          <h1 class="rd-id mono" title=""></h1>
+          <span class="rd-status"></span>
+          <span class="rd-who dim"></span>
+          <dl class="rd-nums"></dl>
+          <div class="rd-actions"></div>
+        </div>
+        <div class="rd-strip on-live" hidden></div>
+        <div class="rd-err" hidden></div>
+      </header>
+      <div class="rd-work">
+        <section class="rd-trace" aria-label="Agent trace">
+          <div class="rd-trace-head">
+            <h2>Agent trace <span class="dim rd-trace-count"></span></h2>
+            <div class="rd-trace-tools">
+              <span class="rd-conn dim" hidden>Connection lost. Retrying…</span>
+              <div class="rd-filters" role="group" aria-label="Filter the trace"></div>
+              <button type="button" class="btn small rd-follow" aria-pressed="false">Follow</button>
+            </div>
+          </div>
+          <div class="rd-feed" data-filter="all" tabindex="0" aria-label="Agent trace messages"></div>
+        </section>
+        <section class="rd-viz" aria-label="Viewport and charts">
+          <div class="rd-view">
+            <div class="rd-vbar"><div class="tabs rd-vtabs"></div><div class="rd-vctl"></div><button type="button" class="btn small quiet rd-expand" aria-pressed="false"></button></div>
+            <div class="rd-stage">
+              <div class="rd-plate"></div>
+              <div class="rd-hud" aria-live="off"></div>
+              <div class="rd-stage-note" hidden></div>
+            </div>
+            <div class="rd-play" hidden></div>
+            <div class="rd-fstrip" role="group" aria-label="Test flights"></div>
+          </div>
+          <div class="rd-split" role="separator" aria-orientation="horizontal" aria-label="Resize the 3D view against the charts" tabindex="0"></div>
+          <div class="rd-dock">
+            <div class="rd-dock-bar"><div class="tabs rd-dtabs"></div><span class="rd-dock-meta num dim"></span></div>
+            <div class="rd-panel" id="rd-p-progression" role="tabpanel"></div>
+            <div class="rd-panel" id="rd-p-telemetry" role="tabpanel" hidden></div>
+            <div class="rd-panel rd-scroll" id="rd-p-scorecard" role="tabpanel" hidden></div>
+            <div class="rd-panel rd-scroll" id="rd-p-yaml" role="tabpanel" hidden></div>
+          </div>
+        </section>
+      </div>`;
+    const $ = (sel) => root.querySelector(sel);
+
+    // ------------------------------------------------------------ header
+    const header = (() => {
+      const idEl = $(".rd-id"), statusEl = $(".rd-status"), whoEl = $(".rd-who"), numsEl = $(".rd-nums");
+      const actionsEl = $(".rd-actions"), stripEl = $(".rd-strip"), errEl = $(".rd-err");
+      let stopUI = { confirming: false, busy: false, error: "" };
+      let lastStopSig = "";
+      let errSig = "";
+      let numsSig = "";
+      let stripBuilt = false;
+      let actEl, elEl, stripActions;
+
+      function activity() {
+        const m = R.meta;
+        if (R.stopRequested) return "Stop requested. Finishing the current step.";
+        if (m.status === "starting") return "Starting the worker";
+        switch (m.phase) {
+          case "thinking": return m.streaming_reasoning ? `Thinking · ${m.streaming_reasoning.length.toLocaleString()} characters so far` : "Thinking";
+          case "responding": return "Responding";
+          case "tool_running": return `Tool · ${m.active_tool || "tool"}${m.active_tool_args ? " " + m.active_tool_args : ""}`;
+          case "evaluating": return "Scoring the 20 held-out seeds";
+          case "idle": return "Between turns";
+          default: return "Working";
+        }
+      }
+      function elapsedNow() {
+        const base = R.meta.elapsed_s || 0;
+        return isLive() ? base + (performance.now() - R.metaAt) / 1000 : base;
+      }
+      function renderStop() {
+        const m = R.meta;
+        const live = isLive();
+        const sig = [m.can_stop, live, stopUI.confirming, stopUI.busy, stopUI.error, R.stopRequested].join("|");
+        if (sig === lastStopSig) return;
+        lastStopSig = sig;
+        const host = live ? stripActions : actionsEl;
+        (live ? actionsEl : stripActions)?.replaceChildren();
+        if (!host) return;
+        host.replaceChildren();
+        if (stopUI.error) host.append(h("span", { class: "rd-stop-err", role: "alert", text: stopUI.error }));
+        if (!m.can_stop || R.stopRequested) return;
+        if (stopUI.confirming) {
+          host.append(
+            h("span", { class: "rd-confirm-q", text: m.status === "queued" ? "Remove this queued run?" : "Stop this run?" }),
+            h("button", { type: "button", class: "btn danger small rd-stop-go solid", disabled: stopUI.busy, text: stopUI.busy ? "Stopping…" : m.status === "queued" ? "Remove" : "Stop run", onclick: doStop }),
+            h("button", { type: "button", class: "btn small", disabled: stopUI.busy, text: "Keep running", onclick: () => { stopUI = { confirming: false, busy: false, error: "" }; renderStop(); } }),
+          );
+          const first = host.querySelector(".rd-stop-go");
+          if (first && !stopUI.busy) queueMicrotask(() => first.focus());
+        } else {
+          host.append(h("button", { type: "button", class: "btn small rd-stop" + (live ? " solid" : " danger"), html: `${ICONS.stop}<span>Stop</span>`, onclick: () => { stopUI = { confirming: true, busy: false, error: "" }; renderStop(); } }));
+        }
+      }
+      async function doStop() {
+        stopUI = { confirming: true, busy: true, error: "" };
+        renderStop();
+        try {
+          const res = await api.stopRun(runId);
+          if (disposed) return;
+          if (res && res.status === "removed") {
+            ctx.toast?.(`Removed ${runId} from the queue`);
+            ctx.navigate("#/");
+            return;
+          }
+          R.stopRequested = res && res.status === "stopping";
+          stopUI = { confirming: false, busy: false, error: "" };
+          ctx.toast?.(res && res.status === "stopped" ? `${runId} marked stopped` : `Stopping ${runId}`);
+        } catch (e) {
+          stopUI = { confirming: true, busy: false, error: (e && e.message) || "Could not stop the run" };
+        }
+        lastStopSig = "";
+        renderStop();
+      }
+
+      function buildStrip() {
+        stripEl.innerHTML = `<i class="pulse" aria-hidden="true"></i><b>In flight</b><span class="rd-act"></span><span class="grow"></span><span class="rd-el mono"></span><span class="rd-strip-actions"></span>`;
+        actEl = stripEl.querySelector(".rd-act");
+        elEl = stripEl.querySelector(".rd-el");
+        stripActions = stripEl.querySelector(".rd-strip-actions");
+        stripBuilt = true;
+      }
+
+      function update() {
+        const m = R.meta;
+        idEl.textContent = m.run_id || runId;
+        idEl.title = m.run_id || runId;
+        statusEl.innerHTML = statusHTML(m.status);
+        const who = [modelName(m.model) || "model not detected", modeLabel(m.mode), m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || "")].filter(Boolean);
+        whoEl.textContent = who.join(" · ");
+        whoEl.title = m.base_url || "";
+        const sc = R.scorecard && R.scorecard.valid ? R.scorecard.primary_score_m : null;
+        const sig = [m.turn, m.max_turns, m.flights_used, m.flight_budget, sc].join("|");
+        if (sig !== numsSig) {
+          numsSig = sig;
+          numsEl.innerHTML = `
+            <div><dt>Turn</dt><dd>${m.turn}<span> / ${m.max_turns}</span></dd></div>
+            <div><dt>Test flights</dt><dd>${m.flights_used}<span> / ${m.flight_budget}</span></dd></div>
+            <div><dt>Elapsed</dt><dd class="rd-elapsed">${fmtDuration(elapsedNow())}</dd></div>
+            ${sc != null ? `<div><dt>Primary score</dt><dd>${fmtMetres(sc)}<span> m</span></dd></div>` : ""}`;
+        }
+        // live strip
+        const live = isLive();
+        stripEl.hidden = !live;
+        if (live) {
+          if (!stripBuilt) buildStrip();
+          actEl.textContent = activity();
+          actEl.title = actEl.textContent;
+        }
+        // failed / interrupted
+        const bad = m.status === "failed" || m.status === "interrupted";
+        const msg = bad ? (m.error || (m.status === "interrupted" ? "The worker stopped sending heartbeats before it finished. It was probably closed or crashed. The transcript and flights it recorded are kept below." : "No error text was recorded.")) : "";
+        const esig = bad + "|" + msg + "|" + m.status;
+        if (esig !== errSig) {
+          errSig = esig;
+          errEl.hidden = !bad;
+          errEl.replaceChildren();
+          if (bad) {
+            const pre = h("pre", { class: "rd-err-pre", tabindex: "0", text: msg });
+            errEl.append(
+              h("div", { class: "rd-err-head" },
+                h("h2", { class: "brk", html: `${statusHTML(m.status)}` }),
+                h("span", { class: "dim", text: m.status === "failed" ? "The worker raised an error and exited." : "The worker is gone and did not report a result." }),
+                copyButton(() => msg, "Copy error")),
+              pre,
+            );
+          }
+        }
+        renderStop();
+      }
+      function tick() {
+        if (isLive()) {
+          const e = fmtDuration(elapsedNow());
+          if (elEl) elEl.textContent = `elapsed ${e}`;
+          const d = numsEl.querySelector(".rd-elapsed");
+          if (d) d.textContent = e;
+        }
+      }
+      function finalElapsed() {
+        const d = numsEl.querySelector(".rd-elapsed");
+        if (d) d.textContent = fmtDuration(elapsedNow());
+        if (elEl) elEl.textContent = `elapsed ${fmtDuration(elapsedNow())}`;
+      }
+      return { update, tick, finalElapsed };
+    })();
+
+    // ------------------------------------------------------------ trace
+    const trace = (() => {
+      const feed = $(".rd-feed");
+      const filtersEl = $(".rd-filters");
+      const followBtn = $(".rd-follow");
+      const countEl = $(".rd-trace-count");
+      const T = {
+        n: 0, turns: 0, items: new Map(), fly: [], pending: new Set(),
+        counts: { all: 0, reasoning: 0, tools: 0, flights: 0 },
+        filter: "all", follow: isLive(), queue: [], pumping: false,
+      };
+      let flightsByOut = new Map();
+      let selectedFlight = null;
+      let ignoreScroll = 0;
+      let liveVisible = false;
+      let liveParts = null;
+
+      const note = h("div", { class: "rd-feed-note" });
+      const liveBox = h("article", { class: "rd-turn rd-livebox", hidden: true });
+      feed.append(note, liveBox);
+
+      // filters
+      const FILTERS = [["all", "All"], ["reasoning", "Reasoning"], ["tools", "Tools"], ["flights", "Flights"]];
+      for (const [id, label] of FILTERS) {
+        filtersEl.append(h("button", { type: "button", class: "btn small", "aria-pressed": id === "all" ? "true" : "false", "data-f": id, text: label, onclick: () => setFilter(id) }));
+      }
+      function setFilter(id) {
+        T.filter = id;
+        feed.dataset.filter = id;
+        for (const b of filtersEl.children) b.setAttribute("aria-pressed", b.dataset.f === id ? "true" : "false");
+        updateNote();
+        if (T.follow) scrollEnd();
+      }
+
+      // follow
+      function paintFollow() { followBtn.setAttribute("aria-pressed", T.follow ? "true" : "false"); }
+      function scrollEnd() {
+        if (disposed) return;
+        requestAnimationFrame(() => {
+          ignoreScroll = performance.now() + 120;
+          feed.scrollTop = feed.scrollHeight;
+        });
+      }
+      followBtn.addEventListener("click", () => { T.follow = !T.follow; paintFollow(); if (T.follow) scrollEnd(); });
+      feed.addEventListener("scroll", () => {
+        if (performance.now() < ignoreScroll) return;
+        const gap = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
+        if (gap > 80 && T.follow) { T.follow = false; paintFollow(); }
+        else if (gap < 6 && !T.follow && isLive()) { T.follow = true; paintFollow(); }
+      }, { passive: true });
+      paintFollow();
+
+      function updateNote() {
+        const total = T.counts.all;
+        let msg = "";
+        if (!total && !liveVisible) msg = isLive() || R.meta.status === "queued" || R.meta.status === "starting" ? "Waiting for the first turn. Reasoning, tool calls and their output appear here as they happen." : "This run recorded no messages.";
+        else if (T.filter !== "all" && !T.counts[T.filter]) msg = { reasoning: "No reasoning recorded for this run.", tools: "No tool calls yet.", flights: "No test flights flown yet." }[T.filter];
+        note.textContent = msg;
+        note.hidden = !msg;
+        countEl.textContent = total ? `${T.n.toLocaleString()} messages` : "";
+      }
+
+      // ---- building blocks
+      function textBlock(text, cls) {
+        const long = text.length > 800 || text.split("\n").length > 14;
+        const box = h("div", { class: "rd-textwrap" });
+        const p = h("div", { class: "rd-text " + (cls || "") + (long ? " clamped" : ""), text });
+        box.append(p);
+        if (long) {
+          const b = h("button", { type: "button", class: "btn small quiet rd-more", "aria-expanded": "false", text: "Show all", onclick: () => {
+            const open = p.classList.toggle("clamped") === false;
+            b.textContent = open ? "Show less" : "Show all";
+            b.setAttribute("aria-expanded", open ? "true" : "false");
+          } });
+          box.append(b);
+        }
+        return box;
+      }
+
+      function preDetails({ cls, label, preview, meta, text, open = false }) {
+        const d = h("details", { class: "rd-item " + cls },
+          h("summary", null,
+            h("span", { class: "rd-chev", html: ICONS.chevron }),
+            h("span", { class: "rd-lbl", text: label }),
+            preview ? h("span", { class: "rd-prev", text: preview }) : null,
+            meta ? h("span", { class: "rd-meta num dim", text: meta }) : null),
+        );
+        if (open) d.open = true;
+        lazyFill(d, () => d.append(h("pre", { class: "rd-pre", text: clip(text) })));
+        return d;
+      }
+
+      function toolItem(tc) {
+        const fn = tc.function || {};
+        const name = fn.name || "tool";
+        let args = {};
+        try { args = JSON.parse(fn.arguments || "{}"); } catch { /* keep raw */ }
+        let preview = "";
+        let outDir = "";
+        let isFly = false;
+        if (name === "run_soarsim") {
+          preview = `${args.command || ""} ${(args.args || []).join(" ")}`.trim();
+          if (args.command === "fly") {
+            isFly = true;
+            const a = args.args || [];
+            const i = a.indexOf("--out");
+            outDir = i >= 0 ? normPath(a[i + 1]) : "";
+          }
+        } else if (name === "read_file" || name === "write_file" || name === "list_files") {
+          preview = args.path || ".";
+        } else if (name === "run_python") {
+          preview = (args.code || "").split("\n").find((l) => l.trim()) || "";
+        } else preview = fn.arguments || "";
+        const d = h("details", { class: "rd-item it-tool" + (isFly ? " it-fly" : "") });
+        const right = h("span", { class: "rd-right" });
+        d.append(h("summary", null,
+          h("span", { class: "rd-chev", html: ICONS.chevron }),
+          h("span", { class: "rd-tname mono", text: name }),
+          h("span", { class: "rd-targ mono", text: preview.slice(0, 160) }),
+          right));
+        const rec = { d, right, name, args, raw: fn.arguments || "", out: null, outPre: null, badge: null, outDir, isFly, btn: null };
+        lazyFill(d, () => {
+          let inputBlock;
+          if (name === "run_python") inputBlock = [h("div", { class: "rd-cap", text: "Python" }), h("pre", { class: "rd-pre code", text: clip(args.code || "") })];
+          else if (name === "write_file") inputBlock = [h("div", { class: "rd-cap", text: `Written to ${args.path || "file"} · ${(args.content || "").length.toLocaleString()} characters` }), h("pre", { class: "rd-pre code", text: clip(args.content || "") })];
+          else inputBlock = [h("div", { class: "rd-cap", text: "Arguments" }), h("pre", { class: "rd-pre", text: typeof args === "object" && Object.keys(args).length ? JSON.stringify(args, null, 2) : rec.raw })];
+          rec.outPre = h("pre", { class: "rd-pre" + (rec.out == null ? " pending" : ""), text: rec.out == null ? pendingText() : clip(rec.out) });
+          d.append(h("div", { class: "rd-detail" }, ...inputBlock, h("div", { class: "rd-cap", text: "Output" }), rec.outPre));
+        });
+        return rec;
+      }
+      const pendingText = () => (isLive() ? "Waiting for the tool to finish…" : "No output was recorded for this call.");
+
+      function paintBadge(rec) {
+        rec.right.querySelector(".rd-badge")?.remove();
+        let b;
+        if (rec.out == null) {
+          if (!isLive()) return;
+          b = h("span", { class: "rd-badge run", html: `<i class="pulse" aria-hidden="true"></i>running` });
+        } else {
+          const m = rec.out.match(/^exit_code=(-?\d+)/);
+          if (!m) return;
+          const ok = m[1] === "0";
+          b = h("span", { class: "rd-badge " + (ok ? "ok" : "err"), html: `${ok ? ICONS.pass : ICONS.fail}<span>${ok ? "exit 0" : "exit " + m[1]}</span>` });
+        }
+        rec.right.append(b);
+        rec.badge = b;
+      }
+
+      function setOutput(rec, text) {
+        rec.out = text;
+        if (rec.outPre) { rec.outPre.className = "rd-pre"; rec.outPre.textContent = clip(text); }
+        paintBadge(rec);
+      }
+
+      function attachReplay(rec) {
+        if (!rec.isFly || rec.btn) return;
+        const f = flightsByOut.get(rec.outDir);
+        if (!f) return;
+        const btn = h("button", { type: "button", class: "btn small rd-replay", "data-index": f.index, "aria-pressed": f.index === selectedFlight ? "true" : "false", title: `Replay test flight ${f.index} in 3D`,
+          html: `<span>Replay 3D</span><span class="num dim">${f.x_land_m.toFixed(1)} m</span>`,
+          onclick: (e) => { e.preventDefault(); e.stopPropagation(); callbacks.onReplay(f.index); },
+          onkeydown: (e) => e.stopPropagation(), onkeyup: (e) => e.stopPropagation() });
+        rec.btn = btn;
+        rec.right.prepend(btn);
+      }
+
+      // ---- message rendering
+      function renderMessage(msg) {
+        const idx = T.n++;
+        if (msg.role === "tool") {
+          const rec = T.items.get(msg.tool_call_id);
+          T.pending.delete(msg.tool_call_id);
+          if (rec) { setOutput(rec, String(msg.content ?? "")); return null; }
+          const o = { d: null };
+          const el = h("article", { class: "rd-turn orphan has-tools" },
+            h("header", { class: "rd-turn-head" }, h("span", { class: "rd-turn-no", text: "Tool result" }), h("span", { class: "dim mono", text: msg.name || "" })),
+            h("div", { class: "rd-turn-body" }, preDetails({ cls: "it-tool", label: msg.name || "tool", preview: String(msg.content || "").split("\n")[0].slice(0, 120), text: String(msg.content ?? "") })));
+          T.counts.tools++;
+          return el;
+        }
+        if (msg.role === "user") {
+          const content = String(msg.content ?? "");
+          const el = h("article", { class: "rd-turn user" },
+            h("header", { class: "rd-turn-head" }, h("span", { class: "rd-turn-no", text: "Task prompt" }), h("span", { class: "dim", text: `${content.length.toLocaleString()} characters` })),
+            h("div", { class: "rd-turn-body" }, preDetails({ cls: "it-user", label: "Brief", preview: content.replace(/\s+/g, " ").slice(0, 140), text: content })));
+          return el;
+        }
+        // assistant
+        T.turns++;
+        const reasoning = String(msg.reasoning_content || "");
+        const content = String(msg.content || "").trim();
+        const tcs = msg.tool_calls || [];
+        const body = h("div", { class: "rd-turn-body" });
+        const el = h("article", { class: "rd-turn assistant", "data-turn": T.turns }, null, body);
+        let hasFly = false;
+        if (reasoning) {
+          body.append(preDetails({ cls: "it-reasoning", label: "Reasoning", preview: reasoning.replace(/\s+/g, " ").slice(0, 160), meta: `${reasoning.length.toLocaleString()} chars`, text: reasoning }));
+          el.classList.add("has-reasoning");
+          T.counts.reasoning++;
+        }
+        if (content) {
+          const tb = textBlock(content, "it-content");
+          tb.classList.add("it-content");
+          body.append(tb);
+        }
+        for (const tc of tcs) {
+          const rec = toolItem(tc);
+          if (tc.id) T.items.set(tc.id, rec);
+          if (tc.id) { T.pending.add(tc.id); }
+          body.append(rec.d);
+          paintBadge(rec);
+          if (rec.isFly) { T.fly.push(rec); hasFly = true; attachReplay(rec); }
+        }
+        if (tcs.length) { el.classList.add("has-tools"); T.counts.tools++; }
+        if (hasFly) { el.classList.add("has-fly"); T.counts.flights++; }
+        if (!reasoning && !content && !tcs.length) body.append(h("div", { class: "dim", text: "Empty response." }));
+        el.insertBefore(h("header", { class: "rd-turn-head" },
+          h("span", { class: "rd-turn-no", text: `Turn ${String(T.turns).padStart(2, "0")}` }),
+          h("span", { class: "dim num", text: tcs.length ? `${tcs.length} tool call${tcs.length > 1 ? "s" : ""}` : "response" })), body);
+        return el;
+      }
+
+      function pump(budgetMs = 10) {
+        T.pumping = false;
+        const t0 = performance.now();
+        const frag = document.createDocumentFragment();
+        let any = false;
+        while (T.queue.length && performance.now() - t0 < budgetMs) {
+          const m = T.queue.shift();
+          const node = renderMessage(m);
+          T.counts.all++;
+          if (node) { frag.append(node); any = true; }
+        }
+        if (any) feed.insertBefore(frag, liveBox);
+        updateNote();
+        if (T.queue.length) { T.pumping = true; requestAnimationFrame(() => !disposed && pump(12)); }
+        else { for (const rec of T.fly) attachReplay(rec); }
+        if (T.follow) scrollEnd();
+      }
+
+      function append(start, list) {
+        if (start > T.n + T.queue.length) { callbacks.onGap(); return; }
+        const have = T.n + T.queue.length;
+        const fresh = start < have ? list.slice(have - start) : list;
+        if (!fresh.length) return;
+        T.queue.push(...fresh);
+        R.msgCount = have + fresh.length;
+        if (!T.pumping) pump(T.queue.length > 40 ? 12 : 40);
+      }
+
+      function reset(list) {
+        for (const n of [...feed.querySelectorAll(":scope > .rd-turn:not(.rd-livebox)")]) n.remove();
+        T.n = 0; T.turns = 0; T.items.clear(); T.fly = []; T.pending.clear(); T.queue = [];
+        T.counts = { all: 0, reasoning: 0, tools: 0, flights: 0 };
+        append(0, list);
+      }
+
+      // ---- live block
+      function buildLive() {
+        liveBox.innerHTML = `<header class="rd-turn-head"><span class="rd-turn-no"><i class="pulse" aria-hidden="true"></i><span class="rd-live-title"></span></span><span class="num rd-live-phase"></span></header>
+          <div class="rd-turn-body">
+            <details class="rd-item it-reasoning rd-live-reasoning" open hidden><summary><span class="rd-chev">${ICONS.chevron}</span><span class="rd-lbl">Reasoning, streaming</span><span class="rd-meta num dim"></span></summary><pre class="rd-pre"></pre></details>
+            <div class="rd-text rd-live-content" hidden></div>
+            <div class="rd-live-tool mono" hidden></div>
+            <div class="rd-live-wait dim" hidden></div>
+          </div>`;
+        liveParts = {
+          title: liveBox.querySelector(".rd-live-title"), phase: liveBox.querySelector(".rd-live-phase"),
+          rd: liveBox.querySelector(".rd-live-reasoning"), rdPre: liveBox.querySelector(".rd-live-reasoning pre"), rdMeta: liveBox.querySelector(".rd-live-reasoning .rd-meta"),
+          content: liveBox.querySelector(".rd-live-content"), tool: liveBox.querySelector(".rd-live-tool"), wait: liveBox.querySelector(".rd-live-wait"),
+        };
+      }
+      function updateLive() {
+        const m = R.meta;
+        const active = isLive() && ["thinking", "responding", "tool_running", "evaluating"].includes(m.phase);
+        if (active && !liveParts) buildLive();
+        if (active !== liveVisible) { liveVisible = active; liveBox.hidden = !active; updateNote(); }
+        if (!active) { return; }
+        const p = liveParts;
+        p.title.textContent = m.phase === "evaluating" ? "Scoring" : `Turn ${String(Math.max(m.turn, T.turns)).padStart(2, "0")} · live`;
+        p.phase.textContent = { thinking: "thinking", responding: "responding", tool_running: "tool running", evaluating: "evaluating" }[m.phase];
+        const sr = m.streaming_reasoning || "";
+        p.rd.hidden = !sr;
+        if (sr && p.rdPre.dataset.n !== String(sr.length)) {
+          const stick = p.rdPre.scrollHeight - p.rdPre.scrollTop - p.rdPre.clientHeight < 24;
+          p.rdPre.textContent = sr;
+          p.rdPre.dataset.n = String(sr.length);
+          p.rdMeta.textContent = `${sr.length.toLocaleString()} chars`;
+          if (stick) p.rdPre.scrollTop = p.rdPre.scrollHeight;
+        }
+        const sc = m.streaming_content || "";
+        p.content.hidden = !sc;
+        if (sc && p.content.textContent !== sc) p.content.textContent = sc;
+        const tool = m.phase === "tool_running" && m.active_tool;
+        p.tool.hidden = !tool;
+        if (tool) p.tool.textContent = `Running ${m.active_tool}(${m.active_tool_args || ""})`;
+        const waiting = m.phase === "evaluating" ? "Flying the 20 held-out seeds. The scorecard appears in the dock when it finishes." : m.phase === "thinking" && !sr ? "The model is thinking. Nothing has streamed yet." : "";
+        p.wait.hidden = !waiting;
+        p.wait.textContent = waiting;
+        if (T.follow) scrollEnd();
+      }
+
+      const callbacks = { onReplay: () => {}, onGap: () => {} };
+      return {
+        callbacks, append, reset, updateLive, updateNote,
+        setFlights(flights) {
+          flightsByOut = new Map(flights.map((f) => [normPath(f.out_dir), f]));
+          for (const rec of T.fly) attachReplay(rec);
+          updateNote();
+        },
+        setSelected(idx) {
+          selectedFlight = idx;
+          for (const rec of T.fly) if (rec.btn) rec.btn.setAttribute("aria-pressed", Number(rec.btn.dataset.index) === idx ? "true" : "false");
+        },
+        refreshPending() { for (const id of T.pending) { const rec = T.items.get(id); if (rec) { paintBadge(rec); if (rec.outPre && rec.out == null) rec.outPre.textContent = pendingText(); } } },
+        count: () => T.n + T.queue.length,
+      };
+    })();
+
+    // ------------------------------------------------------------ viewport + plate
+    const vtabs = makeTablist($(".rd-vtabs"), [{ id: "model", label: "Model" }, { id: "replay", label: "Replay" }, { id: "exposure", label: "Long exposure" }],
+      { label: "Viewport mode", onSelect: (id) => chooseView(id), panelId: () => "rd-stage" });
+    $(".rd-stage").id = "rd-stage";
+    vtabs.select("model", false, true);
+
+    let plate = null;
+    let plateReady = false;
+    const hud = $(".rd-hud");
+    const stageNote = $(".rd-stage-note");
+    const vctl = $(".rd-vctl");
+    const playBar = $(".rd-play");
+    const fstrip = $(".rd-fstrip");
+
+    // playback bar
+    playBar.innerHTML = `
+      <button type="button" class="btn quiet rd-ico rd-playbtn" aria-label="Pause" title="Pause (space)"></button>
+      <button type="button" class="btn quiet rd-ico rd-restart" aria-label="Restart flight" title="Restart">${ICONS.restart}</button>
+      <label class="rd-speed"><span class="rd-sr">Playback speed</span><select class="select rd-speedsel" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
+      <input type="range" class="rd-scrub" min="0" max="1" step="1" value="0" aria-label="Flight timeline">
+      <span class="rd-time num"></span>`;
+    const playBtn = playBar.querySelector(".rd-playbtn");
+    const scrub = playBar.querySelector(".rd-scrub");
+    const timeEl = playBar.querySelector(".rd-time");
+    playBtn.addEventListener("click", () => plate && plate.toggle());
+    playBar.querySelector(".rd-restart").addEventListener("click", () => plate && plate.restart());
+    playBar.querySelector(".rd-speedsel").addEventListener("change", (e) => plate && plate.setSpeed(e.target.value));
+    scrub.addEventListener("input", () => plate && plate.seek(Number(scrub.value)));
+
+    function seg(label, items, onPick) {
+      const g = h("div", { class: "rd-seg", role: "group", "aria-label": label });
+      for (const [id, text] of items) g.append(h("button", { type: "button", class: "btn small", "data-k": `cam:${id}`, "aria-pressed": "false", text, onclick: () => onPick(id) }));
+      return g;
+    }
+    function paintControls() {
+      const st = plate ? plate.getState() : { camera: "chase", autoRotate: false, wind: true, playing: false, frameCount: 0 };
+      const view = vtabs.current();
+      if (vctl.dataset.view !== view) {
+        vctl.dataset.view = view;
+        vctl.replaceChildren();
+        const reset = () => h("button", { type: "button", class: "btn small", html: `${ICONS.reset}<span>Reset view</span>`, onclick: () => plate && plate.resetView() });
+        if (view === "model") {
+          vctl.append(h("button", { type: "button", class: "btn small", "data-k": "autorotate", "aria-pressed": "false", html: `${ICONS.rotate}<span>Auto-rotate</span>`, onclick: () => plate && plate.setAutoRotate(!plate.getState().autoRotate) }), reset());
+        } else if (view === "replay") {
+          vctl.append(
+            seg("Camera", [["chase", "Chase"], ["orbit", "Orbit"], ["side", "Side"], ["top", "Top"]], (id) => plate && plate.setCamera(id)),
+            h("button", { type: "button", class: "btn small", "data-k": "wind", "aria-pressed": "false", html: `${ICONS.wind}<span>Wind</span>`, onclick: () => plate && plate.setWind(!plate.getState().wind) }),
+            reset());
+        } else vctl.append(reset());
+      }
+      for (const b of vctl.querySelectorAll("[data-k]")) {
+        const k = b.dataset.k;
+        const on = k === "autorotate" ? st.autoRotate : k === "wind" ? st.wind : k.startsWith("cam:") ? st.camera === k.slice(4) : false;
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      }
+      playBar.hidden = view === "model" || !(st.frameCount > 0);
+      const icon = st.playing ? ICONS.pause : ICONS.play;
+      if (playBtn.dataset.icon !== String(st.playing)) {
+        playBtn.dataset.icon = String(st.playing);
+        playBtn.innerHTML = icon;
+      }
+      playBtn.setAttribute("aria-label", st.playing ? "Pause" : "Play");
+      playBtn.title = st.playing ? "Pause (space)" : "Play (space)";
+      scrub.max = String(Math.max(0, (st.frameCount || 1) - 1));
+      paintStageNote();
+    }
+    function paintStageNote() {
+      const view = vtabs.current();
+      let msg = "";
+      if (view !== "model" && !R.flights.length) msg = "No test flights yet. Replay and Long exposure fill in as the run flies them.";
+      else if (view === "model" && !(R.design && R.design.exists && R.design.mesh)) msg = R.design && R.design.exists ? "design.yaml does not describe a glider yet." : "No design.yaml yet.";
+      else if (plate && plate.getState().loading) msg = "Loading flight…";
+      stageNote.textContent = msg;
+      stageNote.hidden = !msg;
+    }
+
+    function chooseView(id) {
+      if (!plate) { paintControls(); paintHud(); return; }
+      if (id !== "model" && !plate.getState().replay && R.flights.length) {
+        const target = lastFlight().index;
+        plate.showFlight(target, { view: id });
+        R.userPickedFlight = false;
+        vtabs.select(id, false, true);
+        paintControls(); paintHud();
+        return;
+      }
+      plate.setView(id);
+      paintControls(); paintHud();
+    }
+    const lastFlight = () => R.flights[R.flights.length - 1];
+
+    function selectFlight(index, { fromUser = true } = {}) {
+      if (fromUser) R.userPickedFlight = true;
+      if (!plate) return;
+      const view = vtabs.current();
+      const opts = fromUser ? (view === "model" ? { view: "replay" } : { view }) : { keepView: true };
+      plate.showFlight(index, opts).then((p) => {
+        if (!p || disposed) return;
+        if (fromUser && view === "model") vtabs.select("replay", false, true);
+        syncSelected();
+      });
+      if (fromUser && view === "model") vtabs.select("replay", false, true);
+      paintControls();
+    }
+
+    // HUD
+    function hudRows(rows) {
+      return rows.map(([k, v, cls]) => `<div class="rd-hud-row"><dt>${esc(k)}</dt><dd class="${cls || ""}">${v}</dd></div>`).join("");
+    }
+    let hudSig = "";
+    function paintHud() {
+      const view = vtabs.current();
+      const st = plate ? plate.getState() : null;
+      let html = "";
+      if (view !== "model" && !R.flights.length) {
+        html = hudRows([["Test flights", "None yet"]]);
+      } else if (view === "replay" && st && st.replay && st.replay.frames.length) {
+        const rep = st.replay, f = rep.frames[Math.min(st.frameIdx, rep.frames.length - 1)];
+        const stress = f.peak_stress_ratio >= 1 ? "brk" : "";
+        html = hudRows([
+          ["Flight", `#${rep.index} ${esc(String(rep.wind).replace(/_/g, " "))}`],
+          ["t", `${f.t.toFixed(2)} s`],
+          ["x / y / z", `${f.x.toFixed(2)} / ${f.y.toFixed(2)} / ${f.z.toFixed(2)} m`],
+          ["Airspeed", `${f.airspeed.toFixed(2)} m/s`],
+          ["alpha / beta", `${f.alpha_deg.toFixed(1)}° / ${f.beta_deg.toFixed(1)}°`],
+          ["Roll / pitch / yaw", `${f.roll_deg.toFixed(0)}° / ${f.pitch_deg.toFixed(0)}° / ${f.yaw_deg.toFixed(0)}°`],
+          ["Load / stress", `${f.load_factor_g.toFixed(2)} g / ${(f.peak_stress_ratio * 100).toFixed(0)}%`, stress],
+          // Flights logged before airframes were recorded can only be shown with the current design.
+          ["Airframe", rep.airframe_source === "flight_record" ? "as flown" : "current design (not recorded for this flight)", rep.airframe_source === "flight_record" ? "" : "brk"],
+          ...(rep.termination && rep.termination !== "ground_contact" ? [["Ended", esc(String(rep.termination).replace(/_/g, " ")), "brk"]] : []),
+        ]);
+      } else if (view === "exposure") {
+        const sel = st && st.flightIndex != null ? R.flights.find((f) => f.index === st.flightIndex) : null;
+        const ref = R.paths && R.paths.reference;
+        const rows = [["Test flights", `${R.flights.length}`]];
+        if (R.flights.length) {
+          const best = R.flights.reduce((m, f) => (f.x_land_m > m.x_land_m ? f : m), R.flights[0]);
+          rows.push(["Best", `${best.x_land_m.toFixed(1)} m · #${best.index}`]);
+        }
+        if (ref && ref.primary_score_m != null) rows.push([`${esc(ref.name)}`, `${ref.primary_score_m.toFixed(2)} m`]);
+        if (sel) {
+          rows.push(["Playing", `#${sel.index} ${esc(String(sel.wind).replace(/_/g, " "))}`]);
+          // Only a ground contact is a landing; a flight cut off by the time limit or a solver failure is not.
+          const notLanded = sel.termination && sel.termination !== "ground_contact";
+          rows.push([notLanded ? "Reached" : "Landed", `${sel.x_land_m.toFixed(2)} m`]);
+          if (notLanded) rows.push(["Ended", esc(String(sel.termination).replace(/_/g, " ")), "brk"]);
+          rows.push(["Peak stress", `${(sel.peak_stress_ratio * 100).toFixed(0)}%`]);
+          rows.push(["Break", sel.structural_failure ? esc(String(sel.break_component || "yes").replace(/^surface:/, "").replace(/:/g, " ")) : "none", sel.structural_failure ? "brk" : ""]);
+        }
+        html = hudRows(rows);
+      } else {
+        const d = R.design;
+        if (!d || !d.exists) html = hudRows([["Design", "No design.yaml yet"]]);
+        else {
+          const errs = !d.valid && d.errors && d.errors.length ? `<div class="rd-hud-err">${esc(d.errors.slice(0, 2).join("; "))}</div>` : "";
+          html = hudRows([
+            ["Design", esc(d.name || "unnamed")],
+            ["Static check", d.valid ? `${ICONS.pass} passed` : `${ICONS.fail} failed`, d.valid ? "ok" : "brk"],
+            ["Mass", d.mass_kg != null ? `${(d.mass_kg * 1000).toFixed(1)} g` : "—"],
+            ["v_max", d.v_max_mps != null ? `${d.v_max_mps.toFixed(1)} m/s` : "—"],
+            ["Span", d.span_m != null ? `${d.span_m.toFixed(2)} m` : "—"],
+            ["Length", d.length_m != null ? `${d.length_m.toFixed(2)} m` : "—"],
+            ["CG x", d.cg_m ? `${(d.cg_m[0] * 1000).toFixed(1)} mm` : "—"],
+            ["Launch", d.launch ? `${d.launch.speed_mps.toFixed(1)} m/s @ ${d.launch.elevation_deg.toFixed(1)}°` : "—"],
+          ]) + errs;
+        }
+      }
+      if (html !== hudSig) { hudSig = html; hud.innerHTML = `<dl>${html}</dl>`; }
+    }
+
+    // flight strip
+    let stripSig = "";
+    function paintStrip() {
+      const sig = JSON.stringify(R.flights.map((f) => [f.index, f.wind, f.x_land_m, f.structural_failure]));
+      if (sig !== stripSig) {
+        stripSig = sig;
+        fstrip.replaceChildren();
+        if (!R.flights.length) {
+          fstrip.append(h("span", { class: "rd-fs-label", text: "Test flights" }), h("span", { class: "dim", text: "None yet. Each one appears here when it lands." }));
+        } else {
+          fstrip.append(h("span", { class: "rd-fs-label", text: `Test flights ${R.flights.length}` }));
+          for (const f of R.flights) {
+            const brk = f.structural_failure;
+            fstrip.append(h("button", { type: "button", class: "rd-chip" + (brk ? " brk" : ""), "data-index": f.index, "aria-pressed": "false",
+              title: `Test flight ${f.index}, ${String(f.wind).replace(/_/g, " ")}, landed ${f.x_land_m.toFixed(2)} m${brk ? `, break${f.break_component ? " at " + f.break_component : ""}` : ""}. Replay it.`,
+              html: `${windMarkSVG(f.wind, 10)}<span class="num">${f.index}</span><span class="dim">${esc(String(f.wind).replace(/_/g, " "))}</span><b class="num">${f.x_land_m.toFixed(1)}</b>${brk ? breakMarkSVG(10) + `<span class="rd-sr">break</span>` : ""}`,
+              onclick: () => selectFlight(f.index) }));
+          }
+        }
+      }
+      syncSelected();
+    }
+    function syncSelected() {
+      const idx = plate ? plate.getState().flightIndex : null;
+      for (const c of fstrip.querySelectorAll(".rd-chip")) {
+        const on = Number(c.dataset.index) === idx;
+        c.setAttribute("aria-pressed", on ? "true" : "false");
+        if (on && c._seen !== idx) {
+          const left = c.offsetLeft, right = left + c.offsetWidth;
+          if (left < fstrip.scrollLeft + 60) fstrip.scrollLeft = Math.max(0, left - 90);
+          else if (right > fstrip.scrollLeft + fstrip.clientWidth - 12) fstrip.scrollLeft = right - fstrip.clientWidth + 24;
+        }
+      }
+      trace.setSelected(idx);
+      progression.update({ selected: idx });
+    }
+
+    // ------------------------------------------------------------ dock
+    const dock = (() => {
+      const meta = $(".rd-dock-meta");
+      const tabs = makeTablist($(".rd-dtabs"), [{ id: "progression", label: "Flight progression" }, { id: "telemetry", label: "Flight telemetry" }, { id: "scorecard", label: "Scorecard" }, { id: "yaml", label: "design.yaml" }],
+        { label: "Dock", panelId: (id) => `rd-p-${id}`, onSelect: (id) => {
+          for (const p of root.querySelectorAll(".rd-panel")) p.hidden = p.id !== `rd-p-${id}`;
+          if (id === "progression") progression.resize();
+          if (id === "telemetry") tele.resize();
+          if (id === "scorecard") drawLandingRule();
+        } });
+      tabs.select("progression", false, true);
+      return { tabs, meta };
+    })();
+    const progression = createProgression($("#rd-p-progression"), { onSelect: (i) => selectFlight(i) });
+    const tele = createTelemetry($("#rd-p-telemetry"), { onSeek: (i) => plate && plate.seek(i) });
+    onCleanup(() => { progression.dispose(); tele.dispose(); });
+
+    // yaml
+    const yamlPanel = $("#rd-p-yaml");
+    const yamlPre = h("pre", { class: "rd-yaml", tabindex: "0" });
+    yamlPanel.append(h("div", { class: "rd-yaml-bar" }, h("span", { class: "dim", text: "design.yaml as the agent last wrote it" }), copyButton(() => yamlPre.textContent, "Copy")), yamlPre);
+    function paintYaml() {
+      const t = (R.design && R.design.yaml_text) || "";
+      if (yamlPre.dataset.sig !== String(t.length) + t.slice(0, 40)) {
+        yamlPre.dataset.sig = String(t.length) + t.slice(0, 40);
+        yamlPre.textContent = t || "";
+        yamlPre.classList.toggle("empty", !t);
+        if (!t) yamlPre.textContent = "No design.yaml has been written yet.";
+      }
+    }
+
+    // scorecard
+    const scPanel = $("#rd-p-scorecard");
+    let lrObserver = null;
+    function drawLandingRule() {
+      const host = scPanel.querySelector(".rd-lr");
+      const sc = R.scorecard;
+      if (!host || !sc || !sc.seed_results) return;
+      const w = Math.max(320, Math.floor(host.clientWidth));
+      host.innerHTML = landingRuleSVG(sc.seed_results, { score: sc.valid ? sc.primary_score_m : null, reference: R.paths && R.paths.reference ? R.paths.reference.primary_score_m : null, width: w, height: 54 });
+    }
+    let scSig = "";
+    function paintScorecard() {
+      const sc = R.scorecard;
+      const links = R.evalReplays;
+      const sig = JSON.stringify([sc && sc.primary_score_m, sc && sc.seed_results && sc.seed_results.length, links.length, sc && sc.valid, R.paths && R.paths.reference]);
+      if (sig === scSig) return;
+      scSig = sig;
+      if (lrObserver) { lrObserver.disconnect(); lrObserver = null; }
+      if (!sc) {
+        const st = R.meta.status;
+        scPanel.innerHTML = `<div class="rd-empty"><h3>Held-out scores are not in yet</h3><p class="dim">${st === "failed" || st === "stopped" || st === "interrupted" ? `This run ${st === "failed" ? "failed" : st === "stopped" ? "was stopped" : "was interrupted"} before the 20 held-out seeds were flown, so there is no primary score.` : "The 20 held-out wind seeds are flown when the run submits or finishes. The scorecard appears here by itself."}</p></div>`;
+        return;
+      }
+      if (!sc.valid) {
+        scPanel.innerHTML = `<div class="rd-empty"><h3 class="brk">The final design was not valid</h3><p class="dim">No primary score was recorded.</p><pre class="rd-pre">${esc((sc.validation_errors || []).join("\n") || "No detail recorded.")}</pre></div>`;
+        return;
+      }
+      const rows = (sc.seed_results || []).map((r, i) => `<tr${r.structural_failure ? ' class="brk"' : ""}>
+          <td class="n">${i + 1}</td><td class="mono">${esc(r.name)}</td><td>${esc(String(r.regime).replace(/_/g, " "))}</td>
+          <td class="n">${fmtMetres(r.x_land_m)}</td><td class="n">${fmtMetres(r.y_land_m)}</td><td class="n">${Number(r.flight_time_s).toFixed(2)} s</td>
+          <td class="n">${(Number(r.peak_stress_ratio) * 100).toFixed(0)}%</td>
+          <td>${r.structural_failure ? `${breakMarkSVG(10)}<span class="brk"> break${r.break_component ? ", " + esc(String(r.break_component).replace(/^surface:/, "").replace(/:/g, " ")) : ""}</span>` : ""}</td></tr>`).join("");
+      const lk = links.map((r) => `<a class="rd-link" href="${esc(r.url)}" target="_blank" rel="noopener">${ICONS.link}<span>${esc(r.name.replace(/\.html$/, "").replace(/_/g, " "))}</span></a>`).join("");
+      scPanel.innerHTML = `
+        <div class="rd-sc-sum">
+          <div class="rd-bignum"><small>Primary score</small><b>${fmtMetres(sc.primary_score_m)}<span> m</span></b></div>
+          <div class="rd-bignum"><small>Median</small><b>${fmtMetres(sc.median_distance_m)}<span> m</span></b></div>
+          <div class="rd-bignum"><small>Min</small><b>${fmtMetres(sc.min_distance_m)}<span> m</span></b></div>
+          <div class="rd-bignum"><small>Max</small><b>${fmtMetres(sc.max_distance_m)}<span> m</span></b></div>
+          <div class="rd-bignum"><small>Break rate</small><b${sc.structural_failure_rate > 0 ? ' class="brk"' : ""}>${fmtPercent(sc.structural_failure_rate)}</b></div>
+          <div class="rd-sc-links"><small>Replays of the best, median and worst seeds</small><div>${lk || '<span class="dim">None saved</span>'}</div></div>
+        </div>
+        <div class="rd-lr" aria-hidden="false"></div>
+        <table class="data rd-sc-table"><thead><tr><th class="n">#</th><th>Seed</th><th>Regime</th><th class="n">Landing, m</th><th class="n">Drift y, m</th><th class="n">Flight time</th><th class="n">Peak stress</th><th>Break</th></tr></thead><tbody>${rows}</tbody></table>`;
+      drawLandingRule();
+      const lr = scPanel.querySelector(".rd-lr");
+      lrObserver = new ResizeObserver(() => drawLandingRule());
+      lrObserver.observe(lr);
+    }
+    onCleanup(() => lrObserver && lrObserver.disconnect());
+
+    function paintDockMeta() {
+      dock.meta.textContent = `${R.flights.length} test flight${R.flights.length === 1 ? "" : "s"} · ${trace.count()} messages`;
+    }
+
+    // ------------------------------------------------------------ data in
+    function pushProgression() {
+      progression.update({
+        flights: R.flights,
+        score: R.scorecard && R.scorecard.valid ? R.scorecard.primary_score_m : null,
+        reference: R.paths && R.paths.reference ? R.paths.reference.primary_score_m : null,
+        referenceName: R.paths && R.paths.reference ? R.paths.reference.name : "",
+        selected: plate ? plate.getState().flightIndex : null,
+      });
+    }
+
+    let pathsBusy = false, pathsAgain = false, pathsGone = false;
+    async function refreshPaths() {
+      if (disposed) return;
+      if (pathsGone) { if (plate) plate.update({ flights: R.flights }); return; }
+      if (pathsBusy) { pathsAgain = true; return; }
+      pathsBusy = true;
+      try {
+        const p = await api.paths(runId);
+        if (disposed) return;
+        R.paths = p;
+        if (plate) plate.update({ paths: p, flights: R.flights });
+        pushProgression();
+        scSig = "";
+        paintScorecard();
+        paintHud();
+      } catch (e) {
+        if (e && (e.status === 404 || e.status === 405)) pathsGone = true;
+        // no paths endpoint (or it failed): the plate draws trails from the individual flights
+        if (plate && !disposed) plate.update({ flights: R.flights });
+      } finally {
+        pathsBusy = false;
+        if (pathsAgain && !disposed) { pathsAgain = false; refreshPaths(); }
+      }
+    }
+
+    let flightsSig = "";
+    function applyFlights(part) {
+      R.flights = part.flights || R.flights;
+      R.scorecard = part.scorecard !== undefined ? part.scorecard : R.scorecard;
+      R.evalReplays = part.eval_replays || R.evalReplays;
+      const sig = JSON.stringify(R.flights.map((f) => [f.index, f.x_land_m, f.structural_failure, f.wind]));
+      const changed = sig !== flightsSig;
+      flightsSig = sig;
+      if (changed) {
+        trace.setFlights(R.flights);
+        paintStrip();
+        refreshPaths();
+        // while the run is live, the newest flight plays unless the reader picked one
+        if (plate && plateReady && R.flights.length && !R.userPickedFlight) {
+          const latest = lastFlight().index;
+          if (plate.getState().flightIndex !== latest) selectFlight(latest, { fromUser: false });
+        }
+        paintStageNote();
+      }
+      pushProgression();
+      paintScorecard();
+      paintDockMeta();
+      header.update();
+      paintHud();
+    }
+    function applyDesign(design) {
+      R.design = design;
+      if (plate) plate.update({ design });
+      paintYaml();
+      paintHud();
+      paintStageNote();
+    }
+    let lastStatus = R.meta.status;
+    function applyMeta(meta) {
+      R.meta = meta;
+      R.metaAt = performance.now();
+      if (R.stopRequested && !isLive()) R.stopRequested = false;
+      header.update();
+      trace.updateLive();
+      if (lastStatus !== meta.status) {
+        lastStatus = meta.status;
+        trace.refreshPending();
+        trace.updateNote();
+        header.finalElapsed();
+        scSig = "";
+        paintScorecard();
+      }
+    }
+
+    trace.callbacks.onReplay = (i) => selectFlight(i);
+    trace.callbacks.onGap = () => {
+      // we missed messages: take the full state once, rebuild once
+      api.state(runId).then((s) => { if (!disposed) { trace.reset(s.messages || []); paintDockMeta(); } }).catch(() => {});
+    };
+
+    // ------------------------------------------------------------ first paint
+    header.update();
+    trace.setFlights(R.flights);
+    trace.append(0, state.messages || []);
+    trace.updateLive();
+    paintStrip();
+    paintYaml();
+    paintScorecard();
+    paintDockMeta();
+    paintControls();
+    paintHud();
+    flightsSig = JSON.stringify(R.flights.map((f) => [f.index, f.x_land_m, f.structural_failure, f.wind]));
+    pushProgression();
+    if (!isLive() && trace.count()) { /* finished runs open at the top of the trace */ }
+
+    // the 3D plate arrives when three.js has loaded; the rest of the page does not wait for it
+    (async () => {
+      const p = await createPlate($(".rd-plate"), { api, runId, mode: "detail" });
+      if (disposed) { p.dispose(); return; }
+      plate = p;
+      plateReady = true;
+      onCleanup(() => p.dispose());
+      p.update({ design: R.design });
+      await refreshPaths();
+      if (disposed) return;
+      p.on("state", () => { paintControls(); paintHud(); syncSelected(); paintStageNote(); });
+      p.on("flight", (payload) => {
+        tele.setFrames(payload.frames);
+        tele.setCursor(p.getState().frameIdx);
+        scrub.value = "0";
+        paintStrip(); paintHud();
+      });
+      p.on("view", (v) => { vtabs.select(v, false, true); paintControls(); paintHud(); });
+      p.on("error", () => { stageNote.textContent = "Could not load that flight."; stageNote.hidden = false; });
+      const timeFmt = (st) => {
+        const rep = st.replay;
+        if (!rep || !rep.frames.length) return "";
+        const f = rep.frames[Math.min(st.frameIdx, rep.frames.length - 1)];
+        return `${f.t.toFixed(2)} / ${rep.frames[rep.frames.length - 1].t.toFixed(2)} s`;
+      };
+      p.onFrame((i, f) => {
+        tele.setCursor(i);
+        scrub.value = String(i);
+        timeEl.textContent = timeFmt(p.getState());
+        if (vtabs.current() === "replay") paintHud();
+      });
+      // open on the signature view when there is something to show
+      if (R.flights.length) {
+        vtabs.select("exposure", false, true);
+        p.setView("exposure");
+        selectFlight(lastFlight().index, { fromUser: false });
+      }
+      paintControls();
+      paintHud();
+      paintStageNote();
+    })().catch((e) => { console.error(e); stageNote.textContent = "The 3D view failed to start."; stageNote.hidden = false; });
+
+    // ------------------------------------------------------------ viewport size: splitter + expand
+    (() => {
+      const work = $(".rd-work"), viz = $(".rd-viz"), split = $(".rd-split"), btn = $(".rd-expand");
+      const KEY = "mc-run-split", MIN_VIEW = 220, MIN_DOCK = 160;
+      let frac = 0.64;
+      try { const v = parseFloat(localStorage.getItem(KEY)); if (v > 0.2 && v < 0.9) frac = v; } catch { /* storage unavailable */ }
+      const apply = () => {
+        const total = viz.clientHeight - split.offsetHeight;
+        if (total <= 0) return;
+        const px = Math.round(Math.max(MIN_VIEW, Math.min(total - MIN_DOCK, frac * total)));
+        viz.style.setProperty("--rd-view-h", `${px}px`);
+        split.setAttribute("aria-valuenow", String(Math.round(frac * 100)));
+      };
+      const save = () => { try { localStorage.setItem(KEY, frac.toFixed(3)); } catch { /* storage unavailable */ } };
+      const setFrac = (f) => { frac = Math.max(0.2, Math.min(0.9, f)); apply(); };
+      split.setAttribute("aria-valuemin", "20");
+      split.setAttribute("aria-valuemax", "90");
+      split.addEventListener("pointerdown", (e) => {
+        e.preventDefault();
+        split.setPointerCapture(e.pointerId);
+        split.classList.add("dragging");
+        const top = viz.getBoundingClientRect().top, total = viz.clientHeight - split.offsetHeight;
+        const move = (ev) => setFrac((ev.clientY - top) / total);
+        const up = () => { split.classList.remove("dragging"); split.removeEventListener("pointermove", move); save(); };
+        split.addEventListener("pointermove", move);
+        split.addEventListener("pointerup", up, { once: true });
+        split.addEventListener("pointercancel", up, { once: true });
+      });
+      split.addEventListener("keydown", (e) => {
+        const step = e.shiftKey ? 0.1 : 0.03;
+        if (e.key === "ArrowUp") { e.preventDefault(); setFrac(frac - step); save(); }
+        else if (e.key === "ArrowDown") { e.preventDefault(); setFrac(frac + step); save(); }
+      });
+      split.addEventListener("dblclick", () => { setFrac(0.64); save(); });
+      const ro = new ResizeObserver(apply);
+      ro.observe(viz);
+      onCleanup(() => ro.disconnect());
+
+      const paintExpand = () => {
+        const on = work.classList.contains("is-expanded");
+        btn.setAttribute("aria-pressed", on ? "true" : "false");
+        btn.innerHTML = `${on ? ICONS.collapse : ICONS.expand}<span>${on ? "Restore" : "Expand"}</span>`;
+        btn.title = on ? "Show the trace and charts again (F or Esc)" : "Give the whole page to the 3D view (F)";
+      };
+      const toggle = (force) => { work.classList.toggle("is-expanded", force); paintExpand(); requestAnimationFrame(apply); };
+      btn.addEventListener("click", () => toggle());
+      const onKey = (e) => {
+        if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
+        const t = e.target;
+        if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName))) return;
+        if (document.querySelector("dialog[open]")) return;
+        if (e.key === "f" || e.key === "F") { e.preventDefault(); toggle(); }
+        else if (e.key === "Escape" && work.classList.contains("is-expanded")) toggle(false);
+      };
+      window.addEventListener("keydown", onKey);
+      onCleanup(() => window.removeEventListener("keydown", onKey));
+      paintExpand();
+      apply();
+    })();
+
+    // space toggles playback while the viewport has focus
+    $(".rd-stage").addEventListener("keydown", (e) => {
+      if (e.key === " " && plate && vtabs.current() !== "model" && e.target.tagName === "CANVAS") { e.preventDefault(); plate.toggle(); }
+    });
+
+    // ------------------------------------------------------------ stream
+    const connEl = $(".rd-conn");
+    const closeStream = api.stream(runId, trace.count(), {
+      meta: (m) => { connEl.hidden = true; applyMeta(m); },
+      design: (d) => { connEl.hidden = true; applyDesign(d); },
+      flights: (f) => { connEl.hidden = true; applyFlights(f); },
+      messages: (d) => {
+        connEl.hidden = true;
+        if (d.reset) trace.reset(d.messages || []); else trace.append(d.start, d.messages || []);
+        paintDockMeta();
+      },
+      error: () => { connEl.hidden = false; },
+    });
+    onCleanup(closeStream);
+
+    const timer = setInterval(() => header.tick(), 1000);
+    onCleanup(() => clearInterval(timer));
+  }
+}

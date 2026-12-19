@@ -1,0 +1,114 @@
+name: foamboard_glider
+description: 5 mm foamboard hand-launched glider with KFm-style wing and carbon spar
+construction: foamboard
+booms:
+  - name: fuselage
+    start: [0.40, 0.0, 0.0]
+    end: [-0.66, 0.0, 0.0]
+    shape: solid_rect
+    material: foamboard
+    width_m: 0.020
+    height_m: 0.030
+    is_primary: true
+
+surfaces:
+  - name: main_wing
+    parent: fuselage
+    parent_station: 0.35
+    symmetry: mirrored
+    incidence_deg: 2.0
+    sections:
+      - length_m: 0.0
+        dihedral_deg: 0.0
+        sweep_deg: 0.0
+        chord_m: 0.16
+        twist_deg: 0.0
+        airfoil:
+          naca4: "2410"
+      - length_m: 0.30
+        dihedral_deg: 3.0
+        sweep_deg: 2.0
+        chord_m: 0.15
+        twist_deg: 0.0
+        airfoil:
+          naca4: "2410"
+      - length_m: 0.22
+        dihedral_deg: 11.0
+        sweep_deg: 4.0
+        chord_m: 0.12
+        twist_deg: -1.5
+        airfoil:
+          naca4: "2410"
+    structure:
+      spar_material: carbon
+      spar_shape: solid_rect
+      spar_x_frac: 0.30
+      spar_width_m: 0.003
+      spar_height_m: 0.004
+      foam_layers: 1
+
+  - name: h_stab
+    parent: fuselage
+    parent_station: 0.96
+    symmetry: mirrored
+    incidence_deg: -0.6
+    sections:
+      - length_m: 0.0
+        dihedral_deg: 0.0
+        sweep_deg: 0.0
+        chord_m: 0.09
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0009"
+      - length_m: 0.17
+        dihedral_deg: 0.0
+        sweep_deg: 6.0
+        chord_m: 0.07
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0009"
+    structure:
+      spar_material: carbon
+      spar_shape: solid_rect
+      spar_x_frac: 0.30
+      spar_width_m: 0.0025
+      spar_height_m: 0.0025
+      foam_layers: 1
+
+  - name: v_fin
+    parent: fuselage
+    parent_station: 0.96
+    symmetry: single
+    incidence_deg: 0.0
+    sections:
+      - length_m: 0.0
+        dihedral_deg: 90.0
+        sweep_deg: 10.0
+        chord_m: 0.09
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0009"
+      - length_m: 0.11
+        dihedral_deg: 90.0
+        sweep_deg: 16.0
+        chord_m: 0.065
+        twist_deg: 0.0
+        airfoil:
+          naca4: "0009"
+    structure:
+      spar_material: carbon
+      spar_shape: solid_rect
+      spar_x_frac: 0.30
+      spar_width_m: 0.0025
+      spar_height_m: 0.0025
+      foam_layers: 1
+
+ballast:
+  - name: nose_trim
+    mass_kg: 0.068
+    parent: fuselage
+    position_frac: 0.04
+
+launch:
+  elevation_deg: 2.0
+  speed_mps: 10.6

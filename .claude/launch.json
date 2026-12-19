@@ -1,0 +1,57 @@
+{
+  "version": "0.0.1",
+  "configurations": [
+    {
+      "name": "replay-viewer",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "http.server", "8765", "--bind", "127.0.0.1"],
+      "port": 8765
+    },
+    {
+      "name": "mission-control",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./agent_runs", "--port", "8771"],
+      "port": 8771
+    },
+    {
+      "name": "mission-control-sandbox",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./.mc_sandbox/agent_runs", "--port", "8772"],
+      "env": {"GLIDERBENCH_HOME": "./.mc_sandbox/home"},
+      "port": 8772
+    },
+    {
+      "name": "run-page-design-loop",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:/Users/Kyle/AppData/Local/Temp/claude/s/645644726607/scratchpad/runs", "--port", "8782"],
+      "env": {
+        "GLIDERBENCH_HOME": "C:/Users/Kyle/AppData/Local/Temp/claude/s/645644726607/scratchpad/home",
+        "PYTHONPATH": "C:/Users/Kyle/Documents/code/glider-bench/.claude/worktrees/run-page-design-loop/src"
+      },
+      "port": 8782
+    },
+    {
+      "name": "mission-control-integrity",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./.pytest_tmp_claude/mc_runs", "--port", "8791"],
+      "env": {"GLIDERBENCH_HOME": "./.pytest_tmp_claude/mc_home"},
+      "port": 8791
+    },
+    {
+      "name": "stub-model",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["tests/stub_openai_server.py", "--port", "8773", "--script", "fly", "--delay", "4"],
+      "port": 8773
+    },
+    {
+      "name": "mission-control-design-loop",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\AppData\\Local\\Temp\\claude\\s\\307582400332\\scratchpad\\instance\\runs", "--port", "8781"],
+      "env": {
+        "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\AppData\\Local\\Temp\\claude\\s\\307582400332\\scratchpad\\instance\\home",
+        "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\home-design-loop\\src"
+      },
+      "port": 8781
+    }
+  ]
+}
