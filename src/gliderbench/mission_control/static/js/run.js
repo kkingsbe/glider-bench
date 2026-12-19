@@ -1038,8 +1038,9 @@ export function mount(el, params, ctx) {
       const sc = R.scorecard;
       if (!host || !sc || !sc.seed_results) return;
       const w = Math.max(200, Math.floor(host.clientWidth));
+      const compactRule = scPanel.clientWidth < 640;   // summary band of a narrow panel: the rule is 10px shorter (see run.css)
       if (!host.clientWidth) return;   // panel hidden: the dock's onSelect redraws when the tab is shown
-      host.innerHTML = landingRuleSVG(sc.seed_results, { score: sc.valid ? sc.primary_score_m : null, reference: R.paths && R.paths.reference ? R.paths.reference.primary_score_m : null, width: w, height: 54 });
+      host.innerHTML = landingRuleSVG(sc.seed_results, { score: sc.valid ? sc.primary_score_m : null, reference: R.paths && R.paths.reference ? R.paths.reference.primary_score_m : null, width: w, height: compactRule ? 44 : 54, compact: compactRule });
     }
     let scSig = "";
     function paintScorecard() {
@@ -1063,7 +1064,12 @@ export function mount(el, params, ctx) {
           <td class="n">${fmtMetres(r.x_land_m)}</td><td class="n c-drift">${fmtMetres(r.y_land_m)}</td><td class="n">${Number(r.flight_time_s).toFixed(2)} s</td>
           <td class="n">${(Number(r.peak_stress_ratio) * 100).toFixed(0)}%</td>
           <td>${r.structural_failure ? `${breakMarkSVG(10)}<span class="brk"> break${r.break_component ? ", " + esc(String(r.break_component).replace(/^surface:/, "").replace(/:/g, " ")) : ""}</span>` : ""}</td></tr>`).join("");
-      const lk = links.map((r) => `<a class="rd-link" href="${esc(r.url)}" target="_blank" rel="noopener">${ICONS.link}<span>${esc(r.name.replace(/\.html$/, "").replace(/_/g, " "))}</span></a>`).join("");
+      // "best 20" / "median 16" / "worst 13" stay whole; the seed name after it is what gives way (ellipsis) when the three links share one row
+      const lk = links.map((r) => {
+        const full = r.name.replace(/\.html$/, "").replace(/_/g, " ");
+        const m = /^(\S+ \d+)(?: (.*))?$/.exec(full);
+        return `<a class="rd-link" href="${esc(r.url)}" target="_blank" rel="noopener" title="${esc(full)}">${ICONS.link}<span class="lk">${m ? `<span class="lk-k">${esc(m[1])}</span>${m[2] ? ` <span class="lk-n">${esc(m[2])}</span>` : ""}` : esc(full)}</span></a>`;
+      }).join("");
       // The table is the subject; the summary is its caption. Wide panel: summary column left, table right.
       // Narrow panel: summary on top, table below (the panel scrolls). The switch is a container query on #rd-p-scorecard.
       scPanel.innerHTML = `

@@ -302,7 +302,7 @@
 .rd-panel { flex: 1; min-height: 0; position: relative; }
 .rd-scroll { overflow: auto; padding: var(--s3); }
 #rd-p-progression { background: var(--plate); overflow: hidden; }
-#rd-p-telemetry { background: var(--plate); padding: var(--s2) var(--s3); overflow: hidden; }
+#rd-p-telemetry { background: var(--plate); padding: var(--s2) var(--s3); overflow: auto; container-type: size; }   /* size container: the plots pick their layout from the panel's own height and width */
 
 .rd-empty { max-width: 60ch; padding: var(--s4) 0; }
 .rd-empty h3 { font-size: var(--fs-m); }
@@ -360,6 +360,21 @@ table.data.rd-sc-table th.n { font-family: var(--font-ui); }
   .rd-sc-links small { display: none; }
   .rd-sc-links > div { justify-content: flex-start; }
 }
+/* Under 640px of panel width the summary has to leave room for the seed table (the subject): caption out (still the group's aria-label),
+   tighter gaps, a shorter landing rule (run.js draws it 44px high here), and the three replay links on ONE row, each giving up the end of its
+   seed name with an ellipsis (the first two words, "best 20", stay whole; title carries the full text). Below 520px the links may take two rows. */
+@container (max-width: 639px) {
+  .rd-sc-sum { padding: var(--s1) var(--s3) 0; gap: var(--s1); }
+  .rd-lr { min-height: 0; }
+  .rd-sc-links small { display: none; }
+  .rd-sc-links > div { margin-top: 0; flex-wrap: nowrap; }
+  .rd-sc-links .rd-link { flex: 0 1 auto; min-width: 0; }
+  .rd-sc-links .rd-link > svg { flex: none; }
+  .rd-sc-links .lk { display: flex; gap: 4px; min-width: 0; white-space: nowrap; }
+  .rd-sc-links .lk-k { flex: none; }
+  .rd-sc-links .lk-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+@container (max-width: 519px) { .rd-sc-links > div { flex-wrap: wrap; } }
 /* Drift y is the least important column: it goes below 880px of panel width. */
 @container (max-width: 879px) { .rd-sc-table .c-drift { display: none; } }
 /* Below ~760px even the seven remaining columns need ~735px: the table scrolls sideways inside its own box rather than widening the panel. */
@@ -405,7 +420,17 @@ table.data.rd-sc-table th.n { font-family: var(--font-ui); }
 .lr-cap { stroke: var(--break); stroke-width: 1; fill: none; }
 .lr-score { fill: var(--ink); }
 
-.tele { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: var(--s2) var(--s4); position: relative; }
+/* Telemetry: a plot never gets less than 96px of drawn area (119px canvas = 96 + the 6px top and 17px bottom axis padding in charts.js).
+   Tall dock: 2x2 fills the panel exactly as before. Short dock: rows keep that minimum and the panel scrolls, first row whole.
+   Short AND wide dock: four across, each plot using the full height, the legend on two lines. */
+.tele { position: relative; }
+.tele-grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(2, minmax(140px, 1fr)); gap: var(--s2) var(--s4); min-height: 100%; }
+/* Short dock, 2x2: the first row takes the panel's whole height, so the second row (and its legend) starts just past the bottom edge and is never sliced; scroll to reach it. */
+@container (max-height: 287px) { .tele-grid { grid-template-rows: max(140px, 100cqh) 140px; } }
+@container (max-height: 287px) and (min-width: 720px) {
+  .tele-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(156px, 1fr); }
+  .tele-grid .tele-head { flex-direction: column; gap: 0; min-height: 32px; }
+}
 .tele-box { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-top: 1px solid var(--line); padding-top: 4px; }
 .tele-box.off { visibility: hidden; }
 .tele-head { display: flex; gap: var(--s4); font-size: var(--fs-xs); line-height: 16px; min-width: 0; }
@@ -414,7 +439,7 @@ table.data.rd-sc-table th.n { font-family: var(--font-ui); }
 .tele-v { color: var(--ink); min-width: 4ch; }
 .sw { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--ink); }
 .sw.b { border-top: 2px dashed var(--ink-3); }
-.tele-plot { position: relative; flex: 1; min-height: 40px; }
+.tele-plot { position: relative; flex: 1; min-height: 119px; }
 .tele-plot canvas { position: absolute; left: 0; top: 0; display: block; }
 .tele-plot .tele-cursor { cursor: col-resize; }
 .tele-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--ink-2); padding: var(--s4); }
