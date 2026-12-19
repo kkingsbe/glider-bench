@@ -590,6 +590,19 @@ def test_endpoints_default_local_without_file(env):
     assert not (env.tmp / "endpoints.json").exists()
 
 
+def test_endpoints_default_home_is_the_working_directory(tmp_path, monkeypatch):
+    from gliderbench.mission_control.endpoints import EndpointStore, default_endpoints_path
+
+    monkeypatch.chdir(tmp_path)
+    monkeypatch.delenv("GLIDERBENCH_HOME", raising=False)
+    assert default_endpoints_path() == tmp_path.resolve() / ".gliderbench" / "endpoints.json"
+    EndpointStore().upsert({"name": "ep", "base_url": "http://h:1/v1"})
+    assert (tmp_path / ".gliderbench" / "endpoints.json").exists()
+
+    monkeypatch.setenv("GLIDERBENCH_HOME", str(tmp_path / "elsewhere"))
+    assert default_endpoints_path() == tmp_path.resolve() / "elsewhere" / "endpoints.json"
+
+
 def test_endpoints_upsert_key_semantics_and_never_leak(env):
     env.start()
     path = env.tmp / "endpoints.json"
