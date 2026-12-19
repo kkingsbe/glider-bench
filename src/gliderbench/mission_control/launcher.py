@@ -1,0 +1,457 @@
+"""Run creation, naming, the scheduler thread, worker spawn/stop and the exit watcher."""
+
+from __future__ import annotations
+
+import json
+import os
+import re
+import shutil
+import subprocess
+import sys
+import threading
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Callable
+
+from .endpoints import NAME_RE, ApiError, EndpointStore
+
+from .runs import (
+    BLOCKING_STATUSES,
+    TERMINAL_STATUSES,
+    _read_json_safe,
+    derive_status,
+    is_run_dir_name,
+    read_run_json,
+)
+
+CommandFactory = Callable[[Path, dict[str, Any]], "list[str]"]
+
+
+def _atomic_write_json(path: Path, data: Any) -> None:
+    tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
+    tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
+    last: Exception | None = None
+    for attempt in range(8):
+        try:
+            tmp.replace(path)
+            return
+        except PermissionError as exc:
+            last = exc
+            time.sleep(0.015 * (attempt + 1))
+    tmp.unlink(missing_ok=True)
+    if last is not None:
+        raise last
+
+
+# Runs in a short-lived intermediate process: start the worker, print its pid, exit. The worker is then an
+# orphan, outside the server's process tree, so tearing that tree down (taskkill /T, an IDE or process
+# manager stopping the server) leaves the run going. Breakaway also takes it out of the server's job
+# where the job allows that. The API key travels in the inherited environment, never in this command line.
+_DETACH_CODE = r"""
+import json, os, subprocess, sys
+cmd, log_path, flags, venv = json.loads(sys.argv[1]), sys.argv[2], int(sys.argv[3]), sys.argv[4]
+if venv:  # Python drops this from the environment once read; the worker needs it to find the venv
+    os.environ["__PYVENV_LAUNCHER__"] = venv
+with open(log_path, "ab") as log:
+    kw = dict(stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, close_fds=True)
+    try:
+        p = subprocess.Popen(cmd, creationflags=flags | 0x01000000, **kw)
+    except OSError:
+        p = subprocess.Popen(cmd, creationflags=flags, **kw)
+print(p.pid, flush=True)
+"""
+
+
+class _WinProcess:
+    """Exit-waitable handle on a process we did not start directly (pid from the intermediate).
+
+    Opens a real process handle (no signal probing: os.kill(pid, 0) terminates the target on Windows).
+    If the worker already exited before the handle was opened, wait() returns None.
+    """
+
+    SYNCHRONIZE = 0x00100000
+    PROCESS_QUERY_LIMITED_INFORMATION = 0x1000
+
+    def __init__(self, pid: int) -> None:
+        import ctypes
+        from ctypes import wintypes
+
+        self.pid = pid
+        self._k = ctypes.WinDLL("kernel32", use_last_error=True)
+        self._k.OpenProcess.restype = wintypes.HANDLE
+        self._k.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        self._k.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        self._k.GetExitCodeProcess.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.DWORD)]
+        self._k.CloseHandle.argtypes = [wintypes.HANDLE]
+        self._h = self._k.OpenProcess(self.SYNCHRONIZE | self.PROCESS_QUERY_LIMITED_INFORMATION, False, pid)
+
+    def wait(self) -> int | None:
+        import ctypes
+        from ctypes import wintypes
+
+        if not self._h:
+            return None
+        try:
+            self._k.WaitForSingleObject(self._h, 0xFFFFFFFF)
+            code = wintypes.DWORD()
+            ok = self._k.GetExitCodeProcess(self._h, ctypes.byref(code))
+            return int(code.value) if ok else None
+        finally:
+            self._k.CloseHandle(self._h)
+            self._h = None
+
+
+def _spawn_detached_windows(cmd: list[str], env: dict[str, str], log_path: Path, flags: int) -> _WinProcess:
+    helper = subprocess.run(
+        [cmd[0], "-I", "-c", _DETACH_CODE, json.dumps(cmd), str(log_path), str(flags), env.get("__PYVENV_LAUNCHER__", "")],
+        env=env,
+        stdin=subprocess.DEVNULL,
+        capture_output=True,
+        text=True,
+        timeout=60,
+        creationflags=subprocess.CREATE_NO_WINDOW,
+    )
+    out = helper.stdout.strip().splitlines()
+    if helper.returncode != 0 or not out or not out[-1].isdigit():
+        raise RuntimeError(f"worker launch helper failed: {(helper.stderr or helper.stdout).strip()[-500:]}")
+    return _WinProcess(int(out[-1]))
+
+
+def default_command(run_dir: Path, run_json: dict[str, Any]) -> list[str]:
+    p = run_json["params"]
+    cmd = [
+        sys.executable, "-m", "gliderbench.runner", "run-agent",
+        "--out", str(run_dir.resolve()),
+        "--base-url", str(p["base_url"]),
+    ]
+    if p.get("model"):
+        cmd += ["--model", str(p["model"])]
+    cmd += ["--mode", str(p["mode"])]
+    if p.get("budget") is not None:
+        cmd += ["--budget", str(p["budget"])]
+    cmd += ["--max-turns", str(p["max_turns"]), "--temperature", str(p["temperature"]), "--max-tokens", str(p["max_tokens"])]
+    if not p.get("allow_python", True):
+        cmd.append("--no-python")
+    if not p.get("stream", True):
+        cmd.append("--no-stream")
+    return cmd
+
+
+def _slug(model: str | None) -> str:
+    if not model:
+        return "auto"
+    last = model.replace("\\", "/").rstrip("/").split("/")[-1].lower()
+    slug = re.sub(r"[^a-z0-9]+", "_", last).strip("_")[:40].strip("_")
+    return slug or "model"
+
+
+def _num(body: dict[str, Any], key: str, default: Any, lo: float, hi: float, *, integer: bool) -> Any:
+    v = body.get(key, default)
+    if isinstance(v, bool) or not isinstance(v, (int, float)) or (integer and isinstance(v, float) and not v.is_integer()):
+        raise ApiError(400, f"'{key}' must be {'an integer' if integer else 'a number'}")
+    if not (lo <= v <= hi):
+        raise ApiError(400, f"'{key}' must be between {lo:g} and {hi:g}")
+    return int(v) if integer else float(v)
+
+
+def _tail(path: Path, n: int = 20) -> str:
+    try:
+        lines = path.read_text(encoding="utf-8", errors="replace").splitlines()
+    except OSError:
+        return ""
+    return "\n".join(lines[-n:])
+
+
+class RunLauncher:
+    def __init__(
+        self,
+        runs_dir: Path,
+        endpoints: EndpointStore,
+        command_factory: CommandFactory | None = None,
+        interval: float = 1.0,
+    ) -> None:
+        self.runs_dir = Path(runs_dir)
+        self.endpoints = endpoints
+        self.command_factory = command_factory or default_command
+        self.interval = interval
+        self._lock = threading.RLock()
+        self._stop = threading.Event()
+        self._thread: threading.Thread | None = None
+        self._watchers: dict[str, threading.Thread] = {}
+
+    # -- run creation -------------------------------------------------------
+
+    def create_runs(self, body: Any) -> list[str]:
+        if not isinstance(body, dict):
+            raise ApiError(400, "Body must be a JSON object")
+        mode = body.get("mode", "iterative")
+        if mode not in ("iterative", "one_shot"):
+            raise ApiError(400, "'mode' must be 'iterative' or 'one_shot'")
+        budget = body.get("budget")
+        if budget is not None:
+            budget = _num(body, "budget", None, 0, 200, integer=True)
+        # The same check every other entry point uses: a mode and a budget that contradict each
+        # other (one_shot with flights, iterative with none) are refused before a run is queued.
+        from gliderbench.config import ConfigError, resolve_run_config
+
+        try:
+            resolve_run_config(mode=mode, flight_budget=budget)
+        except ConfigError as exc:
+            raise ApiError(400, str(exc)) from None
+        max_turns = _num(body, "max_turns", 100, 1, 500, integer=True)
+        temperature = _num(body, "temperature", 0.6, 0, 2, integer=False)
+        max_tokens = _num(body, "max_tokens", 4096, 256, 65536, integer=True)
+        repeats = _num(body, "repeats", 1, 1, 20, integer=True)
+        flags = {}
+        for key in ("allow_python", "stream"):
+            v = body.get(key, True)
+            if not isinstance(v, bool):
+                raise ApiError(400, f"'{key}' must be a boolean")
+            flags[key] = v
+
+        endpoint_name = body.get("endpoint")
+        if not isinstance(endpoint_name, str) or not endpoint_name:
+            raise ApiError(400, "'endpoint' (profile name) is required")
+        profile = self.endpoints.get(endpoint_name)
+        if profile is None:
+            raise ApiError(400, f"Unknown endpoint '{endpoint_name}'")
+
+        models_in = body.get("models")
+        if models_in is None:
+            models_in = []
+        if not isinstance(models_in, list) or not all(isinstance(m, str) and m.strip() for m in models_in):
+            raise ApiError(400, "'models' must be a list of non-empty strings")
+        models: list[str | None] = [m.strip() for m in models_in] or [None]
+
+        name = body.get("name")
+        total = len(models) * repeats
+        if name is not None:
+            if total != 1:
+                raise ApiError(400, "'name' is only allowed when exactly one run results")
+            if not isinstance(name, str) or not NAME_RE.match(name) or not is_run_dir_name(name):
+                raise ApiError(400, "'name' must match ^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
+
+        from gliderbench.agent_runner import _normalize_base_url
+
+        base_url = _normalize_base_url(profile["base_url"])
+        tag = "iter" if mode == "iterative" else "oneshot"
+        batch_id = f"batch_{int(time.time())}_{uuid.uuid4().hex[:6]}" if total > 1 else None
+        base_time = time.time()
+
+        with self._lock:
+            self.runs_dir.mkdir(parents=True, exist_ok=True)
+            created: list[str] = []
+            try:
+                for model in models:
+                    for _ in range(repeats):
+                        i = len(created)
+                        if name is not None:
+                            rid = name
+                        else:
+                            n = 1
+                            while (self.runs_dir / f"{_slug(model)}_{tag}_{n:02d}").exists():
+                                n += 1
+                            rid = f"{_slug(model)}_{tag}_{n:02d}"
+                        run_dir = self.runs_dir / rid
+                        try:
+                            run_dir.mkdir()
+                        except FileExistsError:
+                            raise ApiError(409, f"Run '{rid}' already exists") from None
+                        created.append(rid)
+                        run_json = {
+                            "run_id": rid,
+                            "source": "ui",
+                            "batch_id": batch_id,
+                            "queued_at": base_time + i * 0.001,
+                            "started_at": None,
+                            "pid": None,
+                            "params": {
+                                "endpoint": endpoint_name,
+                                "base_url": base_url,
+                                "model": model,
+                                "mode": mode,
+                                "budget": budget,
+                                "max_turns": max_turns,
+                                "temperature": temperature,
+                                "max_tokens": max_tokens,
+                                "allow_python": flags["allow_python"],
+                                "stream": flags["stream"],
+                            },
+                        }
+                        _atomic_write_json(run_dir / "run.json", run_json)
+            except Exception:
+                for rid in created:  # all-or-nothing
+                    shutil.rmtree(self.runs_dir / rid, ignore_errors=True)
+                raise
+        return created
+
+    # -- stop ---------------------------------------------------------------
+
+    def stop_run(self, run_id: str) -> str:
+        run_dir = self.runs_dir / run_id
+        if not NAME_RE.match(run_id) or not run_dir.is_dir():
+            raise ApiError(404, f"Run '{run_id}' not found")
+        with self._lock:
+            status = derive_status(run_dir)
+            if status == "queued":
+                extras = [p.name for p in run_dir.iterdir() if p.name != "run.json"]
+                if extras:
+                    raise ApiError(409, f"Queued run has unexpected files: {', '.join(extras)}")
+                shutil.rmtree(run_dir)
+                return "removed"
+            if status in BLOCKING_STATUSES:
+                (run_dir / "stop_requested").touch()
+                return "stopping"
+            if status == "interrupted":
+                live = _read_json_safe(run_dir / "live_state.json")
+                live = live if isinstance(live, dict) else {}
+                live.update(
+                    {
+                        "run_id": run_id,
+                        "status": "stopped",
+                        "phase": "stopped",
+                        "error": "Marked stopped: worker was no longer running",
+                        "updated_at": time.time(),
+                    }
+                )
+                _atomic_write_json(run_dir / "live_state.json", live)
+                return "stopped"
+            raise ApiError(409, f"Run '{run_id}' is {status} and cannot be stopped")
+
+    # -- scheduler ----------------------------------------------------------
+
+    def tick(self) -> str | None:
+        """Spawn the oldest queued run if nothing is active. Returns the spawned run_id."""
+        with self._lock:
+            if not self.runs_dir.exists():
+                return None
+            queued: list[tuple[float, str]] = []
+            now = time.time()
+            for d in self.runs_dir.iterdir():
+                if not is_run_dir_name(d.name) or not d.is_dir():
+                    continue
+                status = derive_status(d, now)
+                if status in BLOCKING_STATUSES:
+                    return None
+                if status == "queued":
+                    queued.append((float(read_run_json(d).get("queued_at") or 0), d.name))
+            if not queued:
+                return None
+            _, run_id = min(queued)
+            self._spawn(self.runs_dir / run_id)
+            return run_id
+
+    def _fail(self, run_dir: Path, error: str) -> None:
+        live = _read_json_safe(run_dir / "live_state.json")
+        live = live if isinstance(live, dict) else {}
+        live.update(
+            {"run_id": run_dir.name, "status": "failed", "phase": "failed", "error": error, "updated_at": time.time()}
+        )
+        _atomic_write_json(run_dir / "live_state.json", live)
+
+    def _spawn(self, run_dir: Path) -> None:
+        run_json = read_run_json(run_dir)
+        params = run_json.get("params") or {}
+        profile = self.endpoints.get(params.get("endpoint")) if params.get("endpoint") else None
+        if params.get("endpoint") and profile is None:
+            self._fail(run_dir, f"Endpoint profile '{params['endpoint']}' no longer exists")
+            return
+        api_key = profile["api_key"] if profile else None
+
+        env = os.environ.copy()
+        env["PYTHONUNBUFFERED"] = "1"
+        if api_key:
+            env["OPENAI_API_KEY"] = api_key
+        else:
+            env.pop("OPENAI_API_KEY", None)
+
+        try:
+            cmd = list(self.command_factory(run_dir, run_json))
+            if sys.platform == "win32" and cmd and cmd[0] == sys.executable and sys.prefix != sys.base_prefix:
+                # In a venv, sys.executable is a redirector that runs the real interpreter inside a
+                # kill-on-close job, so the worker would die with the redirector when the server's process
+                # tree is torn down. Start the real interpreter and point it at the venv the way the
+                # redirector does (__PYVENV_LAUNCHER__), so nothing but the worker holds the worker.
+                base = getattr(sys, "_base_executable", None)
+                if base and Path(base).is_file() and Path(base) != Path(sys.executable):
+                    cmd[0] = base
+                    env["__PYVENV_LAUNCHER__"] = sys.executable
+            kwargs: dict[str, Any] = {}
+            if sys.platform == "win32":
+                # Own hidden console, not the server's: the worker survives the server's console closing
+                # and does not get its Ctrl+C. CREATE_NO_WINDOW rather than DETACHED_PROCESS, so the
+                # console tools the worker runs inherit that hidden console instead of each popping
+                # up a window of its own.
+                kwargs["creationflags"] = subprocess.CREATE_NO_WINDOW | subprocess.CREATE_NEW_PROCESS_GROUP
+            else:
+                kwargs["start_new_session"] = True
+            if sys.platform == "win32":
+                proc: Any = _spawn_detached_windows(cmd, env, run_dir / "run.log", kwargs["creationflags"])
+            else:
+                with open(run_dir / "run.log", "ab") as log:
+                    proc = subprocess.Popen(
+                        cmd, env=env, stdin=subprocess.DEVNULL, stdout=log, stderr=subprocess.STDOUT, close_fds=True, **kwargs
+                    )
+        except Exception as exc:
+            self._fail(run_dir, f"Failed to spawn worker: {type(exc).__name__}: {exc}")
+            return
+
+        # Mark as starting so the scheduler never double-spawns (unless the worker already wrote its own).
+        if not (run_dir / "live_state.json").exists():
+            now = time.time()
+            _atomic_write_json(
+                run_dir / "live_state.json",
+                {
+                    "run_id": run_dir.name,
+                    "model": params.get("model"),
+                    "base_url": params.get("base_url"),
+                    "mode": params.get("mode"),
+                    "status": "starting",
+                    "phase": "starting",
+                    "error": None,
+                    "pid": proc.pid,
+                    "updated_at": now,
+                },
+            )
+        t = threading.Thread(target=self._watch, args=(run_dir, proc), name=f"watch-{run_dir.name}", daemon=True)
+        self._watchers[run_dir.name] = t
+        t.start()
+
+    def _watch(self, run_dir: Path, proc: Any) -> None:
+        code = proc.wait()
+        if code is None:
+            # No handle on the worker (Windows: it exited before we could open one, or opening was refused).
+            # Don't guess; a dead worker without a final status shows as interrupted once its heartbeat ages.
+            return
+        with self._lock:
+            live = _read_json_safe(run_dir / "live_state.json")
+            if isinstance(live, dict) and live.get("status") in TERMINAL_STATUSES:
+                return
+            tail = _tail(run_dir / "run.log", 20)
+            error = tail or f"Worker exited with code {code} without writing a final status"
+            if not run_dir.exists():
+                return
+            self._fail(run_dir, error)
+
+    def _loop(self) -> None:
+        while not self._stop.is_set():
+            try:
+                self.tick()
+            except Exception:
+                pass
+            self._stop.wait(self.interval)
+
+    def start(self) -> None:
+        if self._thread is not None and self._thread.is_alive():
+            return
+        self._stop.clear()
+        self._thread = threading.Thread(target=self._loop, name="mc-scheduler", daemon=True)
+        self._thread.start()
+
+    def shutdown(self) -> None:
+        """Stop the scheduler thread. Workers keep running: runs are independent."""
+        self._stop.set()
+        t = self._thread
+        if t is not None and t.is_alive() and t is not threading.current_thread():
+            t.join(timeout=5)

@@ -1,0 +1,22 @@
+{
+  "profiles": [
+    {
+      "name": "local",
+      "base_url": "http://localhost:8888/v1",
+      "api_key": "sk-unsloth-e691de02b7a03c8f9c5f07be59930b66",
+      "default_model": null
+    },
+    {
+      "name": "stub",
+      "base_url": "http://127.0.0.1:8773/v1",
+      "api_key": null,
+      "default_model": null
+    },
+    {
+      "name": "dead",
+      "base_url": "http://127.0.0.1:9/v1",
+      "api_key": null,
+      "default_model": null
+    }
+  ]
+}

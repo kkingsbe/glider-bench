@@ -1,0 +1,29 @@
+# Python & virtualenvs
+.venv/
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.pytest_tmp*/
+dist/
+build/
+
+# Local runs, replays & generated dashboards
+agent_runs/
+sweep_runs/
+eval_out/
+compare_out/
+dashboard_out/
+replays/
+ws_*/
+.soarsim_ledgers/
+*.html
+!src/gliderbench/mission_control/static/**/*.html
+!src/gliderbench/mission_control/static/index.html
+.evaluator/
+
+# OS / editor noise
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

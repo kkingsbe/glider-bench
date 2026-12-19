@@ -1,0 +1,137 @@
+name: optimized_ceiling
+description: Differential-evolution optimized polyhedral built-up balsa/carbon glider
+booms:
+- name: fuselage
+  start:
+  - 0.42
+  - 0.0
+  - 0.0
+  end:
+  - -0.6693194323737651
+  - 0.0
+  - 0.0
+  shape: hollow_circle
+  material: carbon
+  width_m: 0.01
+  height_m: 0.01
+  wall_thickness_m: 0.0012
+  is_primary: true
+surfaces:
+- name: main_wing
+  parent: fuselage
+  parent_station: 0.31580542524381944
+  symmetry: mirrored
+  incidence_deg: 0.16150287506315752
+  sections:
+  - length_m: 0.0
+    dihedral_deg: 0.0
+    sweep_deg: 0.0
+    chord_m: 0.11877724054686707
+    twist_deg: 0.0
+    airfoil:
+      naca4: '1408'
+      te_thickness_frac: 0.0
+  - length_m: 0.3386455646972492
+    dihedral_deg: 7.709693444757972
+    sweep_deg: 3.948877342969869
+    chord_m: 0.08985559260423788
+    twist_deg: -0.11867479680132505
+    airfoil:
+      naca4: '1408'
+      te_thickness_frac: 0.0
+  - length_m: 0.22576370979816615
+    dihedral_deg: 13.539898419610504
+    sweep_deg: 6.581462238283115
+    chord_m: 0.060933944661608695
+    twist_deg: -0.2966869920033126
+    airfoil:
+      naca4: '1408'
+      te_thickness_frac: 0.0
+  structure:
+    spar_material: carbon
+    spar_shape: solid_rect
+    spar_x_frac: 0.3
+    spar_width_m: 0.0025
+    spar_height_m: 0.002474715572928696
+    rib_thickness_m: 0.0018
+    rib_spacing_m: 0.075
+    le_width_m: 0.0035
+    le_height_m: 0.0035
+    te_width_m: 0.005
+    te_height_m: 0.0018
+- name: h_stab
+  parent: fuselage
+  parent_station: 0.97
+  symmetry: mirrored
+  incidence_deg: 0.4090653083601645
+  sections:
+  - length_m: 0.0
+    dihedral_deg: 0.0
+    sweep_deg: 0.0
+    chord_m: 0.085
+    twist_deg: 0.0
+    airfoil:
+      naca4: 0009
+      te_thickness_frac: 0.0
+  - length_m: 0.19
+    dihedral_deg: 0.0
+    sweep_deg: 5.0
+    chord_m: 0.06
+    twist_deg: 0.0
+    airfoil:
+      naca4: 0009
+      te_thickness_frac: 0.0
+  structure:
+    spar_material: carbon
+    spar_shape: solid_rect
+    spar_x_frac: 0.3
+    spar_width_m: 0.0025
+    spar_height_m: 0.0025
+    rib_thickness_m: 0.0015
+    rib_spacing_m: 0.06
+    le_width_m: 0.003
+    le_height_m: 0.003
+    te_width_m: 0.004
+    te_height_m: 0.0015
+- name: v_fin
+  parent: fuselage
+  parent_station: 0.97
+  symmetry: single
+  incidence_deg: 0.0
+  sections:
+  - length_m: 0.0
+    dihedral_deg: 90.0
+    sweep_deg: 10.0
+    chord_m: 0.09
+    twist_deg: 0.0
+    airfoil:
+      naca4: 0009
+      te_thickness_frac: 0.0
+  - length_m: 0.12
+    dihedral_deg: 90.0
+    sweep_deg: 18.0
+    chord_m: 0.06
+    twist_deg: 0.0
+    airfoil:
+      naca4: 0009
+      te_thickness_frac: 0.0
+  structure:
+    spar_material: carbon
+    spar_shape: solid_rect
+    spar_x_frac: 0.3
+    spar_width_m: 0.0025
+    spar_height_m: 0.0025
+    rib_thickness_m: 0.0015
+    rib_spacing_m: 0.06
+    le_width_m: 0.003
+    le_height_m: 0.003
+    te_width_m: 0.004
+    te_height_m: 0.0015
+ballast:
+- name: nose_ballast
+  mass_kg: 0.010761052014888257
+  parent: fuselage
+  position_frac: 0.04
+launch:
+  elevation_deg: 11.473620074444131
+  speed_mps: 14.552

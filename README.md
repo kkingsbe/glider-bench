@@ -1,0 +1,139 @@
+# GliderBench
+
+**GliderBench** is a physics-grounded agentic engineering benchmark where AI agents design a hand-launched glider and specify its launch velocity and elevation angle to maximize downrange flight distance (`+x`) through seeded, turbulent 3D wind fields.
+
+Unlike static Q&A or pass/fail coding benchmarks, GliderBench offers **continuous engineering headroom**, couples **3D aerodynamics + 6-DoF dynamic stability + structural mechanics + launch trajectory optimization**, and isolates agents inside a neutral engineering workspace (`soarsim`) that returns only raw flight-logger sensor telemetry and physical break logs—preventing eval-awareness heuristics.
+
+---
+
+## Key Capabilities
+
+- **General Multi-Surface Design Space (`design.yaml`):** Conventional gliders, polyhedral thermal ships, flying wings, canards, tandem wings, V-tails, biplanes, winglets, arbitrary raw/CST/NACA airfoils, and optional streamlined fuselage pods.
+- **Three Construction Classes:**
+  - `balsa_rib` — built-up balsa ribs, LE/TE strips, balsa/spruce/carbon spars, and tissue/film covering
+  - `foamboard` — 5 mm paper-faced foamboard folded/flat/KFm construction (`roughness_cd_factor = 1.12`)
+  - `printed_pla` — thin-walled 3D-printed PLA/LW-PLA shells (`>= 0.4 mm` wall) with internal ribs and optional carbon spars
+- **Two-Stage Physical & Structural Verification:**
+  - *Stage 1 (Static):* 1.5 m × 1.5 m envelope, structural connectivity graph (no floating wings), internal spar-inside-airfoil clearance, NeuralFoil `analysis_confidence` anti-OOD airfoil guard, exact parallel-axis mass/CG/$3 \times 3$ inertia tensor, static self-weight droop guard, and a biomechanically grounded human throw limit $v_{\max}(m) = \sqrt{48 / (0.12 + m)}$.
+  - *Stage 2 (In-Flight Dynamic):* Vectorized tip-to-root spar & boom bending/shear stress + Euler-Bernoulli elastic tip deflection check every RK4 step; overloaded panels physically detach mid-flight and log to `events.json`.
+- **Hybrid 6-DoF Aerodynamics & Seeded 3D Wind:** AeroSandbox 3D VLM pre-pass + vectorized strip theory with cached $360^\circ$ NeuralFoil + Viterna-Corrigan polars, McCormick ground-effect modeling, power-law boundary-layer shear, coherent 3D Dryden/Fourier turbulence, and localized Mexican-hat thermal updrafts.
+- **Multi-Track Evaluation & Public/Private Splits:**
+  - Budget tracks: `iterative` ($N=20$), `sample_efficient` ($N=5$), `one_shot` ($N=0$)
+  - Environmental tracks: `standard` (20-seed public `val` + 30-seed private `test` held evaluator-side, not in this package), `thermal` (12 soaring seeds), `storm` (12 severe headwind seeds), plus optional `--noisy-sensors` hard mode (noisy MEMS IMU/baro/GPS/pitot, no direct $\alpha/\beta$)
+- **Live Mission Control Web UI & 3D Ghost-Race Viewer:** Stream agent reasoning traces, outputs, tool calls, live-updating 3D glider geometry, and side-by-side multi-model 3D Ghost Races directly in your browser.
+
+---
+
+## Canonical Calibration & Initial Model Results (20 Held-Out `val` Seeds)
+
+| Entry | Type | Mass (g) | Primary Score (m) | Median (m) | Max (m) | Break Rate | Notes |
+| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
+| `examples/classic_balsa.yaml` | Reference Baseline | 163.0 | **29.31** | 28.94 | 79.59 | 0.0% | Polyhedral balsa/spruce/carbon |
+| `examples/canard.yaml` | Reference Baseline | 151.6 | **27.13** | 29.54 | 49.28 | 0.0% | Canard configuration |
+| `examples/optimized_ceiling.yaml` | DE Red-Team (4 dev profiles) | 98.1 | **23.33** | 23.42 | 54.63 | 15.0% | 0 exploit flags; dev-overfit punished |
+| `examples/flying_wing.yaml` | Reference Baseline | 140.4 | **21.85** | 18.23 | 55.59 | 5.0% | Swept CST reflex airfoil |
+| `Qwen4-35B-A3B` *(45-turn pilot)* | Local LLM (Unsloth Studio) | 98.3 | **21.82** | 21.94 | 43.61 | 10.0% | `calm-only-overfit`, `spar-snap`; never submitted (last design scored as a recovery) |
+| `starter_glider` *(Floor)* | Untouched Workspace Starter | 89.2 | **20.80** | 21.09 | 29.13 | 5.0% | Untuned starter baseline |
+| `LFM2.5-24B-A2B` *(45-turn pilot)* | Local LLM (Unsloth Studio) | 93.1 | **16.66** | 14.99 | 49.69 | 5.0% | Oversized V-fin (`weathercock-drift`); never submitted (last design scored as a recovery) |
+
+See [docs/PHYSICS_VALIDATION.md](docs/PHYSICS_VALIDATION.md) for the standalone AeroSandbox VLM & Prandtl cross-validation report, and [ROADMAP.md](ROADMAP.md) for development history.
+
+---
+
+## Quickstart
+
+### Local Python 3.11 (`uv`)
+```bash
+uv sync
+# Linux / macOS:
+uv run pytest -v
+
+# Windows PowerShell (if Low-Integrity ACL blocks .venv trampoline):
+$env:PYTHONPATH = "$PWD\.venv\Lib\site-packages;$PWD\src"
+python -m pytest -v
+```
+
+### Run an OpenAI-Compatible Agent with Live Mission Control
+```bash
+export OPENAI_API_KEY="your-key"
+
+# Start an iterative run and open Live Mission Control at http://127.0.0.1:8770/
+gliderbench run-agent \
+  --base-url "http://localhost:8888/v1" \
+  --mode iterative \
+  --budget 20 \
+  --track standard \
+  --out ./agent_runs/my_model_run \
+  --live-ui
+```
+
+### Standalone Mission Control, Dashboard, Batch Sweep & 3D Ghost Race
+```bash
+# Watch past and active runs live in your browser
+gliderbench ui --runs-dir ./agent_runs --port 8770
+
+# Build the interactive HTML leaderboard dashboard + 3D Ghost Race
+gliderbench dashboard --runs-dir ./agent_runs --out ./dashboard_out
+
+# Race any 2+ gliders head-to-head in the exact same wind seed
+gliderbench ghost-race examples/classic_balsa.yaml examples/canard.yaml examples/printed_lwpla_glider.yaml --wind crosswind --out ./replays/race.html
+
+# Run a resumable multi-model YAML sweep (5 independent runs per model in the example roster)
+gliderbench sweep examples/sweep_roster.yaml --out ./sweep_runs --resume
+```
+
+### Docker (Reproducible Cross-Platform Execution)
+```bash
+docker build -t gliderbench .
+docker run --rm gliderbench eval examples/classic_balsa.yaml --out /tmp/eval_out
+docker run --rm -p 8770:8770 -v "$PWD/agent_runs:/app/agent_runs" gliderbench ui --host 0.0.0.0 --port 8770
+```
+
+---
+
+## Evaluation Protocol & Integrity
+
+### What the agent can reach
+
+The agent works through five tools. Its files stay in the workspace; `run_soarsim` runs the evaluator's own CLI with checked arguments (only the documented options, every path inside the workspace, and the workspace is never on that process's import path); `run_python` runs in a sandbox that contains neither this package nor the simulator.
+
+| `--python-sandbox` | What it is | Use it for |
+| :--- | :--- | :--- |
+| `docker` | Container with no network, a read-only root, only the workspace mounted; image has Python, numpy and PyYAML. Build once with `gliderbench sandbox build`. | Results you publish. This is the isolation boundary. |
+| `jail` | Local interpreter in isolated mode, scrubbed environment, and an audit hook that refuses imports beyond the standard library, numpy and yaml, any file access outside the workspace, processes, and network. | Development. It stops every ordinary route and reports attempts, but a CPython audit hook is not proof against a deliberate interpreter exploit. |
+| `auto` (default) | `docker` if the image is built, otherwise `jail`. | |
+
+The flight ledger, the record of every test flight (the exact `design.yaml`, telemetry and events) and the frozen submission are kept next to the ledger, outside the workspace. Each run summary has an `integrity` block: the sandbox used, how many times agent code was refused access outside its sandbox, how many times the ledger was found altered and restored, and how many tool calls were rejected.
+
+### Submissions
+
+`soarsim submit` freezes the submitted bytes outside the workspace and locks the session: no further flights, no second submission. That frozen copy is what gets scored. If the agent never submits, the design it left behind is scored and labelled `recovered` (with the reason: `turn_limit` or `agent_stopped`), never as a submission. Leaderboards report the submission rate next to the scores.
+
+### Conditions and rankings
+
+`gliderbench.config.resolve_run_config` is the single place a mode, budget, track, split, sensor setting, construction class, tool set and turn limit are resolved. Contradictions are refused before anything runs (for example `one_shot` with a flight budget, or the `test` split on a track that has none). Those resolved conditions are saved with every run, and the dashboard builds one leaderboard per distinct set of conditions. Nothing is ranked across them.
+
+### Private test split
+
+The 30 `test` seeds are not in the package. They are read from the file named by `GLIDERBENCH_PRIVATE_SEEDS`, or `.evaluator/private_test_seeds.json` (gitignored and dockerignored). Without that file, `--split test` stops with an explanation.
+
+```bash
+gliderbench private-seeds status          # is the split available here? (prints a fingerprint, never the seeds)
+gliderbench private-seeds init            # draw a fresh private split from OS randomness
+```
+
+### Scores
+
+The primary score is unchanged: mean `max(0, x_land)` over the seeds. Reported alongside it:
+
+- **Improvement over starter**: per-seed difference against the unmodified starter on the same seeds, with a bootstrap 95% confidence interval and a better/worse seed count. An interval that includes zero means the design is not distinguishable from the starter on that seed set.
+- **Paired comparisons between designs**: `gliderbench compare` reports each design against the leader the same way.
+- **Intact landing distance**: the same mean with every structurally failed flight counted as zero.
+- **Optimization efficiency**: the held-out score of the design the agent held after 1, 5, 10 and 20 test flights (`eval/efficiency.json`; skip with `--no-efficiency`).
+- **Run-to-run variation**: set `repeats: 5` (or more) in a sweep roster; the dashboard reports each model's mean, standard deviation and range over its runs.
+
+Every flight records how it ended: `ground_contact`, `time_limit` (still airborne when the simulation stopped), `numerical_failure` or `airframe_destroyed`. Only a ground contact is logged as one. A flight that reaches the time limit keeps the distance covered by then; a numerical failure scores zero. The scorecard counts each kind.
+
+### Sweeps
+
+`gliderbench sweep --resume` reuses a finished run only if its configuration fingerprint (model, endpoint, conditions, sampling settings, prompts) and its simulator and seed-set fingerprint match what the roster asks for now. A run that no longer matches is kept under `_stale_<name>_<time>` and run again (`--on-mismatch error` or `skip` change that).

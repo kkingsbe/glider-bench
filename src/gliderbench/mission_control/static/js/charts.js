@@ -1,0 +1,435 @@
+// charts.js: the 2D charts of the run page. Landing distances on a shared metre scale
+// (progression, held-out landing rule) and the four synced telemetry plots.
+// Colours come from CSS custom properties, so the light theme needs no code.
+
+const SVGNS = "http://www.w3.org/2000/svg";
+
+export function esc(v) {
+  return String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+}
+
+// ---------------------------------------------------------------- wind marks
+// Wind is told by shape, never by colour: colour roles are reserved (live, break, ok).
+
+const WIND_SHAPES = ["circle", "diamond", "square", "triangle", "ring", "bar"];
+const KNOWN_WINDS = { calm: "circle", light_breeze: "diamond", crosswind: "square", gusty: "triangle" };
+const shapeCache = new Map();
+
+export function windShape(wind) {
+  const w = String(wind || "calm");
+  if (KNOWN_WINDS[w]) return KNOWN_WINDS[w];
+  if (!shapeCache.has(w)) {
+    let h = 0;
+    for (const ch of w) h = (h * 31 + ch.charCodeAt(0)) >>> 0;
+    shapeCache.set(w, WIND_SHAPES[4 + (h % 2)]);
+  }
+  return shapeCache.get(w);
+}
+
+/** SVG path/element markup for a wind mark centred on (cx, cy) with half-size r. */
+export function windMarkInner(wind, cx, cy, r) {
+  cx = +cx; cy = +cy;
+  switch (windShape(wind)) {
+    case "circle": return `<circle cx="${cx}" cy="${cy}" r="${r}"/>`;
+    case "diamond": return `<path d="M${cx},${cy - r * 1.25}L${cx + r * 1.25},${cy}L${cx},${cy + r * 1.25}L${cx - r * 1.25},${cy}Z"/>`;
+    case "square": return `<rect x="${cx - r * 0.9}" y="${cy - r * 0.9}" width="${r * 1.8}" height="${r * 1.8}"/>`;
+    case "triangle": return `<path d="M${cx},${cy - r * 1.2}L${cx + r * 1.15},${cy + r * 0.9}L${cx - r * 1.15},${cy + r * 0.9}Z"/>`;
+    case "ring": return `<circle cx="${cx}" cy="${cy}" r="${r * 0.8}" fill="none" stroke="currentColor" stroke-width="1.6"/>`;
+    default: return `<rect x="${cx - r * 1.1}" y="${cy - r * 0.35}" width="${r * 2.2}" height="${r * 0.7}"/>`;
+  }
+}
+
+/** A small standalone wind mark (flight strip chips, legends). */
+export function windMarkSVG(wind, size = 10) {
+  const c = size / 2;
+  return `<svg class="wind-mark" width="${size}" height="${size}" viewBox="0 0 ${size} ${size}" fill="currentColor" aria-hidden="true">${windMarkInner(wind, c, c, size * 0.32)}</svg>`;
+}
+
+export function breakMarkSVG(size = 10) {
+  return `<svg class="break-mark" width="${size}" height="${size}" viewBox="0 0 10 10" aria-hidden="true"><path d="M1.5,1.5l7,7M8.5,1.5l-7,7" stroke="var(--break)" stroke-width="1.8" stroke-linecap="round" fill="none"/></svg>`;
+}
+
+// ---------------------------------------------------------------- scales
+
+function niceStep(span, target = 5) {
+  const raw = span / target;
+  const mag = Math.pow(10, Math.floor(Math.log10(raw)));
+  const n = raw / mag;
+  return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * mag;
+}
+
+// ---------------------------------------------------------------- progression chart (SVG)
+
+/**
+ * Landing distance of every test flight on a metre rule. One stem per flight from the ground
+ * line to where it landed; marker shape = wind; red ring = break. Dashed lines: the reference
+ * design and, once scored, the 20-seed mean.
+ */
+export function createProgression(host, { onSelect } = {}) {
+  const svg = document.createElementNS(SVGNS, "svg");
+  svg.setAttribute("class", "pg-svg");
+  svg.setAttribute("role", "group");
+  svg.setAttribute("aria-label", "Landing distance of each test flight");
+  host.appendChild(svg);
+  let data = { flights: [], score: null, reference: null, selected: null };
+  let w = 0, h = 0;
+  let disposed = false;
+
+  function draw() {
+    if (disposed) return;
+    w = Math.max(240, host.clientWidth);
+    h = Math.max(150, host.clientHeight);
+    svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
+    svg.setAttribute("width", w);
+    svg.setAttribute("height", h);
+    const { flights, score, reference, selected } = data;
+    if (!flights.length) {
+      svg.innerHTML = `<text class="pg-empty" x="${w / 2}" y="${h / 2}" text-anchor="middle">No test flights yet. Each landing is drawn here as it happens.</text>`;
+      return;
+    }
+    const pad = { l: 58, r: 22, t: 30, b: 24 };
+    const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+    const ys = flights.map((f) => f.x_land_m);
+    if (score != null) ys.push(score);
+    if (reference != null) ys.push(reference);
+    let yMax = Math.max(10, ...ys);
+    let yMin = Math.min(0, ...ys);
+    const step = niceStep(yMax - yMin, Math.max(3, Math.floor(ph / 38)));
+    yMax = Math.ceil((yMax * 1.04) / step) * step;
+    yMin = Math.floor(yMin / step) * step;
+    const sy = (v) => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
+    const n = flights.length;
+    const slot = pw / Math.max(n, 1);
+    const sx = (i) => pad.l + slot * (i + 0.5);
+
+    const out = [];
+    // legend: wind shapes present, then break
+    const winds = [...new Set(flights.map((f) => f.wind))];
+    let lx = pad.l;
+    out.push(`<g class="pg-legend">`);
+    for (const wd of winds) {
+      out.push(`<g fill="currentColor">${windMarkInner(wd, lx + 5, 12, 3.6)}</g><text x="${lx + 14}" y="16">${esc(String(wd).replace(/_/g, " "))}</text>`);
+      lx += 22 + String(wd).length * 6.6;
+    }
+    if (flights.some((f) => f.structural_failure)) {
+      out.push(`<circle class="pg-ring" cx="${lx + 5}" cy="12" r="5.5"/><text x="${lx + 16}" y="16" class="brk">break</text>`);
+    }
+    out.push(`</g>`);
+    const selF = flights.findIndex((f) => f.index === selected);
+    if (selF >= 0) out.push(`<rect class="pg-selband" x="${(sx(selF) - slot / 2).toFixed(1)}" y="${pad.t - 4}" width="${slot.toFixed(1)}" height="${ph + 8}"/>`);
+
+    // metre rule on the left: alternating blocks every `step` metres
+    const ruleX = pad.l - 12;
+    for (let v = Math.ceil(yMin / step) * step, i = 0; v < yMax - 1e-6; v += step, i++) {
+      const y0 = sy(v), y1 = sy(Math.min(v + step, yMax));
+      const idx = Math.round(v / step);
+      out.push(`<rect class="${idx % 2 === 0 ? "pg-rule-a" : "pg-rule-b"}" x="${ruleX}" y="${y1.toFixed(1)}" width="5" height="${Math.max(0, y0 - y1).toFixed(1)}"/>`);
+    }
+    for (let v = Math.ceil(yMin / step) * step; v <= yMax + 1e-6; v += step) {
+      const y = sy(v);
+      out.push(`<line class="${Math.abs(v) < 1e-9 ? "pg-zero" : "pg-grid"}" x1="${pad.l - 4}" y1="${y.toFixed(1)}" x2="${w - pad.r}" y2="${y.toFixed(1)}"/>`);
+      out.push(`<text class="pg-tick" x="${ruleX - 5}" y="${(y + 4).toFixed(1)}" text-anchor="end">${v}${v === Math.ceil(yMin / step) * step ? "" : ""}</text>`);
+    }
+    out.push(`<text class="pg-unit" x="${ruleX - 5}" y="${pad.t - 6}" text-anchor="end">m</text>`);
+
+    // reference and 20-seed mean
+    const lines = [];
+    if (reference != null) lines.push({ v: reference, cls: "pg-ref", label: `reference ${data.referenceName || ""} ${reference.toFixed(2)} m`.replace(/\s+/g, " ") });
+    if (score != null) lines.push({ v: score, cls: "pg-mean", label: `20-seed mean ${score.toFixed(2)} m` });
+    lines.sort((a, b) => b.v - a.v);
+    let lastY = -99;
+    for (const ln of lines) {
+      const y = sy(ln.v);
+      out.push(`<line class="${ln.cls}" x1="${pad.l - 4}" y1="${y.toFixed(1)}" x2="${w - pad.r}" y2="${y.toFixed(1)}"/>`);
+      let ty = y - 5;
+      if (Math.abs(ty - lastY) < 13) ty = y + 14;
+      lastY = ty;
+      out.push(`<text class="pg-line-label ${ln.cls}-t" x="${w - pad.r - 2}" y="${ty.toFixed(1)}" text-anchor="end">${esc(ln.label)}</text>`);
+    }
+
+    // flights
+    const y0 = sy(0);
+    flights.forEach((f, i) => {
+      const cx = sx(i), cy = sy(f.x_land_m);
+      const sel = f.index === selected;
+      const brk = !!f.structural_failure;
+      const cls = brk ? "pg-brk" : sel ? "pg-sel" : "pg-pt";
+      out.push(`<line class="pg-stem ${cls}" x1="${cx.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${cy.toFixed(1)}"/>`);
+      out.push(`<g class="pg-mark ${cls}" fill="currentColor">${windMarkInner(f.wind, cx.toFixed(1), cy.toFixed(1), sel ? 5.4 : 4.4)}</g>`);
+      if (brk) out.push(`<circle class="pg-ring" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="8"/>`);
+      const every = n > 22 ? 2 : 1;
+      if (i % every === 0 || sel) out.push(`<text class="pg-xt${sel ? " pg-xt-sel" : ""}" x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle">${f.index}</text>`);
+      const title = `Test flight ${f.index}, ${String(f.wind).replace(/_/g, " ")}: landed ${f.x_land_m.toFixed(2)} m${brk ? `, break${f.break_component ? " at " + f.break_component : ""}` : ""}`;
+      out.push(`<circle class="pg-hit" data-i="${f.index}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="11" tabindex="0" role="button" aria-label="${esc(title + ". Replay this flight")}"><title>${esc(title)}</title></circle>`);
+    });
+    svg.innerHTML = out.join("");
+  }
+
+  function onClick(e) {
+    const t = e.target.closest && e.target.closest(".pg-hit");
+    if (t && onSelect) onSelect(Number(t.dataset.i));
+  }
+  function onKey(e) {
+    if ((e.key === "Enter" || e.key === " ") && e.target.classList && e.target.classList.contains("pg-hit")) {
+      e.preventDefault();
+      if (onSelect) onSelect(Number(e.target.dataset.i));
+    }
+  }
+  svg.addEventListener("click", onClick);
+  svg.addEventListener("keydown", onKey);
+  const ro = new ResizeObserver(() => draw());
+  ro.observe(host);
+
+  return {
+    update(next) {
+      data = { ...data, ...next };
+      draw();
+    },
+    resize: draw,
+    dispose() {
+      disposed = true;
+      ro.disconnect();
+      svg.removeEventListener("click", onClick);
+      svg.removeEventListener("keydown", onKey);
+      svg.remove();
+    },
+  };
+}
+
+// ---------------------------------------------------------------- held-out landing rule (SVG string)
+
+/**
+ * The 20 held-out landings on one 0..max metre rule, the way the runs table draws them:
+ * bone tick per seed, red for a break, a triangle for the primary score, dashed line for the reference.
+ */
+export function landingRuleSVG(seeds, { score = null, reference = null, referenceName = "", width = 640, height = 58 } = {}) {
+  const vals = seeds.map((s) => s.x_land_m);
+  const max = Math.max(50, Math.ceil(Math.max(...vals, score || 0, reference || 0) / 5) * 5);
+  const min = Math.min(0, Math.floor(Math.min(...vals) / 5) * 5);
+  const padL = 14, padR = 14;
+  const sx = (v) => padL + ((v - min) / (max - min)) * (width - padL - padR);
+  const base = 34;
+  const o = [];
+  o.push(`<svg class="lr-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Held-out landings from ${min} to ${max} metres">`);
+  // alternating metre rule: 5 m blocks
+  for (let v = min, i = 0; v < max; v += 5, i++) {
+    o.push(`<rect class="${i % 2 === 0 ? "pg-rule-a" : "pg-rule-b"}" x="${sx(v).toFixed(1)}" y="${base + 1}" width="${(sx(v + 5) - sx(v)).toFixed(1)}" height="4"/>`);
+  }
+  o.push(`<line class="pg-zero" x1="${padL}" y1="${base}" x2="${width - padR}" y2="${base}"/>`);
+  for (let v = Math.ceil(min / 10) * 10; v <= max; v += 10) {
+    o.push(`<text class="pg-tick" x="${sx(v).toFixed(1)}" y="${base + 17}" text-anchor="middle">${v}${v === max ? " m" : ""}</text>`);
+  }
+  if (reference != null) {
+    o.push(`<line class="pg-ref" x1="${sx(reference).toFixed(1)}" y1="2" x2="${sx(reference).toFixed(1)}" y2="${base}"/>`);
+  }
+  for (const s of seeds) {
+    const x = sx(s.x_land_m).toFixed(1);
+    o.push(`<line class="${s.structural_failure ? "lr-tick brk" : "lr-tick"}" x1="${x}" y1="${base - 16}" x2="${x}" y2="${base - 1}"><title>${esc(s.name)} ${s.x_land_m.toFixed(2)} m${s.structural_failure ? ", break" : ""}</title></line>`);
+  }
+  if (score != null) {
+    const x = sx(score);
+    o.push(`<path class="lr-score" d="M${x.toFixed(1)},${base - 18}l-5,-9h10z"><title>Primary score ${score.toFixed(2)} m</title></path>`);
+  }
+  o.push(`</svg>`);
+  return o.join("");
+}
+
+// ---------------------------------------------------------------- telemetry (canvas)
+
+const PLOTS = [
+  { id: "pos", a: { key: "z", label: "Altitude", unit: "m", fmt: (v) => v.toFixed(2) }, b: { key: "x", label: "Downrange", unit: "m", fmt: (v) => v.toFixed(1) } },
+  { id: "spd", a: { key: "airspeed", label: "Airspeed", unit: "m/s", fmt: (v) => v.toFixed(2) } },
+  { id: "ang", a: { key: "alpha_deg", label: "Alpha", unit: "deg", fmt: (v) => v.toFixed(1) }, b: { key: "beta_deg", label: "Beta", unit: "deg", fmt: (v) => v.toFixed(1) } },
+  { id: "str", a: { key: "peak_stress_ratio", label: "Stress", unit: "ratio", fmt: (v) => v.toFixed(2), limit: 1 }, b: { key: "load_factor_g", label: "Load", unit: "g", fmt: (v) => v.toFixed(2) } },
+];
+
+function cssVar(name, fallback) {
+  const v = getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+  return v || fallback;
+}
+
+/**
+ * Four synced plots. setFrames(frames) draws a flight, setCursor(i) moves the cursor on all
+ * four and updates the readouts, dragging on any plot calls onSeek(frameIndex).
+ */
+export function createTelemetry(host, { onSeek } = {}) {
+  host.classList.add("tele");
+  const boxes = PLOTS.map((p) => {
+    const box = document.createElement("div");
+    box.className = "tele-box";
+    const ser = (x, cls) => `<span class="tele-ser"><i class="sw ${cls}"></i><span class="tele-l">${esc(x.label)}</span><span class="tele-v num"></span><span class="tele-u dim">${esc(x.unit)}</span></span>`;
+    box.innerHTML = `<div class="tele-head">${ser(p.a, "a")}${p.b ? ser(p.b, "b") : ""}</div>
+      <div class="tele-plot"><canvas class="tele-base"></canvas><canvas class="tele-cursor"></canvas></div>`;
+    host.appendChild(box);
+    return { p, box, base: box.querySelector(".tele-base"), cur: box.querySelector(".tele-cursor"), vals: box.querySelectorAll(".tele-v"), plot: box.querySelector(".tele-plot"), geom: null };
+  });
+  const empty = document.createElement("div");
+  empty.className = "tele-empty";
+  empty.innerHTML = `<p><b>No flight selected.</b></p><p class="dim">Pick a test flight in the strip above the plots, or press Replay 3D in the trace.</p>`;
+  host.appendChild(empty);
+
+  let frames = [];
+  let cursor = 0;
+  let disposed = false;
+  const pad = { l: 38, r: 38, t: 6, b: 17 };
+
+  function fit(canvas, host2) {
+    const dpr = Math.min(window.devicePixelRatio || 1, 2);
+    const w = Math.max(60, Math.floor(host2.clientWidth));
+    const hgt = Math.max(40, Math.floor(host2.clientHeight));
+    if (canvas.width !== Math.round(w * dpr) || canvas.height !== Math.round(hgt * dpr)) {
+      canvas.width = Math.round(w * dpr);
+      canvas.height = Math.round(hgt * dpr);
+    }
+    canvas.style.width = w + "px";
+    canvas.style.height = hgt + "px";
+    const ctx = canvas.getContext("2d");
+    ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    return { ctx, w, h: hgt };
+  }
+
+  function range(key) {
+    let lo = Infinity, hi = -Infinity;
+    for (const f of frames) { const v = Number(f[key]); if (v < lo) lo = v; if (v > hi) hi = v; }
+    if (!isFinite(lo)) { lo = 0; hi = 1; }
+    if (hi - lo < 1e-4) { lo -= 0.5; hi += 0.5; }
+    const padv = (hi - lo) * 0.06;
+    return [lo - padv, hi + padv];
+  }
+
+  function drawBase(b) {
+    const { ctx, w, h } = fit(b.base, b.plot);
+    fit(b.cur, b.plot);
+    ctx.clearRect(0, 0, w, h);
+    b.geom = null;
+    if (frames.length < 2) return;
+    const ink = cssVar("--ink", "#ece5d6"), ink2 = cssVar("--ink-2", "#a59d8e"), ink3 = cssVar("--ink-3", "#8a8377");
+    const line = cssVar("--line", "#2e2a25"), brk = cssVar("--break", "#e5484d");
+    const mono = cssVar("--font-mono", "monospace");
+    const t0 = Number(frames[0].t) || 0, t1 = Number(frames[frames.length - 1].t) || 1;
+    const px0 = pad.l, px1 = w - (b.p.b ? pad.r : 6), py0 = pad.t, py1 = h - pad.b;
+    const sx = (t) => px0 + ((t - t0) / Math.max(1e-6, t1 - t0)) * (px1 - px0);
+    const ra = range(b.p.a.key);
+    const rb = b.p.b ? range(b.p.b.key) : null;
+    const sya = (v) => py1 - ((v - ra[0]) / (ra[1] - ra[0])) * (py1 - py0);
+    const syb = rb ? (v) => py1 - ((v - rb[0]) / (rb[1] - rb[0])) * (py1 - py0) : null;
+
+    ctx.font = `11px ${mono}`;
+    ctx.lineWidth = 1;
+    // grid and left ticks (series a)
+    const step = niceStep(ra[1] - ra[0], 3);
+    ctx.textAlign = "right"; ctx.textBaseline = "middle";
+    for (let v = Math.ceil(ra[0] / step) * step; v <= ra[1]; v += step) {
+      const y = Math.round(sya(v)) + 0.5;
+      ctx.strokeStyle = line;
+      ctx.beginPath(); ctx.moveTo(px0, y); ctx.lineTo(px1, y); ctx.stroke();
+      ctx.fillStyle = ink2;
+      ctx.fillText(Math.abs(v) < 1e-9 ? "0" : String(+v.toFixed(2)), px0 - 5, y);
+    }
+    if (rb) {
+      const stepb = niceStep(rb[1] - rb[0], 3);
+      ctx.textAlign = "left";
+      for (let v = Math.ceil(rb[0] / stepb) * stepb; v <= rb[1]; v += stepb) {
+        ctx.fillStyle = ink3;
+        ctx.fillText(Math.abs(v) < 1e-9 ? "0" : String(+v.toFixed(2)), px1 + 5, Math.round(syb(v)) + 0.5);
+      }
+    }
+    // time axis
+    ctx.textAlign = "center"; ctx.textBaseline = "top";
+    const ts = niceStep(t1 - t0, Math.max(2, Math.floor((px1 - px0) / 70)));
+    ctx.fillStyle = ink2;
+    for (let t = Math.ceil(t0 / ts) * ts; t <= t1 + 1e-6; t += ts) {
+      const x = Math.round(sx(t)) + 0.5;
+      ctx.strokeStyle = line;
+      ctx.beginPath(); ctx.moveTo(x, py1); ctx.lineTo(x, py1 + 3); ctx.stroke();
+      ctx.fillText(`${+t.toFixed(2)}${t + ts > t1 + 1e-6 ? " s" : ""}`, x, py1 + 4);
+    }
+    // limit line (stress eta = 1)
+    if (b.p.a.limit != null && b.p.a.limit >= ra[0] && b.p.a.limit <= ra[1]) {
+      const y = Math.round(sya(b.p.a.limit)) + 0.5;
+      ctx.strokeStyle = brk; ctx.setLineDash([4, 4]);
+      ctx.beginPath(); ctx.moveTo(px0, y); ctx.lineTo(px1, y); ctx.stroke(); ctx.setLineDash([]);
+    }
+    // series
+    const stroke = (key, sy, color, width, dash) => {
+      ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
+      ctx.beginPath();
+      frames.forEach((f, i) => { const x = sx(Number(f.t) || 0), y = sy(Number(f[key])); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
+    };
+    if (rb) stroke(b.p.b.key, syb, ink3, 1.4, [5, 3]);
+    stroke(b.p.a.key, sya, ink, 1.7);
+    b.geom = { px0, px1, py0, py1, t0, t1, sx, w, h };
+  }
+
+  function drawCursor(b) {
+    const { ctx, w, h } = fit(b.cur, b.plot);
+    ctx.clearRect(0, 0, w, h);
+    if (!b.geom || !frames[cursor]) return;
+    const f = frames[cursor];
+    const x = Math.round(b.geom.sx(Number(f.t) || 0)) + 0.5;
+    ctx.strokeStyle = cssVar("--ink", "#ece5d6");
+    ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(x, b.geom.py0); ctx.lineTo(x, b.geom.py1); ctx.stroke();
+  }
+
+  function readout(b) {
+    const f = frames[cursor];
+    const defs = b.p.b ? [b.p.a, b.p.b] : [b.p.a];
+    defs.forEach((d, i) => { b.vals[i].textContent = f ? d.fmt(Number(f[d.key])) : ""; });
+  }
+
+  function drawAll() {
+    if (disposed) return;
+    const has = frames.length >= 2;
+    empty.style.display = has ? "none" : "";
+    for (const b of boxes) {
+      b.box.classList.toggle("off", !has);
+      if (has) { drawBase(b); drawCursor(b); readout(b); } else b.vals.forEach((v) => { v.textContent = ""; });
+    }
+  }
+
+  function seekFromEvent(b, e) {
+    if (!b.geom || !onSeek) return;
+    const r = b.plot.getBoundingClientRect();
+    const x = e.clientX - r.left;
+    const t = b.geom.t0 + ((x - b.geom.px0) / (b.geom.px1 - b.geom.px0)) * (b.geom.t1 - b.geom.t0);
+    let lo = 0, hi = frames.length - 1;
+    while (lo < hi) { const m = (lo + hi) >> 1; if ((Number(frames[m].t) || 0) < t) lo = m + 1; else hi = m; }
+    if (lo > 0 && Math.abs((Number(frames[lo - 1].t) || 0) - t) < Math.abs((Number(frames[lo].t) || 0) - t)) lo--;
+    onSeek(Math.max(0, Math.min(frames.length - 1, lo)));
+  }
+  const handlers = boxes.map((b) => {
+    let down = false;
+    const d = (e) => { down = true; b.cur.setPointerCapture(e.pointerId); seekFromEvent(b, e); };
+    const m = (e) => { if (down) seekFromEvent(b, e); };
+    const u = () => { down = false; };
+    b.cur.addEventListener("pointerdown", d); b.cur.addEventListener("pointermove", m);
+    b.cur.addEventListener("pointerup", u); b.cur.addEventListener("pointercancel", u);
+    b.cur.style.touchAction = "none";
+    return () => { b.cur.removeEventListener("pointerdown", d); b.cur.removeEventListener("pointermove", m); b.cur.removeEventListener("pointerup", u); b.cur.removeEventListener("pointercancel", u); };
+  });
+
+  const ro = new ResizeObserver(() => drawAll());
+  ro.observe(host);
+  const onTheme = () => drawAll();
+  window.addEventListener("themechange", onTheme);
+  drawAll();
+
+  return {
+    setFrames(f) { frames = f || []; cursor = 0; drawAll(); },
+    setCursor(i) {
+      cursor = Math.max(0, Math.min(frames.length - 1, i | 0));
+      for (const b of boxes) { if (frames.length >= 2) { drawCursor(b); readout(b); } }
+    },
+    resize: drawAll,
+    dispose() {
+      disposed = true;
+      ro.disconnect();
+      window.removeEventListener("themechange", onTheme);
+      handlers.forEach((f) => f());
+      host.replaceChildren();
+      host.classList.remove("tele");
+    },
+  };
+}
