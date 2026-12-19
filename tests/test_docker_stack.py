@@ -116,6 +116,42 @@ def test_default_endpoint_follows_the_environment(monkeypatch, tmp_path):
     assert store.list_public()[0]["base_url"] == "http://host.docker.internal:8888/v1"
 
 
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def test_ledger_paths_from_windows_read_on_linux(monkeypatch):
+    from gliderbench import ledger_paths
+
+    monkeypatch.setattr(ledger_paths.sys, "platform", "linux")
+    assert ledger_paths.recorded_path("runs\\run_01").parts == ("runs", "run_01")
+    assert ledger_paths.recorded_path(None) == Path("")
+    monkeypatch.setattr(ledger_paths.sys, "platform", "win32")
+    assert str(ledger_paths.recorded_path("runs\\run_01")) == "runs\\run_01"
+
+
+def test_sandbox_version_is_the_same_everywhere():
+    """sandbox.py, compose.yaml and the release workflow name one sandbox version."""
+    import yaml
+
+    tag = sandbox.LOCAL_IMAGE.rsplit(":", 1)[1]
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    default = compose["services"]["app"]["environment"]["GLIDERBENCH_SANDBOX_IMAGE"]
+    assert default.endswith(f"glider-bench-analysis:{tag}" + "}"), default
+    release = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+    assert release["env"]["SANDBOX_TAG"] == tag
+
+
+def test_workflows_parse_and_ci_is_reusable():
+    import yaml
+
+    ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
+    triggers = ci.get("on", ci.get(True))  # YAML 1.1 reads a bare `on` as true
+    assert "workflow_call" in triggers
+    assert set(ci["jobs"]) == {"tests", "docker-smoke"}
+    release = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
+    assert release["jobs"]["publish"]["needs"] == "checks"
+
+
 class _Available:
     """Stands in for the lru-cached docker_image_available (it has cache_clear)."""
 

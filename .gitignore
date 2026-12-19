@@ -32,3 +32,4 @@ ws_*/
 Thumbs.db
 .vscode/
 .idea/
+.docker_smoke/

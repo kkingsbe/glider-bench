@@ -29,6 +29,7 @@ from typing import Any
 
 import numpy as np
 
+from gliderbench.ledger_paths import recorded_path
 from soarsim.schema import load_design
 from soarsim.structure import validate_design
 from soarsim.viewer import _extract_from_structural_model, _extract_mesh_from_sim_or_design
@@ -158,7 +159,7 @@ def _flight_record_dir(ws_dir: Path, run_entry: dict[str, Any]) -> Path | None:
     if not rel:
         return None
     ledger_dir = ws_dir.parent / "_ledger"
-    rec = (ledger_dir / str(rel)).resolve()
+    rec = (ledger_dir / recorded_path(rel)).resolve()
     try:
         rec.relative_to(ledger_dir.resolve())
     except ValueError:
@@ -172,7 +173,7 @@ def _flight_files(ws_dir: Path, run_entry: dict[str, Any]) -> tuple[Path, Path, 
     if rec is not None and (rec / "telemetry.csv").exists():
         design = rec / "design.yaml"
         return rec / "telemetry.csv", rec / "events.json", design if design.exists() else None
-    out_path = Path(str(run_entry.get("out_dir", "")))
+    out_path = recorded_path(run_entry.get("out_dir", ""))
     if not out_path.is_absolute():
         out_path = (ws_dir / out_path).resolve()
     return out_path / "telemetry.csv", out_path / "events.json", None
