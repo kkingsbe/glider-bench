@@ -384,6 +384,13 @@ export function createTelemetry(host, { onSeek } = {}) {
   let frames = [];
   let cursor = 0;
   let disposed = false;
+  // While the panel is hidden (another dock tab is showing) nothing is drawn: the latest cursor is remembered and
+  // everything is painted when the panel is shown again (resize()) or the size changes.
+  const hidden = () => !!host.closest("[hidden]");
+  let dirty = false;
+  let drawnCursor = -1;                       // the frame the cursor line and readouts currently show
+  let C = null;                               // colours, resolved once per full draw (and so again after a theme change or a resize), never per frame
+  const shown = [];                           // readout text on screen, so a frame writes only what changed
   const pad = { l: 38, r: 38, t: 6, b: 17 };
 
   function fit(canvas, host2) {
@@ -418,9 +425,7 @@ export function createTelemetry(host, { onSeek } = {}) {
     ctx.clearRect(0, 0, w, h);
     b.geom = null;
     if (frames.length < 2) return;
-    const ink = cssVar("--ink", "#ece5d6"), ink2 = cssVar("--ink-2", "#a59d8e"), ink3 = cssVar("--ink-3", "#8a8377");
-    const line = cssVar("--line", "#2e2a25"), brk = cssVar("--break", "#e5484d");
-    const mono = cssVar("--font-mono", "monospace");
+    const { ink, ink2, ink3, line, brk, mono } = C;
     const t0 = Number(frames[0].t) || 0, t1 = Number(frames[frames.length - 1].t) || 1;
     const py0 = pad.t, py1 = h - pad.b;
     const ra = range(b.p.a.key);
@@ -492,7 +497,7 @@ export function createTelemetry(host, { onSeek } = {}) {
     if (!b.geom || !frames[cursor]) return;
     const f = frames[cursor];
     const x = Math.round(b.geom.sx(Number(f.t) || 0)) + 0.5;
-    ctx.strokeStyle = cssVar("--ink", "#ece5d6");
+    ctx.strokeStyle = C.ink;
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(x, b.geom.py0); ctx.lineTo(x, b.geom.py1); ctx.stroke();
   }
@@ -500,17 +505,28 @@ export function createTelemetry(host, { onSeek } = {}) {
   function readout(b) {
     const f = frames[cursor];
     const defs = b.p.b ? [b.p.a, b.p.b] : [b.p.a];
-    defs.forEach((d, i) => { b.vals[i].textContent = f ? d.fmt(Number(f[d.key])) : ""; });
+    defs.forEach((d, i) => setText(b, i, f ? d.fmt(Number(f[d.key])) : ""));
   }
+  function setText(b, i, s) {
+    const key = boxes.indexOf(b) * 2 + i;
+    if (shown[key] !== s || b.vals[i].textContent !== s) { shown[key] = s; b.vals[i].textContent = s; }
+  }
+  const resolveColors = () => {
+    C = { ink: cssVar("--ink", "#ece5d6"), ink2: cssVar("--ink-2", "#a59d8e"), ink3: cssVar("--ink-3", "#8a8377"), line: cssVar("--line", "#2e2a25"), brk: cssVar("--break", "#e5484d"), mono: cssVar("--font-mono", "monospace") };
+  };
 
   function drawAll() {
     if (disposed) return;
+    if (hidden()) { dirty = true; return; }
+    dirty = false;
     const has = frames.length >= 2;
     empty.style.display = has ? "none" : "";
+    if (has) resolveColors();
     for (const b of boxes) {
       b.box.classList.toggle("off", !has);
-      if (has) { drawBase(b); drawCursor(b); readout(b); } else b.vals.forEach((v) => { v.textContent = ""; });
+      if (has) { drawBase(b); drawCursor(b); readout(b); } else b.vals.forEach((v, i) => setText(b, i, ""));
     }
+    drawnCursor = has ? cursor : -1;
   }
 
   function seekFromEvent(b, e) {
@@ -544,7 +560,11 @@ export function createTelemetry(host, { onSeek } = {}) {
     setFrames(f) { frames = f || []; cursor = 0; drawAll(); },
     setCursor(i) {
       cursor = Math.max(0, Math.min(frames.length - 1, i | 0));
-      for (const b of boxes) { if (frames.length >= 2) { drawCursor(b); readout(b); } }
+      if (frames.length < 2 || hidden()) return;   // hidden: remembered only; drawn when shown again (resize())
+      if (dirty) { drawAll(); return; }
+      if (cursor === drawnCursor) return;
+      drawnCursor = cursor;
+      for (const b of boxes) { drawCursor(b); readout(b); }
     },
     resize: drawAll,
     dispose() {

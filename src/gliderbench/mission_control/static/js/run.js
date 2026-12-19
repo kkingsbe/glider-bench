@@ -802,15 +802,19 @@ export function mount(el, params, ctx) {
     playBar.querySelector(".rd-restart").addEventListener("click", () => plate && plate.restart());
     playBar.querySelector(".rd-speedsel").addEventListener("change", (e) => plate && plate.setSpeed(e.target.value));
     // the played part of the track follows the value (drawn by the wrapper, see .rd-scrubw)
+    // Each write is made only when its value differs from the last one written, so a paused replay costs no DOM writes.
+    let lastP = null, lastVT = null, lastTime = null;
     const paintScrub = () => {
       const mx = Number(scrub.max) || 1;
-      scrub.parentNode.style.setProperty("--p", String(Math.min(1, Math.max(0, Number(scrub.value) / mx))));
+      const pv = String(Math.min(1, Math.max(0, Number(scrub.value) / mx)));
+      if (pv !== lastP) { lastP = pv; scrub.parentNode.style.setProperty("--p", pv); }
       // the same two numbers as the readout beside it, in words: "2.94 of 5.02 seconds"
       const rep = plate && plate.getState().replay;
       if (rep && rep.frames.length) {
         const f = rep.frames[Math.min(Math.max(0, Number(scrub.value) || 0), rep.frames.length - 1)];
-        scrub.setAttribute("aria-valuetext", `${f.t.toFixed(2)} of ${rep.frames[rep.frames.length - 1].t.toFixed(2)} seconds`);
-      } else scrub.removeAttribute("aria-valuetext");
+        const vt = `${f.t.toFixed(2)} of ${rep.frames[rep.frames.length - 1].t.toFixed(2)} seconds`;
+        if (vt !== lastVT) { lastVT = vt; scrub.setAttribute("aria-valuetext", vt); }
+      } else if (lastVT !== null) { lastVT = null; scrub.removeAttribute("aria-valuetext"); }
     };
     scrub.addEventListener("input", () => { paintScrub(); plate && plate.seek(Number(scrub.value)); });
 
@@ -896,8 +900,8 @@ export function mount(el, params, ctx) {
 
     // HUD
     // `core` names the rows that stay when the stage is too small to spare the room (hud[data-compact]); omit it and every row is core.
-    function hudRows(rows, core) {
-      return rows.map(([k, v, cls]) => `<div class="rd-hud-row${!core || core.includes(k) ? " core" : ""}"><dt>${esc(k)}</dt><dd class="${cls || ""}">${v}</dd></div>`).join("");
+    function hudRows(rows, core, live) {
+      return rows.map(([k, v, cls]) => `<div class="rd-hud-row${!core || core.includes(k) ? " core" : ""}"><dt>${esc(k)}</dt><dd class="${live ? "" : cls || ""}">${live ? "" : v}</dd></div>`).join("");
     }
     // Decided by the stage's own size, not the window's.
     const stageEl = $(".rd-stage");
@@ -906,18 +910,38 @@ export function mount(el, params, ctx) {
     hudRO.observe(stageEl);
     hudFit();
     onCleanup(() => hudRO.disconnect());
+    // The rows are built once per structure. In the Replay view the values change on every frame, so those rows
+    // (`live`) carry plain text and only the text nodes whose string changed are written; the other views are static
+    // and rebuild when any of their content changes, as before.
     let hudSig = "";
+    let hudCells = [];
+    function hudRender(rows, core, tail, live) {
+      const sig = `${live ? "L" : "S"}|${core ? core.join(",") : "*"}|${tail}|${rows.map(([k, v, c]) => (live ? k : `${k}\u0001${v}\u0001${c || ""}`)).join("\u0002")}`;
+      if (sig !== hudSig) {
+        hudSig = sig;
+        hud.innerHTML = `<dl>${hudRows(rows, core, live)}${tail}</dl>`;
+        hudCells = live ? [...hud.querySelectorAll(".rd-hud-row dd")].map((dd) => { const t = document.createTextNode(""); dd.append(t); return { dd, t, cls: "" }; }) : [];
+      }
+      if (live) {
+        rows.forEach(([, v, c], i) => {
+          const cell = hudCells[i];
+          if (cell.t.data !== v) cell.t.data = v;
+          if (cell.cls !== (c || "")) { cell.cls = c || ""; cell.dd.className = cell.cls; }
+        });
+      }
+    }
     function paintHud() {
       const view = vtabs.current();
       const st = plate ? plate.getState() : null;
       let html = "";
+      let live = null;
       if (view !== "model" && !R.flights.length) {
         html = hudRows([["Test flights", "None yet"]]);
       } else if (view === "replay" && st && st.replay && st.replay.frames.length) {
         const rep = st.replay, f = rep.frames[Math.min(st.frameIdx, rep.frames.length - 1)];
         const stress = f.peak_stress_ratio >= 1 ? "brk" : "";
-        html = hudRows([
-          ["Flight", `#${rep.index} ${esc(String(rep.wind).replace(/_/g, " "))}`],
+        live = [
+          ["Flight", `#${rep.index} ${String(rep.wind).replace(/_/g, " ")}`],
           ["t", `${f.t.toFixed(2)} s`],
           ["x / y / z", `${f.x.toFixed(2)} / ${f.y.toFixed(2)} / ${f.z.toFixed(2)} m`],
           ["Airspeed", `${f.airspeed.toFixed(2)} m/s`],
@@ -926,8 +950,8 @@ export function mount(el, params, ctx) {
           ["Load / stress", `${f.load_factor_g.toFixed(2)} g / ${(f.peak_stress_ratio * 100).toFixed(0)}%`, stress],
           // Flights logged before airframes were recorded can only be shown with the current design.
           ["Airframe", rep.airframe_source === "flight_record" ? "as flown" : "current design (not recorded for this flight)", rep.airframe_source === "flight_record" ? "" : "note"],
-          ...(rep.termination && rep.termination !== "ground_contact" ? [["Ended", esc(String(rep.termination).replace(/_/g, " ")), "brk"]] : []),
-        ], ["Flight", "t", "Airspeed", "Ended"]);
+          ...(rep.termination && rep.termination !== "ground_contact" ? [["Ended", String(rep.termination).replace(/_/g, " "), "brk"]] : []),
+        ];
       } else if (view === "exposure") {
         const sel = st && st.flightIndex != null ? R.flights.find((f) => f.index === st.flightIndex) : null;
         const ref = R.paths && R.paths.reference;
@@ -964,7 +988,8 @@ export function mount(el, params, ctx) {
           ], ["Design", "Static check", "Mass"]) + errs;
         }
       }
-      if (html !== hudSig) { hudSig = html; hud.innerHTML = `<dl>${html}</dl>`; }
+      if (live) hudRender(live, ["Flight", "t", "Airspeed", "Ended"], "", true);
+      else if (html !== hudSig) { hudSig = html; hud.innerHTML = `<dl>${html}</dl>`; hudCells = []; }
     }
 
     // flight strip
@@ -1290,8 +1315,10 @@ export function mount(el, params, ctx) {
       };
       p.onFrame((i, f) => {
         tele.setCursor(i);
-        scrub.value = String(i); paintScrub();
-        timeEl.textContent = timeFmt(p.getState());
+        if (scrub.value !== String(i)) scrub.value = String(i);
+        paintScrub();
+        const tt = timeFmt(p.getState());
+        if (tt !== lastTime) { lastTime = tt; timeEl.textContent = tt; }
         if (vtabs.current() === "replay") paintHud();
       });
       // open on the signature view when there is something to show
