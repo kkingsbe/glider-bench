@@ -2,6 +2,9 @@
 defaults:
   mode: iterative
   budget: 20
+  # starter (default) provisions a starter design.yaml; blank provides README.md and
+  # DESIGN_SCHEMA.md but no design.yaml, so the agent designs from scratch.
+  starting_design: starter
   track: standard
   split: val
   max_turns: 100
@@ -18,6 +21,15 @@ models:
     base_url: http://localhost:8888/v1
     api_key_env: UNSLOTH_API_KEY
     model: unsloth/Qwen4-35B-A3B-GGUF
+    # Optional: how this model is loaded and sampled (needs an Unsloth Studio endpoint for the
+    # load settings). Absent keys are left to the server; without model_config the server loads
+    # the model its own way. Keys: see gliderbench/model_config.py.
+    # model_config:
+    #   context_length: 49152
+    #   kv_cache_dtype: q4_0
+    #   n_parallel: 1
+    #   llama_extra_args: ["--rope-scaling", "yarn"]
+    #   sampling: {temperature: 1.0, top_p: 0.95, top_k: 20}
 
   - name: lfm2_5_24b_a2b
     base_url: http://localhost:8888/v1

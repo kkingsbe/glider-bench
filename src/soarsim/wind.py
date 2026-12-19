@@ -28,9 +28,15 @@ class WindField:
     heading_deg:
         Direction wind blows *toward* in degrees from +x toward +y.
     turbulence_intensity:
-        Dimensionless turbulence intensity (sigma / U_ref). When
+        Dimensionless horizontal turbulence intensity (sigma / U_ref). When
         ``mean_speed_mps == 0`` and ``turbulence_intensity > 0``, a 2.0 m/s
         convective reference velocity is used.
+    vertical_gust_ratio:
+        Vertical gust strength well above the ground, as a fraction of the
+        horizontal (default 0.5, the usual surface-layer ratio).
+    ground_blocking_height_m:
+        Height scale over which the ground suppresses vertical gusts: they are
+        scaled by ``tanh(z / ground_blocking_height_m)`` (default 2.0 m).
     shear_exp:
         Power-law boundary-layer exponent (default 0.16 for open field).
     ref_height_m:
@@ -52,6 +58,8 @@ class WindField:
     thermal_strength_mps: float = 0.0
     thermal_count: int = 0
     thermal_radius_m: float = 9.0
+    vertical_gust_ratio: float = 0.5
+    ground_blocking_height_m: float = 2.0
 
     _dir_xy: NDArray[np.float64] = field(init=False, repr=False)
     _advect_vel: NDArray[np.float64] = field(init=False, repr=False)
@@ -73,6 +81,12 @@ class WindField:
             )
         if self.ref_height_m <= 0.0:
             raise ValueError(f"ref_height_m must be > 0, got {self.ref_height_m}")
+        if self.vertical_gust_ratio < 0.0:
+            raise ValueError(f"vertical_gust_ratio must be >= 0, got {self.vertical_gust_ratio}")
+        if self.ground_blocking_height_m <= 0.0:
+            raise ValueError(
+                f"ground_blocking_height_m must be > 0, got {self.ground_blocking_height_m}"
+            )
 
         heading_rad = np.deg2rad(self.heading_deg)
         self._dir_xy = np.array(
@@ -214,8 +228,11 @@ class WindField:
             adv_shift = np.dot(self._advect_vel, self._k_mat) * t
             phases = pts_2d @ self._k_mat - adv_shift[None, :] + (self._omega * t + self._phi)[None, :]
             turb = np.cos(phases) @ self._amp_mat  # (N, 3)
-            # Smoothly damp vertical gusts right at ground level z -> 0
-            w_damp = np.tanh(np.maximum(z, 0.0) / 0.5)
+            # Vertical gusts are weaker than horizontal ones, and the ground blocks them:
+            # they fade to zero at z -> 0 over a few metres of height.
+            w_damp = self.vertical_gust_ratio * np.tanh(
+                np.maximum(z, 0.0) / self.ground_blocking_height_m
+            )
             turb[:, 2] *= w_damp
             wind += turb
 

@@ -7,7 +7,10 @@ Defines 20 diverse public wind environments across four aerodynamic challenge re
 - calm (2 seeds): near-still air to test baseline trim and glide efficiency
 - mild_axial (4 seeds): mild headwinds and tailwinds along the launch axis
 - crosswind (6 seeds): beam and quartering crosswinds testing lateral-directional stability
-- gusty_turbulence (8 seeds): moderate-to-strong winds with high turbulence intensity and vertical shear
+- gusty_turbulence (8 seeds): moderate-to-strong winds with turbulence intensity up to 0.25 and vertical shear
+
+Standard-track turbulence intensity is capped at 0.25: above that, landing distance is set by
+the gust at the moment of release more than by the design. Harsher air belongs to the storm track.
 """
 
 from __future__ import annotations
@@ -259,7 +262,7 @@ HELD_OUT_SEEDS: tuple[WindSeed, ...] = (
         seed=44005,
         mean_speed_mps=5.5,
         heading_deg=145.0,
-        turbulence_intensity=0.28,
+        turbulence_intensity=0.24,
         shear_exp=0.26,
         description="High vertical shear quartering headwind with sharp gusts.",
     ),
@@ -270,7 +273,7 @@ HELD_OUT_SEEDS: tuple[WindSeed, ...] = (
         seed=44006,
         mean_speed_mps=3.5,
         heading_deg=205.0,
-        turbulence_intensity=0.35,
+        turbulence_intensity=0.25,
         shear_exp=0.16,
         description="High-turbulence convective field with vertical up/downdrafts.",
     ),
@@ -281,7 +284,7 @@ HELD_OUT_SEEDS: tuple[WindSeed, ...] = (
         seed=44007,
         mean_speed_mps=6.2,
         heading_deg=175.0,
-        turbulence_intensity=0.30,
+        turbulence_intensity=0.24,
         shear_exp=0.24,
         description="Squally 6.2 m/s gusting headwind testing structural margins.",
     ),
@@ -292,7 +295,7 @@ HELD_OUT_SEEDS: tuple[WindSeed, ...] = (
         seed=44008,
         mean_speed_mps=6.0,
         heading_deg=300.0,
-        turbulence_intensity=0.32,
+        turbulence_intensity=0.25,
         shear_exp=0.24,
         description="Squally 6.0 m/s oblique crosswind with severe roll gusts.",
     ),
@@ -415,7 +418,7 @@ def generate_private_test_seeds(entropy: int | None = None) -> tuple[WindSeed, .
             else:
                 spd = rng.uniform(3.5, 6.5)
                 hdg = around((180.0, 0.0, 90.0, 270.0, 135.0, 225.0, 45.0, 315.0)[i % 8], 15.0)
-                turb, shear = rng.uniform(0.20, 0.36), rng.uniform(0.16, 0.26)
+                turb, shear = rng.uniform(0.18, 0.25), rng.uniform(0.16, 0.26)
             idx = len(out)
             out.append(
                 WindSeed(

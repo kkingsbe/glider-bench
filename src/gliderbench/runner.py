@@ -210,10 +210,21 @@ def provision_cmd(
     noisy_sensors: bool = typer.Option(False, "--noisy-sensors", help="Enable noisy IMU/baro/GPS/pitot logger hard mode."),
     ledger_dir: Optional[Path] = typer.Option(None, "--ledger-dir", help="External directory for budget ledger."),
     starter: Optional[Path] = typer.Option(None, "--starter", help="Optional starter design.yaml path."),
+    starting_design: str = typer.Option(
+        "starter", "--starting-design", help="Starting workspace: starter (default) or blank (no design.yaml)."
+    ),
     overwrite: bool = typer.Option(False, "--overwrite", help="Overwrite existing workspace files."),
 ) -> None:
     """Provision an isolated agent workspace with externalized flight budget ledger."""
-    cfg = _checked_config(mode=mode, flight_budget=budget, track=track, noisy_sensors=noisy_sensors)
+    cfg = _checked_config(
+        mode=mode,
+        flight_budget=budget,
+        track=track,
+        noisy_sensors=noisy_sensors,
+        starting_design=starting_design,
+    )
+    if starter is not None and cfg.starting_design == "blank":
+        raise typer.BadParameter("--starter cannot be used with --starting-design blank")
 
     ws = provision_workspace(
         workspace_dir,
@@ -313,7 +324,9 @@ def compare_cmd(
 
 @app.command("run-agent")
 def run_agent_cmd(
-    base_url: str = typer.Option("http://localhost:8888/v1", "--base-url", help="OpenAI-compatible API base URL."),
+    base_url: str = typer.Option(
+        "http://localhost:8888/v1", "--base-url", envvar="GLIDERBENCH_DEFAULT_BASE_URL", help="OpenAI-compatible API base URL."
+    ),
     api_key: Optional[str] = typer.Option(None, "--api-key", envvar="OPENAI_API_KEY", help="API key (or OPENAI_API_KEY env var)."),
     model: Optional[str] = typer.Option(None, "--model", help="Model ID (auto-detects loaded model if omitted)."),
     out: Path = typer.Option(Path("agent_runs/run_01"), "--out", "-o", help="Output directory for workspace, transcript, and 20-seed eval."),
@@ -323,13 +336,25 @@ def run_agent_cmd(
     split: str = typer.Option("val", "--split", help="Seed split for standard track: val (20) or test (30)."),
     noisy_sensors: bool = typer.Option(False, "--noisy-sensors", help="Enable noisy IMU/baro/GPS/pitot logger hard mode."),
     construction_class: str = typer.Option("open", "--class", help="Construction class: open, balsa_rib, foamboard, or printed_pla."),
+    starting_design: str = typer.Option(
+        "starter", "--starting-design", help="Starting workspace: starter (default) or blank (no design.yaml)."
+    ),
     max_turns: int = typer.Option(100, "--max-turns", help="Maximum assistant turns."),
     temperature: float = typer.Option(0.6, "--temperature", help="Sampling temperature."),
     max_tokens: int = typer.Option(4096, "--max-tokens", help="Max tokens per assistant completion."),
     no_python: bool = typer.Option(False, "--no-python", help="Disable workspace run_python analysis tool."),
     no_stream: bool = typer.Option(False, "--no-stream", help="Disable SSE token streaming from API."),
-    python_sandbox: str = typer.Option("auto", "--python-sandbox", help="Where the agent's run_python code runs: auto, docker, or jail."),
+    python_sandbox: str = typer.Option(
+        "auto", "--python-sandbox", envvar="GLIDERBENCH_PYTHON_SANDBOX", help="Where the agent's run_python code runs: auto, docker, or jail."
+    ),
     efficiency: bool = typer.Option(True, "--efficiency/--no-efficiency", help="Also score the designs held after 1, 5, 10 and 20 test flights."),
+    model_config: Optional[Path] = typer.Option(
+        None,
+        "--model-config",
+        help="JSON file saying how the model is loaded and sampled (context, KV cache, speculative decoding, "
+        "extra llama-server arguments, sampling...). Load settings need an Unsloth Studio endpoint. "
+        "A run.json works too: its params.model_config is used.",
+    ),
     live_ui: bool = typer.Option(False, "--live-ui", help="Print the Mission Control link for this run."),
     ui_port: int = typer.Option(8770, "--ui-port", help="Port of the Mission Control server (`gliderbench ui`)."),
 ) -> None:
@@ -345,12 +370,21 @@ def run_agent_cmd(
         construction_class=construction_class,
         allow_python=not no_python,
         max_turns=max_turns,
+        starting_design=starting_design,
     )
     _eval_seeds_or_exit(cfg.track, cfg.split)
     typed_mode: ModeType = cfg.mode  # type: ignore[assignment]
     typed_track: TrackType = cfg.track  # type: ignore[assignment]
     typed_split: SplitType = cfg.split  # type: ignore[assignment]
     allowed = cfg.allowed_construction
+    loaded_model_config = None
+    if model_config is not None:
+        from gliderbench.model_config import read_model_config_file
+
+        try:
+            loaded_model_config = read_model_config_file(model_config)
+        except (OSError, ValueError) as exc:
+            raise typer.BadParameter(f"--model-config {model_config}: {exc}") from None
     if live_ui:
         import socket
 
@@ -370,6 +404,7 @@ def run_agent_cmd(
         split=typed_split,
         noisy_sensors=noisy_sensors,
         allowed_construction=allowed,
+        starting_design=cfg.starting_design,
         max_turns=max_turns,
         temperature=temperature,
         max_tokens=max_tokens,
@@ -378,17 +413,40 @@ def run_agent_cmd(
         verbose=True,
         python_sandbox=python_sandbox,
         efficiency=efficiency,
+        model_config=loaded_model_config,
     )
 
 
 @app.command("ui")
 def ui_cmd(
     runs_dir: Path = typer.Option(Path("agent_runs"), "--runs-dir", "-r", help="Directory containing agent run folders."),
-    host: str = typer.Option("127.0.0.1", "--host", help="Bind address."),
+    host: str = typer.Option("0.0.0.0", "--host", help="Bind address (default: all interfaces, reachable on the LAN)."),
     port: int = typer.Option(8770, "--port", "-p", help="HTTP port for Mission Control."),
+    ensure_sandbox: bool = typer.Option(
+        False,
+        "--ensure-sandbox/--no-ensure-sandbox",
+        envvar="GLIDERBENCH_ENSURE_SANDBOX",
+        help="Pull or build the run_python sandbox image in the background while Mission Control starts.",
+    ),
 ) -> None:
     """Launch the standalone GliderBench Mission Control Web UI."""
+    if ensure_sandbox:
+        import threading
+
+        threading.Thread(target=_ensure_sandbox_logged, daemon=True, name="ensure-sandbox").start()
     serve_mission_control(runs_dir=runs_dir, host=host, port=port)
+
+
+def _ensure_sandbox_logged() -> None:
+    from gliderbench.sandbox import DOCKER_IMAGE, SandboxUnavailable, ensure_docker_image
+
+    typer.echo(f"Sandbox image {DOCKER_IMAGE}: checking...")
+    try:
+        outcome = ensure_docker_image()
+    except SandboxUnavailable as exc:
+        typer.echo(f"Sandbox image {DOCKER_IMAGE}: unavailable ({exc}). Runs that need the docker sandbox will refuse to start.", err=True)
+        return
+    typer.echo(f"Sandbox image {DOCKER_IMAGE}: {outcome}.")
 
 
 @app.command("redteam")
@@ -535,6 +593,19 @@ def sandbox_build_cmd() -> None:
         typer.echo(f"Error: {exc}", err=True)
         raise typer.Exit(code=1) from None
     typer.echo(f"Built {DOCKER_IMAGE}. Runs with --python-sandbox auto will now use it.")
+
+
+@sandbox_app.command("ensure")
+def sandbox_ensure_cmd() -> None:
+    """Make the sandbox image present: keep it, pull it, or build it (GLIDERBENCH_SANDBOX_IMAGE names it)."""
+    from gliderbench.sandbox import DOCKER_IMAGE, SandboxUnavailable, ensure_docker_image
+
+    try:
+        outcome = ensure_docker_image()
+    except SandboxUnavailable as exc:
+        typer.echo(f"Error: {exc}", err=True)
+        raise typer.Exit(code=1) from None
+    typer.echo(f"{DOCKER_IMAGE}: {outcome}.")
 
 
 @sandbox_app.command("status")

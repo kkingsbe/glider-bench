@@ -42,6 +42,12 @@ const api = {
   /** `bodyOrName`: a profile name, or {base_url, api_key?}. */
   models: (bodyOrName) =>
     request("POST", "/api/endpoints/models", typeof bodyOrName === "string" ? { endpoint: bodyOrName } : bodyOrName),
+  /** Bounds, presets saved here, and what an Unsloth Studio endpoint has saved for `model`. */
+  modelSettings: (endpoint, model) => request("POST", "/api/endpoints/model-settings", { endpoint, model: model || null }),
+  /** The config as the server will store it (sparse, extra arguments split), or a 400 naming the bad key. */
+  validateModelConfig: (config) => request("POST", "/api/model-config/validate", { config }),
+  savePreset: (name, config) => request("POST", "/api/model-presets", { name, config }),
+  deletePreset: (name) => request("DELETE", `/api/model-presets/${enc(name)}`),
 
   /**
    * Live stream for one run. `handlers` has one optional function per event name:

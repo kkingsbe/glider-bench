@@ -6,12 +6,19 @@
 .rd [hidden] { display: none !important; }
 .rd .brk { color: var(--break-text); }
 .rd .ok { color: var(--ok); }
+/* Skip links: out of sight until one has keyboard focus, then one small bar over the header. */
+.rd-skip { position: fixed; top: calc(var(--bar-h) + 6px); left: 8px; z-index: 100; display: flex; background: var(--ground); border: 1px solid var(--ink); border-radius: var(--r); font-size: var(--fs-xs); line-height: 16px; }
+.rd-skip:not(:focus-within) { left: -9999px; }
+.rd-skip a { padding: 4px 10px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.rd-skip a + a { border-left: 1px solid var(--line-strong); }
+.rd-skip a:hover { background: var(--raised); }
+.rd-skip a:focus-visible { outline-offset: -2px; }
 .rd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .rd .ico { flex: none; }
 
-.rd-state { padding: var(--s6) var(--s4); max-width: 64ch; }
-.rd-state h2 { font-size: var(--fs-m); }
-.rd-state p { margin: var(--s2) 0 0; }
+.rd-state { padding: var(--s6) var(--s4); max-width: 64ch; min-width: 0; }
+.rd-state h2 { font-size: var(--fs-m); overflow-wrap: anywhere; }
+.rd-state p { margin: var(--s2) 0 0; overflow-wrap: anywhere; }
 .rd-state-actions { display: flex; gap: var(--s2); margin-top: var(--s4); }
 .rd-state a.btn { text-decoration: none; }
 
@@ -21,15 +28,35 @@
 .rd-back { display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-h); padding: 0 var(--s2) 0 6px; margin-left: -6px;
   color: var(--ink-2); text-decoration: none; border-radius: var(--r); font-weight: 500; }
 .rd-back:hover { color: var(--ink); background: var(--raised); }
-.rd-id { margin: 0; min-width: 0; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+/* The run id is the page's primary key and the last thing in the header to shorten: it keeps its own width while the who-line (see fitWho in run.js) gives up whole parts, and truncates only once none of the who-line is left (data-who="0"). */
+.rd-id { margin: 0; flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 500 var(--fs-m)/var(--lh) var(--font-mono); }
+.rd-bar[data-who="0"] .rd-id { flex-shrink: 1; }
 .rd-status { flex: none; }
-.rd-who { flex: 0 1 auto; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rd-nums { display: flex; gap: var(--s5); margin: 0 0 0 auto; flex: none; }
-.rd-nums > div { border-top: 1px solid var(--line); padding-top: 4px; }
+.rd-fitprobe { position: absolute; visibility: hidden; pointer-events: none; white-space: nowrap; }
+.rd-who.rd-fitprobe { width: 9ch; }
+.rd-fitref { font-size: var(--fs-xs); }
+/* who: the endpoint is the first thing to give way, then the mode, then the model (whole parts, chosen in fitWho); the model alone may end in an ellipsis */
+.rd-who { display: flex; flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: pre; }
+.rd-who > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.rd-model { flex: 0 1 auto; min-width: 8ch; }
+.rd-wp { flex: none; }   /* a shown part after the model (settings, mode, starting design, endpoint) is whole, never ellipsised: fitWho hides it instead */
+/* numbers: the primary score leads on the right; turn, flights and elapsed are one quiet group */
+.rd-nums { display: flex; align-items: flex-end; gap: var(--s4); margin: 0 0 0 auto; flex: none; }
+.rd-nums dl { margin: 0; }
 .rd-nums dt { color: var(--ink-2); font-size: var(--fs-xs); line-height: 16px; white-space: nowrap; }
-.rd-nums dd { margin: 0; font: 500 var(--fs-l)/22px var(--font-mono); white-space: nowrap; }
-.rd-nums dd span { font-size: var(--fs-xs); color: var(--ink-2); }
+.rd-nums dd { margin: 0; white-space: nowrap; }
+.rd-prog { display: flex; gap: var(--s4); }
+.rd-prog > div { border-top: 1px solid var(--line); padding-top: 4px; }
+.rd-prog dd { font: 400 16px/22px var(--font-mono); }
+.rd-prog dd span { font-size: var(--fs-xs); color: var(--ink-2); }
+.rd-lead { display: grid; grid-template-columns: auto auto; column-gap: var(--s2); align-items: baseline; justify-content: start;
+  padding-left: var(--s4); border-left: 1px solid var(--line); }
+.rd-lead dt { grid-column: 1 / -1; }
+.rd-lead .rd-fig { font: 600 26px/28px var(--font-mono); }
+.rd-lead .rd-fig span { line-height: 0; font-size: var(--fs-s); font-weight: 400; color: var(--ink-2); }
+.rd-lead.prov .rd-fig { font-weight: 400; }   /* a provisional figure (best test flight) is not the score: only a final primary score is heavy */
+.rd-lead .rd-ref { font-size: var(--fs-xs); color: var(--ink-2); }
 .rd-actions { display: flex; align-items: center; gap: var(--s2); flex: none; }
 .rd-actions:empty { display: none; }
 .rd-actions .btn svg, .rd-strip .btn svg { margin-right: -2px; }
@@ -43,7 +70,6 @@
 .rd-strip .pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--live-ink); animation: rd-pulse 2s ease-in-out infinite; }
 .rd-strip .rd-act { color: var(--live-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .rd-strip .grow { flex: 1 1 0; min-width: 8px; }
-.rd-strip .rd-el { color: var(--live-ink-2); white-space: nowrap; }
 .rd-strip-actions { display: flex; align-items: center; gap: var(--s2); }
 .rd-strip .rd-stop-err { color: var(--live-ink); font-weight: 600; }
 .rd-strip :focus-visible { outline-color: var(--live-ink); }
@@ -68,58 +94,94 @@
 .rd-filters { display: flex; gap: 2px; }
 .rd-conn { font-size: var(--fs-xs); }
 
-.rd-feed { flex: 1; min-height: 0; overflow-y: auto; padding: var(--s3); display: flex; flex-direction: column; gap: var(--s2); }
+/* The trace is a ruled logbook: turns are separated by one hairline, the turn number runs down a
+   fixed gutter, the agent's words lead, reasoning and tool calls are single unboxed lines. Borders
+   survive only on the live turn, opened content wells and buttons. */
+.rd-feed { --gut: 44px; --hang: 18px; flex: 1; min-height: 0; overflow-y: auto; padding: 0; display: flex; flex-direction: column; gap: 0; }
 .rd-feed:focus-visible { outline-offset: -2px; }
-.rd-feed-note { color: var(--ink-2); padding: var(--s5) var(--s2); max-width: 56ch; }
+.rd-panel:focus-visible { outline-offset: -2px; }
+.rd-dock-bar .tabs > :focus-visible { outline-offset: -2px; }   /* the tab strip scrolls, so an outer ring would be clipped */
+.rd-feed-note { color: var(--ink-2); padding: var(--s5) var(--s3); max-width: 56ch; }
 .rd-feed-note:empty { display: none; }
 
-.rd-turn { flex: none; border: 1px solid var(--line); border-radius: var(--r); content-visibility: auto; contain-intrinsic-size: auto 92px; }
-.rd-turn-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); height: 28px; padding: 0 10px;
-  background: var(--raised); border-bottom: 1px solid var(--line); font-size: var(--fs-xs); border-radius: var(--r) var(--r) 0 0; }
-.rd-turn-no { display: inline-flex; align-items: center; gap: 8px; font-weight: 600; color: var(--ink); }
-.rd-turn-body { padding: var(--s2); display: grid; gap: 6px; min-width: 0; }
-.rd-turn.user .rd-turn-no { color: var(--ink-2); }
+.rd-turn { position: relative; flex: none; display: grid; grid-template-columns: var(--gut) minmax(0, 1fr); padding: 2px var(--s3) 5px; border-bottom: 1px solid var(--line);
+  content-visibility: auto; contain-intrinsic-size: auto 96px; }
+.rd-turn-head { grid-column: 1 / -1; display: flex; align-items: center; height: 22px; font-size: var(--fs-xs); color: var(--ink-2); }
+.rd-turn-no { position: relative; flex: none; display: inline-flex; align-items: center; gap: 8px; width: calc(var(--gut) - var(--hang)); font: 500 var(--fs-xs)/1 var(--font-mono); font-variant-numeric: tabular-nums; color: var(--ink-2); }
+.rd-turn-body { grid-column: 2; display: grid; gap: 1px; min-width: 0; }
+/* an assistant turn has no head row: its number sits in the gutter, level with the first visible row (24px, centred) */
+.rd-turn.assistant .rd-turn-head { grid-column: 1; grid-row: 1; align-self: start; height: auto; }
+.rd-turn.assistant .rd-turn-body { grid-row: 1; }
+.rd-turn.assistant .rd-turn-no { height: 24px; }
+.rd-turn.user .rd-turn-no, .rd-turn.orphan .rd-turn-no { width: auto; margin-left: var(--gut); font-family: var(--font-ui); }
+.rd-turn.user .rd-turn-no + *, .rd-turn.orphan .rd-turn-no + * { padding-left: 0; margin-left: var(--s2); }
+.rd-turn.is-flight-selected::before { content: ""; position: absolute; left: 0; top: 0; bottom: 0; width: 2px; background: var(--ink); }
 
-.rd-item { border: 1px solid var(--line); border-radius: var(--r); min-width: 0; }
-.rd-item > summary { display: flex; align-items: center; gap: var(--s2); min-height: 28px; padding: 0 var(--s2); cursor: pointer; list-style: none; font-size: var(--fs-xs); }
+.rd-item { min-width: 0; }
+/* chevrons hang left of the content edge so labels and reply text share one left edge */
+.rd-item > summary { display: flex; align-items: center; gap: var(--s2); min-height: 24px; margin-left: calc(-1 * var(--hang)); padding: 0 var(--s2) 0 var(--s1); border-radius: var(--r); cursor: pointer; list-style: none; font-size: var(--fs-xs); }
 .rd-item > summary::-webkit-details-marker { display: none; }
 .rd-item > summary:hover { background: var(--raised); }
 .rd-item > summary:focus-visible { outline-offset: -2px; }
-.rd-chev { display: inline-flex; color: var(--ink-3); transition: transform .12s ease-out; }
+.rd-chip:focus-visible { outline-offset: -2px; }   /* the chip list scrolls and starts at its left edge, so an outer ring would be clipped there */
+.rd-chev { display: inline-flex; margin-right: calc(var(--hang) - var(--s1) - 12px - var(--s2)); color: var(--ink-3); transition: transform .12s ease-out; }
 .rd-item[open] > summary .rd-chev { transform: rotate(90deg); }
-.rd-lbl { font-weight: 600; color: var(--ink-2); white-space: nowrap; }
-.rd-prev { color: var(--ink-3); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
+.rd-lbl { font-weight: 500; color: var(--ink-2); white-space: nowrap; }
+.rd-prev { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
 .rd-item[open] > summary .rd-prev { visibility: hidden; }
 .rd-meta { margin-left: auto; white-space: nowrap; }
-.rd-tname { color: var(--ink); font-weight: 500; white-space: nowrap; }
+.rd-tname { color: var(--ink-2); font-weight: 500; white-space: nowrap; }
 .rd-targ { color: var(--ink-2); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 1; }
-.rd-right { display: flex; align-items: center; gap: 6px; flex: none; margin-left: auto; }
-.rd-detail { display: grid; gap: 6px; padding: var(--s2); border-top: 1px solid var(--line); }
+.rd-right { display: flex; align-items: center; gap: var(--s2); flex: none; margin-left: auto; }
+.rd-detail { display: grid; gap: 4px; padding: 2px 0 var(--s1); }
 .rd-cap { font-size: var(--fs-xs); color: var(--ink-2); }
+/* an opened block of output is a content well: it keeps its field and hairline */
 .rd-pre { margin: 0; padding: var(--s2) var(--s3); max-height: 280px; overflow: auto; white-space: pre-wrap; word-break: break-word;
   background: var(--field); border: 1px solid var(--line); border-radius: var(--r); font: 400 var(--fs-xs)/17px var(--font-mono); color: var(--ink); }
-.rd-item > .rd-pre { border-width: 1px 0 0; border-radius: 0 0 var(--r) var(--r); max-height: 320px; }
+.rd-item > .rd-pre { margin: 2px 0 var(--s1); max-height: 320px; }
 .rd-pre.pending { color: var(--ink-2); }
 
-.rd-textwrap { display: grid; justify-items: start; gap: 2px; }
-.rd-text { font-size: var(--fs-s); line-height: var(--lh); white-space: pre-wrap; word-break: break-word; max-width: 72ch; }
+/* the agent's own words are the primary voice of a turn */
+.rd-textwrap { display: grid; justify-items: start; gap: 2px; padding: 3px 0; }
+.rd-textwrap .rd-more { margin-left: calc(-1 * var(--s2)); }
+.rd-text { font-size: var(--fs-s); line-height: var(--lh); color: var(--ink); white-space: pre-wrap; word-break: break-word; max-width: 72ch; }
 .rd-text.clamped { display: -webkit-box; -webkit-line-clamp: 8; -webkit-box-orient: vertical; overflow: hidden; }
 
-.rd-badge { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0 6px; border: 1px solid var(--line-strong); border-radius: var(--r);
-  font: 500 var(--fs-xs)/1 var(--font-mono); white-space: nowrap; }
-.rd-badge.ok { color: var(--ok); border-color: var(--ok); }
-.rd-badge.err { color: var(--break-text); border-color: var(--break); }
-.rd-badge.run { color: var(--live-text); border-color: var(--live); }
+/* exit badges: icon and text, no box */
+.rd-badge { display: inline-flex; align-items: center; gap: 5px; height: 20px; padding: 0; font: 500 var(--fs-xs)/1 var(--font-mono); white-space: nowrap; }
+.rd-badge.ok { color: var(--ok); }
+:root[data-theme="light"] .rd-badge.ok { color: color-mix(in srgb, var(--ok) 78%, var(--ink)); }   /* --ok alone is 4.45:1 on the light ground */
+.rd-badge.err { color: var(--break-text); }
+.rd-badge.run { color: var(--live-text); }
+:root[data-theme="light"] .rd-badge.run { color: color-mix(in srgb, var(--live-text) 90%, var(--ink)); }   /* --live-text alone is 4.40:1 on a hovered (--raised) row; this is 4.96:1 and still amber */
 .rd-badge .pulse { width: 6px; height: 6px; border-radius: 50%; background: var(--live); animation: rd-pulse 1.6s ease-in-out infinite; }
-.rd-replay { height: 22px; gap: 6px; padding: 0 var(--s2); font-size: var(--fs-xs); }
 
-/* the live turn */
-.rd-livebox { border-color: var(--live); }
-.rd-livebox .rd-turn-head { background: transparent; border-bottom-color: var(--live); color: var(--live-text); }
-.rd-livebox .rd-turn-no { color: var(--live-text); }
+/* a test flight is the event of this page: its Replay button is the one prominent thing in a row */
+.rd-replay { height: 24px; gap: 6px; padding: 0 var(--s2); border-color: var(--line); color: var(--ink); }
+.rd-rp-l { font-weight: 500; color: var(--ink-2); }   /* the label is chrome; the distance is data and stays --ink */
+.rd-rp-d { font: 600 var(--fs-m)/1 var(--font-mono); font-variant-numeric: tabular-nums; }
+.rd .rd-replay[aria-pressed="true"] { background: var(--raised); border-color: var(--ink); }
+.rd .rd-replay[aria-pressed="true"] .rd-rp-l { color: var(--ink); font-weight: 600; }
+/* a break keeps its red text, its mark and the word "break" in both states; its red border is only the unselected one, because selection always wins the border */
+.rd .rd-replay.brk, .rd .rd-replay.brk .rd-rp-l { color: var(--break-text); }
+.rd .rd-replay.brk:not([aria-pressed="true"]) { border-color: var(--break); }
+/* the wind glyph is the chip's glyph in the chip's ink; it grows the button by its own width and nothing else */
+.rd-replay .wind-mark { color: var(--ink); margin: 0 -2px 0 -1px; }
+/* the label reserves its selected (600) width, so selecting a Replay button never moves its neighbours */
+.rd-rp-l { display: inline-flex; flex-direction: column; align-items: flex-start; }
+.rd-rp-l::after { content: attr(data-t); height: 0; overflow: hidden; visibility: hidden; font-weight: 600; }
+
+/* the live turn is the one boxed thing in the feed */
+.rd-livebox { display: block; margin: var(--s2) var(--s3); padding: 0; border: 1px solid var(--live); border-radius: var(--r); }
+.rd-livebox .rd-turn-head { height: 28px; padding: 0 10px; justify-content: space-between; border-bottom: 1px solid var(--live); color: var(--live-text); }
+.rd-livebox .rd-turn-head > :not(.rd-turn-no) { padding-left: 0; }
+.rd-livebox .rd-turn-no { width: auto; gap: 8px; font-family: var(--font-ui); font-weight: 600; color: var(--live-text); }
+.rd-livebox .rd-turn-body { padding: var(--s2); }
+.rd-livebox .rd-item > summary { margin-left: 0; }
+.rd-livebox .rd-chev { margin-right: 0; }
 .rd-livebox .pulse { width: 7px; height: 7px; border-radius: 50%; background: var(--live); animation: rd-pulse 2s ease-in-out infinite; }
 .rd-live-reasoning .rd-pre { max-height: 200px; }
-.rd-live-content { max-width: 72ch; }
+.rd-live-content { max-width: 72ch; color: var(--ink); padding-left: var(--s2); }
 .rd-live-tool { color: var(--ink-2); padding: var(--s2) var(--s3); background: var(--field); border: 1px solid var(--line); border-radius: var(--r);
   overflow-wrap: anywhere; font-size: var(--fs-xs); }
 
@@ -136,66 +198,122 @@
 .rd-feed:not([data-filter="all"]) .rd-livebox { display: none; }
 
 /* ------------------------------------------------------------------ viewport */
-.rd-viz { display: grid; grid-template-rows: var(--rd-view-h, 64%) 6px minmax(0, 1fr); min-width: 0; min-height: 0; }
-.rd-split { position: relative; cursor: row-resize; touch-action: none; background: var(--ground); }
-.rd-split::after { content: ""; position: absolute; left: 50%; top: 2px; width: 32px; height: 2px; margin-left: -16px; border-radius: 1px; background: var(--line-strong); }
-.rd-split:hover::after, .rd-split.dragging::after, .rd-split:focus-visible::after { background: var(--ink-2); }
+.rd-viz { display: grid; grid-template-rows: var(--rd-view-h, 64%) 6px minmax(0, 1fr); min-width: 0; min-height: 0; container: viz / inline-size; }
+.rd-split { position: relative; z-index: 1; cursor: row-resize; touch-action: none; background: var(--ground); }
+.rd-split::before { content: ""; position: absolute; left: 0; right: 0; top: -3px; bottom: -3px; cursor: row-resize; }   /* a 12px pointer target; the splitter stays 6px */
+.rd-split::after { content: ""; position: absolute; left: 50%; top: 2px; width: 32px; height: 2px; margin-left: -16px; border-radius: 1px; background: var(--ink-2); }
+.rd-split:hover::after, .rd-split.dragging::after, .rd-split:focus-visible::after { background: var(--ink); }
+/* the plate's axis tick labels are text: plate3d.js paints them --ink-3 (3.6:1 on the light plate); here they are --ink-2 */
+.rd .plate3d .pl-label.dim { color: var(--ink-2); }
 .rd-split:focus-visible { outline: 2px solid var(--focus); outline-offset: -2px; }
-.rd-dock { border-top: 0 !important; }
-.rd-expand { flex: none; align-self: center; gap: 6px; margin-left: 6px; }
+.rd-expand { flex: none; margin-left: 4px; }
 .rd-work.is-expanded { grid-template-columns: minmax(0, 1fr); }
 .rd-work.is-expanded .rd-trace, .rd-work.is-expanded .rd-split, .rd-work.is-expanded .rd-dock { display: none; }
 .rd-work.is-expanded .rd-viz { grid-template-rows: minmax(0, 1fr); }
 .rd-view { display: flex; flex-direction: column; min-height: 0; min-width: 0; }
-.rd-vbar { flex: none; display: flex; align-items: stretch; justify-content: space-between; gap: var(--s2); min-height: 36px; padding: 0 var(--s2) 0 4px;
-  border-bottom: 1px solid var(--line); overflow: hidden; }
+/* Tabs left, tools right, never over each other. The tools drop their words (below, by the column's own width), and only as a last resort scroll. */
+.rd-vbar { flex: none; display: flex; align-items: stretch; gap: var(--s2); min-height: 36px; padding: 0 var(--s2) 0 4px; border-bottom: 1px solid var(--line); }
 .rd-vbar .tabs { flex: none; }
-.rd-vctl { display: flex; align-items: center; gap: 6px; min-width: 0; margin-left: auto; }
-.rd-vctl .btn { gap: 6px; }
+.rd-vtools { display: flex; align-items: center; flex: 1 1 0; min-width: 0; padding: 0 3px; overflow-x: auto; overflow-y: hidden; }
+.rd-vctl { display: flex; align-items: center; gap: 4px; flex: none; margin-left: auto; }
+.rd-vbar .btn.small { height: 24px; min-width: 24px; }
+.rd-vbar .rd-tool { gap: 6px; }
+.rd-vbar .rd-seg .btn { gap: 0; }
 .rd-seg { display: inline-flex; }
 .rd-seg .btn { border-radius: 0; margin-left: -1px; }
 .rd-seg .btn:first-child { border-radius: var(--r) 0 0 var(--r); margin-left: 0; }
 .rd-seg .btn:last-child { border-radius: 0 var(--r) var(--r) 0; }
 .rd-seg .btn[aria-pressed="true"] { position: relative; z-index: 1; }
 
+/* Selection language. One of many (trace filters, camera): one joined control; the selected cell is inverted
+   (--ink fill, --ground text); the others are quiet. Standalone toggles (Follow, Wind, Auto-rotate): ink border,
+   --raised fill, weight 600, and a 6px square that is filled when on. Nothing here adds a hue. */
+.rd-filters { gap: 0; }
+.rd-filters .btn { border-radius: 0; margin-left: -1px; }
+.rd-filters .btn:first-child { border-radius: var(--r) 0 0 var(--r); margin-left: 0; }
+.rd-filters .btn:last-child { border-radius: 0 var(--r) var(--r) 0; }
+.rd .rd-filters .btn, .rd .rd-seg .btn { color: var(--ink-2); background: transparent; border-color: var(--line); }
+.rd .rd-filters .btn:hover:not(:disabled), .rd .rd-seg .btn:hover:not(:disabled) { color: var(--ink); background: var(--raised); }
+.rd .rd-filters .btn[aria-pressed="true"], .rd .rd-seg .btn[aria-pressed="true"],
+.rd .rd-filters .btn[aria-pressed="true"]:hover:not(:disabled), .rd .rd-seg .btn[aria-pressed="true"]:hover:not(:disabled) {
+  position: relative; z-index: 1; color: var(--ground); background: var(--ink); border-color: var(--ink); font-weight: 600; }
+.rd .rd-filters .btn:focus-visible, .rd .rd-seg .btn:focus-visible { position: relative; z-index: 2; }
+
+.rd .rd-follow, .rd .rd-tool[data-k] { color: var(--ink-2); border-color: var(--line); }
+.rd .rd-follow { gap: 6px; }
+.rd .rd-follow:hover:not(:disabled), .rd .rd-tool[data-k]:hover:not(:disabled) { color: var(--ink); }
+.rd .rd-follow[aria-pressed="true"], .rd .rd-tool[data-k][aria-pressed="true"] { color: var(--ink); background: var(--raised); border-color: var(--ink); font-weight: 600; }
+.rd .rd-tool[data-k] .rd-lbl { display: inline-flex; align-items: center; gap: 6px; color: inherit; font-weight: inherit; }
+.rd-mark { flex: none; width: 6px; height: 6px; border: 1px solid var(--ink-2); }
+.rd [aria-pressed="true"] > .rd-mark, .rd [aria-pressed="true"] .rd-lbl > .rd-mark { background: var(--ink); border-color: var(--ink); }
+
 .rd-stage { position: relative; flex: 1; min-height: 120px; background: var(--plate); }
 .rd-plate { position: absolute; inset: 0; }
-.rd-hud { position: absolute; left: var(--s3); top: var(--s3); min-width: 206px; max-width: 280px; padding: var(--s2) 10px; pointer-events: none;
-  background: var(--plate); border: 1px solid var(--line); border-radius: var(--r); font-size: var(--fs-xs); line-height: 17px; }
+/* HUD: as narrow as its content, 16px rows. On a small stage (data-compact, set from the stage's own size) only the .core rows stay. */
+.rd-hud { position: absolute; left: var(--s2); top: var(--s2); width: max-content; max-width: min(300px, calc(100% - 16px)); padding: 5px var(--s2); pointer-events: none;
+  background: var(--plate); border: 1px solid var(--line); border-radius: var(--r); font-size: var(--fs-xs); line-height: 16px; }
 .rd-hud dl { margin: 0; }
-.rd-hud-row { display: flex; justify-content: space-between; gap: var(--s3); }
+.rd-hud-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s2); min-height: 16px; }
 .rd-hud-row dt { color: var(--ink-2); white-space: nowrap; }
-.rd-hud-row dd { margin: 0; font: 400 var(--fs-xs)/17px var(--font-mono); text-align: right; display: inline-flex; align-items: center; gap: 5px; justify-content: flex-end; }
-.rd-hud-err { margin-top: 6px; padding-top: 6px; border-top: 1px solid var(--line); color: var(--break-text); }
+.rd-hud-row dd { margin: 0; max-width: 26ch; font: 400 var(--fs-xs)/16px var(--font-mono); text-align: right; display: inline-flex; align-items: center; gap: 5px; justify-content: flex-end; }
+.rd-hud-row dd.note { color: var(--ink-2); font-family: var(--font-ui); max-width: none; white-space: pre-line; }   /* the value carries its own line break, at the parenthesis */
+.rd-hud-err { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); color: var(--break-text); }
+.rd-hud[data-compact="1"] .rd-hud-row:not(.core) { display: none; }
+.rd-hud[data-compact="1"] .rd-hud-err { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
 .rd-stage-note { position: absolute; inset: 0; display: grid; place-items: center; text-align: center; padding: var(--s5); pointer-events: none; color: var(--ink-2); }
 
 .rd-play { flex: none; display: flex; align-items: center; gap: var(--s2); height: 36px; padding: 0 var(--s2); border-top: 1px solid var(--line); }
 .rd-ico { width: var(--ctl-h); padding: 0; }
 .rd-speed .select { height: var(--ctl-h-s); font-size: var(--fs-xs); padding: 0 6px; }
-.rd-scrub { flex: 1; min-width: 80px; }
+/* The timeline: a 3px track in --ink-3 (3:1 or better on the ground in both themes) with a 4px played part in --ink, drawn by the wrapper (a native range cannot show a played part once its track is styled);
+   the input sits on top, transparent, and keeps dragging, arrow keys and focus. --p (0..1) is set from run.js. */
+.rd-scrubw { position: relative; flex: 1; min-width: 80px; height: 16px; --p: 0; }
+.rd-scrubw::before, .rd-scrubw::after { content: ""; position: absolute; left: 0; top: 50%; height: 3px; margin-top: -1.5px; border-radius: 1px; pointer-events: none; }
+.rd-scrubw::before { right: 0; background: var(--ink-3); }
+.rd-scrubw::after { height: 4px; margin-top: -2px; width: calc(7px + var(--p) * (100% - 14px)); background: var(--ink); }
+.rd-scrub { position: relative; z-index: 1; display: block; width: 100%; height: 16px; margin: 0; padding: 0; background: transparent; -webkit-appearance: none; appearance: none; cursor: pointer; }
+.rd-scrub::-webkit-slider-runnable-track { height: 16px; background: transparent; border: 0; }
+.rd-scrub::-moz-range-track { height: 16px; background: transparent; border: 0; }
+.rd-scrub::-webkit-slider-thumb { -webkit-appearance: none; width: 14px; height: 14px; margin-top: 1px; border: 0; border-radius: 50%; background: var(--ink); }
+.rd-scrub::-moz-range-thumb { width: 14px; height: 14px; border: 0; border-radius: 50%; background: var(--ink); }
 .rd-time { min-width: 108px; text-align: right; color: var(--ink-2); font-size: var(--fs-xs); }
 
-.rd-fstrip { position: relative; flex: none; display: flex; align-items: center; gap: 6px; height: 38px; padding: 0 var(--s2); border-top: 1px solid var(--line); overflow-x: auto; overflow-y: hidden; }
-.rd-fs-label { flex: none; color: var(--ink-2); font-size: var(--fs-xs); font-weight: 600; margin-right: 2px; white-space: nowrap; }
-.rd-chip { flex: none; display: inline-flex; align-items: center; gap: 6px; height: 24px; padding: 0 var(--s2); color: var(--ink);
-  background: none; border: 1px solid var(--line-strong); border-radius: var(--r); font: 500 var(--fs-xs)/1 var(--font-mono); cursor: pointer; white-space: nowrap; }
+.rd-fstrip { flex: none; display: flex; align-items: center; gap: var(--s2); height: 38px; padding: 0 var(--s2); border-top: 1px solid var(--line); }
+.rd-fs-label { flex: none; display: flex; align-items: center; gap: var(--s2); color: var(--ink-2); font-size: var(--fs-xs); font-weight: 600; white-space: nowrap; }
+/* The break count after the label: the chips' mark and the count in the break colour; plain text, only present when something broke. */
+.rd-fs-brk { display: inline-flex; align-items: center; gap: 4px; color: var(--break-text); font-weight: 500; }
+/* The label is pinned; the chips scroll in their own list. Padding-left is 0 so a chip's offsetLeft is its scroll position (run.js restStrip).
+   Chips scrolled out of view are replaced at that edge by a cue cell (run.js paintStripEdges): an opaque, non-interactive cell over the edge with a chevron
+   and the number of hidden flights, ruled off from the chips by a 1px line; its content sits against the chips. A count only: never red, no break mark (the label says how many broke). A chip that takes focus is scrolled clear of the cues by run.js (placeChip), so there is no scroll-padding. Chips dense (.dense): the wind word is visually hidden (.rd-sr, set by run.js) and the rest is unchanged. */
+.rd-fs-wrap { position: relative; flex: 1 1 0; min-width: 0; align-self: stretch; }
+.rd-fs-list { position: relative; width: 100%; height: 100%; display: flex; align-items: center; gap: 4px; overflow-x: auto; overflow-y: hidden; padding: 0 2px 0 0; }
+.rd-fs-cue { position: absolute; top: 0; bottom: 0; z-index: 1; box-sizing: border-box; display: flex; align-items: center; gap: 4px; overflow: hidden;
+  background: var(--ground); color: var(--ink-2); font: 500 var(--fs-xs)/1 var(--font-mono); white-space: nowrap; }
+.rd-fs-cue[hidden] { display: none; }
+.rd-fs-cue[data-side="start"] { left: 0; justify-content: flex-end; padding-right: 7px; border-right: 1px solid var(--line-strong); }
+.rd-fs-cue[data-side="end"] { right: 0; justify-content: flex-start; padding-left: 7px; border-left: 1px solid var(--line-strong); }
+.rd-fs-cue svg { flex: none; }
+.rd-chip { flex: none; display: inline-flex; align-items: center; gap: 4px; height: 24px; padding: 0 5px; color: var(--ink);
+  background: none; border: 1px solid var(--line); border-radius: var(--r); font: 500 var(--fs-xs)/1 var(--font-mono); cursor: pointer; white-space: nowrap; }
 .rd-chip .dim { font-family: var(--font-ui); font-weight: 400; }
 .rd-chip:hover { background: var(--raised); }
-.rd-chip[aria-pressed="true"] { background: var(--raised); border-color: var(--ink); }
-.rd-chip.brk { border-color: var(--break); }
+.rd .rd-chip:hover:not([aria-pressed="true"]):not(.brk) { border-color: var(--line-strong); }   /* hover: the same step as the other small controls (label to --ink, border one step stronger); break chips keep red, selected ones do not move */
+.rd .rd-chip:hover:not([aria-pressed="true"]) .dim { color: var(--ink); }
+.rd .rd-chip[aria-pressed="true"] { background: var(--raised); border-color: var(--ink); font-weight: 600; }
+.rd .rd-chip[aria-pressed="true"] b { font-weight: 600; }
+.rd-chip.brk:not([aria-pressed="true"]) { border-color: var(--break); }   /* selection always wins the border; the red text and the mark stay */
 .rd-chip.brk b { color: var(--break-text); }
 .rd-chip b { font-weight: 500; }
 .wind-mark, .break-mark { flex: none; }
 
 /* ------------------------------------------------------------------ dock */
-.rd-dock { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-top: 1px solid var(--line); }
-.rd-dock-bar { flex: none; display: flex; align-items: stretch; justify-content: space-between; height: 36px; padding: 0 var(--s3) 0 4px; border-bottom: 1px solid var(--line); gap: var(--s2); }
-.rd-dock-bar .tabs { overflow: hidden; }
-.rd-dock-meta { align-self: center; font-size: var(--fs-xs); white-space: nowrap; }
+.rd-dock { display: flex; flex-direction: column; min-height: 0; min-width: 0; }   /* no top rule: the splitter above it is the divider */
+.rd-dock-bar { flex: none; display: flex; align-items: stretch; height: 36px; padding: 0 var(--s3) 0 4px; border-bottom: 1px solid var(--line); }
+.rd-dock-bar .tabs { flex: 0 1 auto; min-width: 0; position: relative; overflow-x: auto; overflow-y: hidden; }   /* never clipped: if the four tabs outgrow the bar they scroll */
 .rd-panel { flex: 1; min-height: 0; position: relative; }
 .rd-scroll { overflow: auto; padding: var(--s3); }
 #rd-p-progression { background: var(--plate); overflow: hidden; }
-#rd-p-telemetry { background: var(--plate); padding: var(--s2) var(--s3); overflow: hidden; }
+#rd-p-telemetry { background: var(--plate); padding: var(--s2) var(--s3); overflow: auto; container-type: size; }   /* size container: the plots pick their layout from the panel's own height and width */
 
 .rd-empty { max-width: 60ch; padding: var(--s4) 0; }
 .rd-empty h3 { font-size: var(--fs-m); }
@@ -205,23 +323,73 @@
 .rd-yaml { margin: 0; font: 400 var(--fs-xs)/18px var(--font-mono); white-space: pre; tab-size: 2; min-height: 40px; color: var(--ink); }
 .rd-yaml.empty { color: var(--ink-2); font-family: var(--font-ui); font-size: var(--fs-s); }
 
-.rd-sc-sum { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s2) var(--s5); }
-.rd-bignum { border-top: 1px solid var(--line); padding-top: 4px; min-width: 64px; }
-.rd-bignum small, .rd-sc-links small { display: block; color: var(--ink-2); font-size: var(--fs-xs); line-height: 16px; }
-.rd-bignum b { font: 500 var(--fs-l)/22px var(--font-mono); }
-.rd-bignum b span { font-size: var(--fs-xs); color: var(--ink-2); }
-.rd-sc-links { margin-left: auto; border-top: 1px solid var(--line); padding-top: 4px; max-width: 100%; }
-.rd-sc-links > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
+/* Scorecard: the table of 20 seeds is the subject, the summary is its caption.
+   Panel >= 1040px wide (the table needs ~810px beside a 260px summary): summary column left (figures, landing rule, replay links), table right, only the table scrolls.
+   Narrower: summary on top, table below, the panel scrolls. The container is the panel itself. */
+#rd-p-scorecard { padding: 0; container-type: inline-size; }
+#rd-p-scorecard > .rd-empty { padding: var(--s4) var(--s3); }
+.rd-sc-sum { padding: var(--s2) var(--s3) var(--s1); display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
+.rd-sc-figs { display: flex; flex-wrap: wrap; gap: 2px var(--s5); }
+.rd-fig small, .rd-sc-links small { display: block; color: var(--ink-2); font-size: var(--fs-xs); line-height: 16px; }
+.rd-fig b { display: block; font: 400 16px/20px var(--font-mono); white-space: nowrap; }
+.rd-fig.lead b { font-weight: 700; }
+.rd-fig b span { font-size: var(--fs-xs); color: var(--ink-2); font-weight: 400; }
+.rd-sc-links > div { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .rd-link { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 var(--s2); border: 1px solid var(--line-strong); border-radius: var(--r);
   color: var(--ink); text-decoration: none; font-size: var(--fs-xs); font-weight: 500; }
 .rd-link:hover { background: var(--raised); }
-.rd-lr { margin: var(--s3) 0 var(--s2); background: var(--plate); border: 1px solid var(--line); border-radius: var(--r); min-height: 54px; }
-.rd-sc-table { font-size: var(--fs-xs); }
-.rd-sc-table th { position: sticky; top: calc(-1 * var(--s3)); background: var(--ground); z-index: 1; }
-.rd-sc-table td { height: 28px; font-size: var(--fs-xs); }
+.rd-sc-links .rd-link { height: auto; min-height: 22px; padding-block: 2px; line-height: 16px; max-width: 100%; }
+.rd-lr { background: var(--plate); border: 1px solid var(--line); border-radius: var(--r); min-height: 56px; }
+.rd-sc-tw { padding: 0 var(--s3) var(--s2); }
+.rd-sc-table { font-size: var(--fs-xs); border-collapse: separate; border-spacing: 0; }
+.rd-sc-table th { position: sticky; top: 0; z-index: 1; background: var(--ground); }
+table.data.rd-sc-table td { height: 24px; padding: 0 6px; line-height: 16px; font-size: var(--fs-xs); }
+table.data.rd-sc-table th { height: 24px; padding: 0 6px; }
+table.data.rd-sc-table th.n { font-family: var(--font-ui); }
 .rd-sc-table tr.brk td { color: var(--break-text); }
 .rd-sc-table td.n, .rd-sc-table th.n { text-align: right; }
 .rd-sc-table td.mono { font-size: var(--fs-xs); }
+.rd-sc-table td .break-mark { vertical-align: -1px; }
+@container (min-width: 1040px) {
+  .rd-sc { position: absolute; inset: 0; display: grid; grid-template-columns: clamp(260px, 24%, 320px) minmax(0, 1fr); }
+  .rd-sc-sum { overflow: auto; border-right: 1px solid var(--line); padding: var(--s3); gap: var(--s3); }
+  .rd-sc-tw { overflow: auto; padding: 0; min-height: 0; }
+  .rd-sc-table th:first-child, .rd-sc-table td:first-child { padding-left: var(--s3); }
+  .rd-sc-table th:last-child, .rd-sc-table td:last-child { padding-right: var(--s3); }
+}
+/* 640-1039px: too narrow for two columns, so the summary becomes a band: figures left, landing rule right, replay links under both, on ONE row
+   (caption left, the three buttons right). The buttons alone are ~615px, so below 940px of panel width the caption leaves the view and stays as the group's aria-label. */
+@container (min-width: 640px) and (max-width: 1039px) {
+  .rd-sc-sum { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: 2px var(--s3); padding-top: 2px; padding-bottom: 0; }
+  .rd-sc-figs { gap: 2px var(--s4); }
+  .rd-sc-links { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: var(--s3); }
+  .rd-sc-links > div { margin-top: 0; justify-content: flex-end; }
+  .rd-sc-links small { white-space: nowrap; }
+  .rd-sc-tw { padding-top: 0; }
+}
+@container (min-width: 640px) and (max-width: 939px) {
+  .rd-sc-links small { display: none; }
+  .rd-sc-links > div { justify-content: flex-start; }
+}
+/* Under 640px of panel width the summary has to leave room for the seed table (the subject): caption out (still the group's aria-label),
+   tighter gaps, a shorter landing rule (run.js draws it 44px high here), and the three replay links on ONE row, each giving up the end of its
+   seed name with an ellipsis (the first two words, "best 20", stay whole; title carries the full text). Below 520px the links may take two rows. */
+@container (max-width: 639px) {
+  .rd-sc-sum { padding: var(--s1) var(--s3) 0; gap: var(--s1); }
+  .rd-lr { min-height: 0; }
+  .rd-sc-links small { display: none; }
+  .rd-sc-links > div { margin-top: 0; flex-wrap: nowrap; }
+  .rd-sc-links .rd-link { flex: 0 1 auto; min-width: 0; }
+  .rd-sc-links .rd-link > svg { flex: none; }
+  .rd-sc-links .lk { display: flex; gap: 4px; min-width: 0; white-space: nowrap; }
+  .rd-sc-links .lk-k { flex: none; }
+  .rd-sc-links .lk-n { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+}
+@container (max-width: 519px) { .rd-sc-links > div { flex-wrap: wrap; } }
+/* Drift y is the least important column: it goes below 880px of panel width. */
+@container (max-width: 879px) { .rd-sc-table .c-drift { display: none; } }
+/* Below ~760px even the seven remaining columns need ~735px: the table scrolls sideways inside its own box rather than widening the panel. */
+@container (max-width: 759px) { .rd-sc-tw { overflow-x: auto; } }
 
 /* ------------------------------------------------------------------ charts */
 .pg-svg { display: block; }
@@ -230,7 +398,8 @@
 .pg-grid { stroke: var(--line); stroke-width: 1; }
 .pg-zero { stroke: var(--ink-3); stroke-width: 1; }
 .pg-tick, .pg-xt, .pg-unit { fill: var(--ink-2); font: 400 11px var(--font-mono); }
-.pg-xt { fill: var(--ink-3); }
+/* slot numbers are text: a slot still to fly reads --ink-2, a flown one --ink (so flown stays the stronger), the selected one also weight 500 */
+.pg-xt-f { fill: var(--ink); }
 .pg-xt-sel { fill: var(--ink); font-weight: 500; }
 .pg-rule-a { fill: var(--ink); }
 .pg-rule-b { fill: var(--line); }
@@ -259,9 +428,23 @@
 .lr-svg text { font-family: var(--font-mono); }
 .lr-tick { stroke: var(--ink); stroke-width: 1.5; }
 .lr-tick.brk { stroke: var(--break); }
+.lr-cap { stroke: var(--break); stroke-width: 1; fill: none; }
 .lr-score { fill: var(--ink); }
 
-.tele { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: var(--s2) var(--s4); position: relative; }
+/* Telemetry: a plot never gets less than 96px of drawn area (119px canvas = 96 + the 6px top and 17px bottom axis padding in charts.js).
+   Tall dock: 2x2 fills the panel exactly as before. Short dock: rows keep that minimum and the panel scrolls, first row whole.
+   Short AND wide dock: four across, each plot using the full height, the legend on two lines. */
+.tele { position: relative; }
+.tele-grid { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: repeat(2, minmax(140px, 1fr)); gap: var(--s2) var(--s4); min-height: 100%; }
+/* Short dock, 2x2: the first row takes the panel's whole height, so the second row (and its legend) starts just past the bottom edge and is never sliced; scroll to reach it. */
+@container (max-height: 287px) { .tele-grid { grid-template-rows: max(140px, 100cqh) 140px; } }
+/* ...and where the panel is at least 161px tall (140px row + gap + the second row's 21px legend line, less the panel's own padding), the first row gives up one legend line and
+   the gap, so the second row's legend (four more live numbers) rests whole along the bottom edge as the cue that there are more plots. The first row never drops below 140px (96px drawn). */
+@container (min-height: 161px) and (max-height: 287px) { .tele-grid { grid-template-rows: max(140px, calc(100cqh - 25px)) 140px; } }
+@container (max-height: 287px) and (min-width: 720px) {
+  .tele-grid { grid-template-columns: repeat(4, minmax(0, 1fr)); grid-template-rows: minmax(156px, 1fr); }
+  .tele-grid .tele-head { flex-direction: column; gap: 0; min-height: 32px; }
+}
 .tele-box { display: flex; flex-direction: column; min-height: 0; min-width: 0; border-top: 1px solid var(--line); padding-top: 4px; }
 .tele-box.off { visibility: hidden; }
 .tele-head { display: flex; gap: var(--s4); font-size: var(--fs-xs); line-height: 16px; min-width: 0; }
@@ -270,7 +453,7 @@
 .tele-v { color: var(--ink); min-width: 4ch; }
 .sw { display: inline-block; width: 16px; height: 0; border-top: 2px solid var(--ink); }
 .sw.b { border-top: 2px dashed var(--ink-3); }
-.tele-plot { position: relative; flex: 1; min-height: 40px; }
+.tele-plot { position: relative; flex: 1; min-height: 119px; }
 .tele-plot canvas { position: absolute; left: 0; top: 0; display: block; }
 .tele-plot .tele-cursor { cursor: col-resize; }
 .tele-empty { position: absolute; inset: 0; display: grid; place-content: center; text-align: center; color: var(--ink-2); padding: var(--s4); }
@@ -278,13 +461,9 @@
 .tele-empty b { color: var(--ink); font-weight: 600; }
 
 /* ------------------------------------------------------------------ narrow windows */
-@media (max-width: 1240px) {
-  .rd-who { display: none; }
-  .rd-nums { gap: var(--s4); }
-}
 @media (max-width: 980px) {
   .rd { height: auto; }
-  .rd-bar { flex-wrap: wrap; }
+  .rd-lead .rd-ref, .rd-fitref { display: none; }   /* the reference score has no room here; it stays on the plate */
   .rd-work { grid-template-columns: minmax(0, 1fr); }
   .rd-trace { height: 70vh; border-right: 0; border-bottom: 1px solid var(--line); }
   .rd-viz { grid-template-rows: minmax(420px, 60vh) minmax(380px, auto); }   /* splitter hidden: two rows */
@@ -292,8 +471,70 @@
 }
 .rd-dock-bar .tabs > * { white-space: nowrap; }
 @media (max-width: 760px) {
-  .rd-expand span { display: none; }
-  .rd-vbar { overflow-x: auto; }
+  .rd-bar { flex-wrap: wrap; }
+  .rd-id { flex-shrink: 1; max-width: 34ch; }
   .rd-nums { flex-wrap: wrap; row-gap: var(--s2); }
-  .rd-dock-meta { display: none; }
+}
+/* The viewport bar adapts to the right column's own width (it also depends on the 980px single-column switch).
+   Order of giving up words: Reset view, Auto-rotate, Wind, Expand. The Chase/Orbit/Side/Top words go last: the tools scroll before that. */
+@container viz (max-width: 720px) { .rd-vbar[data-view="replay"] .rd-reset .rd-lbl { display: none; } }
+@container viz (max-width: 670px) { .rd-vbar[data-view="replay"] .rd-wind .rd-lbl { display: none; } }
+@container viz (max-width: 620px) { .rd-vbar[data-view="replay"] .rd-expand .rd-lbl { display: none; } }
+@container viz (max-width: 600px) { .rd-vbar[data-view="model"] .rd-reset .rd-lbl { display: none; } }
+@container viz (max-width: 540px) { .rd-vbar[data-view="model"] .rd-rotate .rd-lbl { display: none; } }
+@container viz (max-width: 500px) { .rd-vbar[data-view="model"] .rd-expand .rd-lbl { display: none; } }
+@container viz (max-width: 460px) { .rd-vbar[data-view="exposure"] .rd-reset .rd-lbl { display: none; } }
+@container viz (max-width: 400px) { .rd-vbar[data-view="exposure"] .rd-expand .rd-lbl { display: none; } }
+
+
+/* ------------------------------------------------------------------ Windows high-contrast mode
+   In forced colours every author background becomes the system Canvas/ButtonFace, so anything drawn only with a fill vanishes. Here the fills that carry meaning
+   are restated in system colours (a system colour keyword is kept as written). Selected = Highlight/HighlightText; chrome and marks = CanvasText/ButtonText.
+   Canvas-drawn content (the telemetry plots, the 3D plate) is repainted by the browser's forced palette only through its own colours and is left alone. */
+@media (forced-colors: active) {
+  /* timeline: the unplayed track is a 1px CanvasText line, the played part a 4px CanvasText bar (the difference is thickness, not colour), the thumb a CanvasText disc */
+  .rd-scrubw::before { height: 1px; margin-top: -.5px; background: CanvasText; }
+  .rd-scrubw::after { background: CanvasText; }
+  .rd-scrub::-webkit-slider-thumb { background: CanvasText; border: 2px solid Canvas; box-sizing: border-box; outline: 1px solid CanvasText; }
+  .rd-scrub::-moz-range-thumb { background: CanvasText; border: 2px solid Canvas; box-sizing: border-box; outline: 1px solid CanvasText; }
+  /* progression chart: the selected flight's band is an outline, not a fill; breaks keep a distinct stroke */
+  .pg-selband { fill: none; stroke: Highlight; stroke-width: 1; }
+  .pg-stem.pg-sel { stroke: CanvasText; }
+  .pg-stem.pg-brk, .pg-ring, .lr-tick.brk, .lr-cap { stroke: Highlight; }
+  .pg-mark.pg-brk { color: Highlight; }
+  .lr-tick { stroke: CanvasText; }
+  /* one of many (trace filters, camera): the selected cell is Highlight */
+  .rd .rd-filters .btn[aria-pressed="true"], .rd .rd-seg .btn[aria-pressed="true"],
+  .rd .rd-filters .btn[aria-pressed="true"]:hover:not(:disabled), .rd .rd-seg .btn[aria-pressed="true"]:hover:not(:disabled) {
+    forced-color-adjust: none; color: HighlightText; background: Highlight; border-color: Highlight; }
+  /* standalone toggles (Follow, Wind, Auto-rotate): Highlight border and text, and the 6px mark filled (on) or hollow (off) */
+  .rd .rd-follow[aria-pressed="true"], .rd .rd-tool[data-k][aria-pressed="true"] { border-color: Highlight; }
+  .rd-mark { background: ButtonFace; border-color: ButtonText; }
+  .rd [aria-pressed="true"] > .rd-mark, .rd [aria-pressed="true"] .rd-lbl > .rd-mark { background: Highlight; border-color: Highlight; }
+  /* selected flight chip and Replay button: Highlight fill, text restated so the children follow */
+  .rd .rd-chip[aria-pressed="true"], .rd .rd-replay[aria-pressed="true"] { forced-color-adjust: none; background: Highlight; border-color: Highlight; color: HighlightText; }
+  .rd .rd-chip[aria-pressed="true"] *, .rd .rd-replay[aria-pressed="true"] *, .rd .rd-replay[aria-pressed="true"] .rd-rp-l, .rd .rd-replay[aria-pressed="true"] .wind-mark { color: inherit; }
+  .rd .rd-chip[aria-pressed="true"] .break-mark path { stroke: HighlightText; }
+  .rd .rd-chip[aria-pressed="true"] .wind-mark, .rd .rd-replay[aria-pressed="true"] .wind-mark { color: HighlightText; fill: HighlightText; }
+  .rd .rd-replay .wind-mark, .rd-chip .wind-mark { fill: currentColor; }
+  .break-mark path { stroke: CanvasText; }
+  .rd-fs-cue[data-side="start"] { border-right-color: CanvasText; }
+  .rd-fs-cue[data-side="end"] { border-left-color: CanvasText; }
+  .rd-fs-cue { color: CanvasText; }
+  .rd-turn.is-flight-selected::before { background: Highlight; }
+  /* status marks in the header: shape plus a system colour */
+  .status svg [fill]:not([fill="none"]) { fill: CanvasText; }
+  .status svg [stroke]:not([stroke="none"]) { stroke: CanvasText; }
+  .status.running svg circle { fill: Highlight; }
+  /* the live strip is a band: a rule above and below, its pulse a CanvasText disc; the live turn box keeps its border and its pulse */
+  .rd-strip { border-block: 1px solid CanvasText; }
+  .rd-strip .pulse, .rd-livebox .pulse, .rd-badge .pulse { background: CanvasText; }
+  .rd-livebox { border-color: Highlight; }
+  .rd-livebox .rd-turn-head { border-bottom-color: Highlight; }
+  /* viewport and dock tabs: the selected tab is Highlight (text and its 2px rule); the others lose the rule that forced colours would otherwise paint on every tab */
+  .rd .tabs [role="tab"] { border-bottom-color: Canvas; }
+  .rd .tabs [role="tab"][aria-selected="true"] { color: Highlight; border-bottom-color: Highlight; }
+  /* splitter grip */
+  .rd-split::after { background: CanvasText; }
+  .rd-split:hover::after, .rd-split.dragging::after, .rd-split:focus-visible::after { background: Highlight; }
 }

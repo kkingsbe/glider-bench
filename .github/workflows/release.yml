@@ -1,0 +1,108 @@
+name: Release images
+
+# Push a tag such as v0.1.0 (matching `version` in pyproject.toml) to publish
+#   ghcr.io/<owner>/glider-bench:<version> and :latest   the app, built from that tag
+#   ghcr.io/<owner>/glider-bench-analysis:<n>            the run_python sandbox, only if :<n> is new
+on:
+  push:
+    tags: ["v*"]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+# Kept in step with LOCAL_IMAGE in src/gliderbench/sandbox.py and the default in compose.yaml
+# (tests/test_docker_stack.py checks). Bump it whenever src/gliderbench/sandbox.Dockerfile
+# changes: a published sandbox tag is never overwritten, so results stay reproducible.
+env:
+  SANDBOX_TAG: "1"
+
+jobs:
+  checks:
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Image names
+        id: names
+        shell: bash
+        run: |
+          owner="${GITHUB_REPOSITORY_OWNER,,}"
+          echo "app=ghcr.io/${owner}/glider-bench" >> "$GITHUB_OUTPUT"
+          echo "sandbox=ghcr.io/${owner}/glider-bench-analysis:${SANDBOX_TAG}" >> "$GITHUB_OUTPUT"
+
+      - name: The tag matches the package version
+        if: startsWith(github.ref, 'refs/tags/v')
+        shell: bash
+        run: |
+          version="$(sed -n 's/^version = "\(.*\)"/\1/p' pyproject.toml | head -1)"
+          if [ "v${version}" != "${GITHUB_REF_NAME}" ]; then
+            echo "::error::Tag ${GITHUB_REF_NAME} does not match version ${version} in pyproject.toml"
+            exit 1
+          fi
+
+      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-buildx-action@v4
+      - uses: docker/login-action@v4
+        with:
+          registry: ghcr.io
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Is this sandbox version already published?
+        id: sandbox
+        shell: bash
+        run: |
+          if docker buildx imagetools inspect "${{ steps.names.outputs.sandbox }}" > /dev/null 2>&1; then
+            echo "Sandbox ${{ steps.names.outputs.sandbox }} exists; leaving it untouched."
+            echo "publish=false" >> "$GITHUB_OUTPUT"
+          else
+            echo "publish=true" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Publish the sandbox image
+        if: steps.sandbox.outputs.publish == 'true'
+        uses: docker/build-push-action@v7
+        with:
+          context: src/gliderbench
+          file: src/gliderbench/sandbox.Dockerfile
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.names.outputs.sandbox }}
+          labels: |
+            org.opencontainers.image.source=${{ github.server_url }}/${{ github.repository }}
+            org.opencontainers.image.description=GliderBench run_python sandbox (Python, numpy, PyYAML)
+            org.opencontainers.image.licenses=MIT
+
+      - name: App image tags
+        id: meta
+        uses: docker/metadata-action@v6
+        with:
+          images: ${{ steps.names.outputs.app }}
+          tags: |
+            type=semver,pattern={{version}}
+            type=semver,pattern={{major}}.{{minor}}
+            type=raw,value=latest,enable=${{ startsWith(github.ref, 'refs/tags/v') }}
+            type=sha,enable=${{ !startsWith(github.ref, 'refs/tags/v') }}
+          labels: |
+            org.opencontainers.image.description=GliderBench Mission Control and CLI
+            org.opencontainers.image.licenses=MIT
+
+      - name: Publish the app image
+        uses: docker/build-push-action@v7
+        with:
+          context: .
+          platforms: linux/amd64,linux/arm64
+          push: true
+          tags: ${{ steps.meta.outputs.tags }}
+          labels: ${{ steps.meta.outputs.labels }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=max

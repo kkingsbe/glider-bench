@@ -1,9 +1,10 @@
 // New run dialog (endpoint, models, repeats, mode, budget, advanced) and the endpoint manager.
-import { esc, modelName } from "./format.js";
+import { closeBtn, makeDialog } from "./dialog.js";
+import { esc, modelConfigLines, modelConfigSummary, modelName } from "./format.js";
+import { openModelSettings } from "./modelsettings.js";
 
 const STORE_KEY = "mc-newrun";
-const ICON_CLOSE = `<svg viewBox="0 0 16 16" aria-hidden="true"><path d="M3.5 3.5l9 9M12.5 3.5l-9 9"/></svg>`;
-const DEFAULTS = { endpoint: null, models: [], repeats: 1, mode: "iterative", budget: "", max_turns: 100, temperature: 0.6, max_tokens: 4096, allow_python: true, stream: true };
+const DEFAULTS = { endpoint: null, models: [], repeats: 1, mode: "iterative", starting_design: "starter", budget: "", max_turns: 100, temperature: 0.6, max_tokens: 4096, allow_python: true, stream: true };
 
 function loadSaved() {
   try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(STORE_KEY) || "{}") }; } catch { return { ...DEFAULTS }; }
@@ -12,20 +13,14 @@ function saveSettings(s) {
   try { localStorage.setItem(STORE_KEY, JSON.stringify(s)); } catch { /* storage unavailable */ }
 }
 
-function makeDialog(html, className = "") {
-  const dlg = document.createElement("dialog");
-  dlg.className = `sheet ${className}`;
-  dlg.innerHTML = html;
-  document.body.appendChild(dlg);
-  dlg.addEventListener("close", () => dlg.remove());
-  dlg.addEventListener("click", (e) => {
-    if (e.target === dlg) dlg.close();           // backdrop
-    if (e.target.closest("[data-close]")) dlg.close();
-  });
-  return dlg;
+/* Model settings chosen in the sheet, remembered per endpoint and model across dialogs. */
+const CONFIG_KEY = "mc-model-configs";
+function loadConfigs() {
+  try { const v = JSON.parse(localStorage.getItem(CONFIG_KEY) || "{}"); return v && typeof v === "object" ? v : {}; } catch { return {}; }
 }
-
-const closeBtn = `<button type="button" class="btn quiet icon-btn" data-close aria-label="Close">${ICON_CLOSE}</button>`;
+function saveConfigs(all) {
+  try { localStorage.setItem(CONFIG_KEY, JSON.stringify(all)); } catch { /* storage unavailable */ }
+}
 
 /* the server's naming pattern: <model slug>_<iter|oneshot>_<nn> */
 function slugOf(model) {
@@ -47,7 +42,15 @@ export function openNewRun({ api, onCreated }) {
   const S = {
     profiles: [], endpoint: saved.endpoint, models: [], modelsState: "loading", modelsError: "",
     picked: new Set(saved.models || []), existing: new Set(), nameTouched: false, filter: "", token: 0, busy: false,
+    configs: loadConfigs(),   // { endpoint: { model id: model config } }
   };
+  const cfgOf = (model) => S.configs[S.endpoint]?.[model] || null;
+  function setCfg(model, cfg) {
+    const forEndpoint = { ...(S.configs[S.endpoint] || {}) };
+    if (cfg && Object.keys(cfg).length) forEndpoint[model] = cfg; else delete forEndpoint[model];
+    S.configs = { ...S.configs, [S.endpoint]: forEndpoint };
+    saveConfigs(S.configs);
+  }
   const dlg = makeDialog(`
     <form id="nr" novalidate>
       <div class="sheet-head"><h2>New run</h2>${closeBtn}</div>
@@ -74,6 +77,14 @@ export function openNewRun({ api, onCreated }) {
             </div><span class="field-err" data-err="mode"></span></fieldset>
           <label class="field"><span class="lbl">Flight budget</span><input class="input" id="nr-budget" type="number" min="0" max="200" step="1"><span class="field-err" data-err="budget"></span></label>
         </div>
+        <fieldset class="field"><legend>Starting design</legend>
+          <div class="seg" role="radiogroup" aria-label="Starting design">
+            <label><input type="radio" name="starting_design" value="starter">Starter</label>
+            <label><input type="radio" name="starting_design" value="blank">Blank</label>
+          </div>
+          <span class="hint">Blank starts with no design.yaml; README.md and DESIGN_SCHEMA.md are still provided.</span>
+          <span class="field-err" data-err="starting_design"></span>
+        </fieldset>
         <details class="adv" id="nr-adv"><summary>Advanced</summary>
           <div class="adv-body">
             <div class="grid-3">
@@ -101,6 +112,7 @@ export function openNewRun({ api, onCreated }) {
   /* --- initial control values --- */
   $("#nr-repeats").value = saved.repeats;
   form.elements.mode.value = saved.mode === "one_shot" ? "one_shot" : "iterative";
+  form.elements.starting_design.value = saved.starting_design === "blank" ? "blank" : "starter";
   $("#nr-budget").value = saved.budget ?? "";
   $("#nr-turns").value = saved.max_turns;
   $("#nr-temp").value = saved.temperature;
@@ -170,14 +182,22 @@ export function openNewRun({ api, onCreated }) {
       else {
         const f = S.filter.toLowerCase();
         const shown = S.models.filter((m) => !f || m.id.toLowerCase().includes(f));
-        box.innerHTML = shown.map((m) => `<label class="m-row"><input type="checkbox" value="${esc(m.id)}" ${S.picked.has(m.id) ? "checked" : ""}><span class="mono" title="${esc(m.id)}">${esc(m.id)}</span>${m.loaded ? `<span class="loaded">loaded</span>` : ""}</label>`).join("") || `<div class="note">No model matches.</div>`;
+        box.innerHTML = shown.map((m) => {
+          const cfg = cfgOf(m.id), sum = modelConfigSummary(cfg);
+          const tip = sum ? modelConfigLines(cfg).join("\n") : "Context, KV cache, speculative decoding, extra arguments, sampling";
+          return `<div class="m-row"><label><input type="checkbox" value="${esc(m.id)}" ${S.picked.has(m.id) ? "checked" : ""}><span class="mono" title="${esc(m.id)}">${esc(m.id)}</span>${m.loaded ? `<span class="loaded">loaded</span>` : ""}</label>` +
+            `<button type="button" class="btn small quiet m-set${sum ? " on" : ""}" data-settings="${esc(m.id)}" title="${esc(tip)}" aria-label="Model settings for ${esc(m.id)}${sum ? `: ${esc(sum)}` : ""}">${sum ? esc(sum) : "Settings"}</button></div>`;
+        }).join("") || `<div class="note">No model matches.</div>`;
       }
     }
     paintHint();
   }
   function paintHint() {
     const n = S.picked.size;
-    $("#nr-mhint").textContent = n ? `${n} model${n === 1 ? "" : "s"} selected.` : "Auto-detect the loaded model";
+    const custom = picked().filter((id) => cfgOf(id)).length;
+    $("#nr-mhint").textContent = n
+      ? `${n} model${n === 1 ? "" : "s"} selected${custom ? `, ${custom} with its own settings` : ""}.`
+      : "Auto-detect the loaded model";
     paintDerived();
   }
 
@@ -208,7 +228,21 @@ export function openNewRun({ api, onCreated }) {
     e.target.checked ? S.picked.add(e.target.value) : S.picked.delete(e.target.value);
     paintHint();
   });
-  $("#nr-models").addEventListener("click", (e) => { if (e.target.closest("[data-retry]")) loadModels(); });
+  $("#nr-models").addEventListener("click", (e) => {
+    if (e.target.closest("[data-retry]")) { loadModels(); return; }
+    const btn = e.target.closest("[data-settings]");
+    if (!btn) return;
+    const model = btn.dataset.settings;
+    openModelSettings({
+      api, endpoint: S.endpoint, model, config: cfgOf(model),
+      onApply: (cfg) => {
+        setCfg(model, cfg);
+        if (cfg) S.picked.add(model);   // settings are for a run of this model
+        paintModels();
+        $("#nr-models").querySelector(`[data-settings="${CSS.escape(model)}"]`)?.focus();
+      },
+    });
+  });
   $("#nr-mfilter").addEventListener("input", (e) => { S.filter = e.target.value; paintModels(); });
   form.addEventListener("input", (e) => { if (e.target.id === "nr-name") S.nameTouched = true; });
   form.addEventListener("change", (e) => { if (e.target.id === "nr-repeats" || e.target.name === "mode") paintDerived(); });
@@ -235,16 +269,19 @@ export function openNewRun({ api, onCreated }) {
     const bv = $("#nr-budget").value.trim();
     const body = {
       endpoint: S.endpoint, models: picked(), repeats, mode: mode(),
+      starting_design: form.elements.starting_design.value,
       budget: one ? 0 : bv === "" ? null : Number(bv),
       max_turns, temperature, max_tokens, allow_python: $("#nr-python").checked, stream: $("#nr-stream").checked,
     };
     if (total() === 1) body.name = $("#nr-name").value.trim();
+    const configs = Object.fromEntries(picked().map((id) => [id, cfgOf(id)]).filter(([, c]) => c));
+    if (Object.keys(configs).length) body.model_configs = configs;
     S.busy = true;
     const btn = $("#nr-submit");
     btn.disabled = true;
     try {
       const { run_ids } = await api.createRuns(body);
-      saveSettings({ endpoint: S.endpoint, models: picked(), repeats, mode: mode(), budget: one ? "" : bv, max_turns, temperature, max_tokens, allow_python: body.allow_python, stream: body.stream });
+      saveSettings({ endpoint: S.endpoint, models: picked(), repeats, mode: mode(), starting_design: body.starting_design, budget: one ? "" : bv, max_turns, temperature, max_tokens, allow_python: body.allow_python, stream: body.stream });
       dlg.close();
       onCreated?.(run_ids);
     } catch (err) {

@@ -2,8 +2,10 @@
 
 from __future__ import annotations
 
+import ipaddress
 import json
 import mimetypes
+import socket
 import threading
 import time
 import urllib.parse
@@ -14,6 +16,7 @@ from typing import Any
 
 from .endpoints import ApiError, EndpointStore, list_models
 from .launcher import CommandFactory, RunLauncher
+from .presets import PresetStore, model_settings_catalog
 from .runs import (
     _load_flight_replay_payload,
     build_design,
@@ -32,6 +35,7 @@ from .runs import (
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 MAX_BODY = 1_000_000
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
+WILDCARD_HOSTS = {"", "0.0.0.0", "::", "[::]"}
 
 _CONTENT_TYPES = {
     ".html": "text/html; charset=utf-8",
@@ -53,6 +57,34 @@ def _split_host(value: str) -> str:
     return value.rsplit(":", 1)[0] if ":" in value else value
 
 
+def _is_ip_literal(host: str) -> bool:
+    try:
+        ipaddress.ip_address(host.strip("[]"))
+    except ValueError:
+        return False
+    return True
+
+
+def _local_host_names() -> set[str]:
+    """Hostnames and IP addresses of this machine that a LAN client may put in Host."""
+    names: set[str] = set()
+    candidates: set[str] = set()
+    try:
+        hostname = socket.gethostname()
+        candidates.update({hostname, socket.getfqdn()})
+        candidates.update(socket.gethostbyname_ex(hostname)[2])
+    except OSError:
+        pass
+    for name in candidates:
+        name = name.strip().lower()
+        if not name:
+            continue
+        names.add(name)
+        if ":" in name:
+            names.add(f"[{name}]")
+    return names
+
+
 class MissionControlServer(ThreadingHTTPServer):
     daemon_threads = True
     launcher: RunLauncher
@@ -65,8 +97,13 @@ class MissionControlServer(ThreadingHTTPServer):
         super().server_close()
 
 
-def _make_handler(runs_dir: Path, launcher: RunLauncher, store: EndpointStore, bound_host: str) -> type[BaseHTTPRequestHandler]:
-    allowed_hosts = set(LOCAL_HOSTS) | {_split_host(bound_host if ":" not in bound_host else f"[{bound_host}]")}
+def _make_handler(
+    runs_dir: Path, launcher: RunLauncher, store: EndpointStore, bound_host: str, presets: PresetStore
+) -> type[BaseHTTPRequestHandler]:
+    wildcard = bound_host in WILDCARD_HOSTS
+    allowed_hosts = set(LOCAL_HOSTS) | _local_host_names()
+    if not wildcard:
+        allowed_hosts.add(_split_host(bound_host if ":" not in bound_host else f"[{bound_host}]"))
 
     class MissionControlHandler(BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -99,7 +136,11 @@ def _make_handler(runs_dir: Path, launcher: RunLauncher, store: EndpointStore, b
 
         def _guard(self, need_json: bool) -> bool:
             host_header = self.headers.get("Host", "")
-            if _split_host(host_header) not in allowed_hosts:
+            host = _split_host(host_header)
+            # A wildcard bind is reachable by the machine's LAN IPs (and through Docker port
+            # forwarding), whose Host is an IP literal. Hostnames stay restricted so a DNS
+            # rebinding page cannot reach the server under its own origin.
+            if host not in allowed_hosts and not (wildcard and _is_ip_literal(host)):
                 self._error(403, "Forbidden host", close=True)
                 return False
             origin = self.headers.get("Origin")
@@ -151,6 +192,12 @@ def _make_handler(runs_dir: Path, launcher: RunLauncher, store: EndpointStore, b
                     else:
                         self._error(404, f"Endpoint '{parts[2]}' not found")
                     return
+                if len(parts) == 3 and parts[:2] == ["api", "model-presets"]:
+                    if presets.delete(parts[2]):
+                        self._send_json({"deleted": parts[2]})
+                    else:
+                        self._error(404, f"Preset '{parts[2]}' not found")
+                    return
                 self._error(404, "Not found")
             except ApiError as exc:
                 self._error(exc.status, exc.message)
@@ -194,9 +241,37 @@ def _make_handler(runs_dir: Path, launcher: RunLauncher, store: EndpointStore, b
                     raise ApiError(502, f"Could not list models: {exc}") from exc
                 self._send_json({"models": models})
                 return
+            if parts == ["api", "endpoints", "model-settings"]:
+                body = self._read_body()
+                if not isinstance(body, dict):
+                    raise ApiError(400, "Body must be a JSON object")
+                prof = store.get(str(body.get("endpoint"))) if body.get("endpoint") is not None else None
+                if prof is None:
+                    raise ApiError(404, f"Endpoint '{body.get('endpoint')}' not found")
+                model = body.get("model")
+                if model is not None and not isinstance(model, str):
+                    raise ApiError(400, "'model' must be a string")
+                self._send_json(model_settings_catalog(prof["base_url"], prof["api_key"], model or None, presets))
+                return
+            if parts == ["api", "model-presets"]:
+                self._send_json(presets.upsert(self._read_body()))
+                return
+            if parts == ["api", "model-config", "validate"]:
+                from gliderbench.model_config import ModelConfigError, normalize_model_config
+
+                body = self._read_body()
+                if not isinstance(body, dict):
+                    raise ApiError(400, "Body must be a JSON object")
+                try:
+                    self._send_json({"config": normalize_model_config(body.get("config"))})
+                except ModelConfigError as exc:
+                    raise ApiError(400, str(exc)) from None
+                return
             raise ApiError(404, "Not found")
 
         def do_GET(self) -> None:
+            if not self._guard(need_json=False):
+                return
             parsed = urllib.parse.urlparse(self.path)
             path = parsed.path
 
@@ -213,6 +288,9 @@ def _make_handler(runs_dir: Path, launcher: RunLauncher, store: EndpointStore, b
                 return
             if path == "/api/endpoints":
                 self._send_json({"profiles": store.list_public()})
+                return
+            if path == "/api/model-presets":
+                self._send_json({"presets": presets.list()})
                 return
 
             parts = [urllib.parse.unquote(p) for p in path.strip("/").split("/")]
@@ -372,7 +450,7 @@ def _make_handler(runs_dir: Path, launcher: RunLauncher, store: EndpointStore, b
 
 def create_mission_control_server(
     runs_dir: str | Path = "agent_runs",
-    host: str = "127.0.0.1",
+    host: str = "0.0.0.0",
     port: int = 8770,
     *,
     start_scheduler: bool = True,
@@ -384,7 +462,8 @@ def create_mission_control_server(
     rdir.mkdir(parents=True, exist_ok=True)
     store = EndpointStore(endpoints_path)
     launcher = RunLauncher(rdir, store, command_factory)
-    server = MissionControlServer((host, port), _make_handler(rdir, launcher, store, host))
+    presets = PresetStore(store.path.parent / "model_presets.json")
+    server = MissionControlServer((host, port), _make_handler(rdir, launcher, store, host, presets))
     server.launcher = launcher
     server.endpoint_store = store
     if start_scheduler:
@@ -393,7 +472,7 @@ def create_mission_control_server(
 
 
 def start_mission_control_background(
-    runs_dir: str | Path = "agent_runs", host: str = "127.0.0.1", port: int = 8770, **kwargs: Any
+    runs_dir: str | Path = "agent_runs", host: str = "0.0.0.0", port: int = 8770, **kwargs: Any
 ) -> MissionControlServer:
     """Start Mission Control in a daemon thread and return the server handle."""
     server = create_mission_control_server(runs_dir=runs_dir, host=host, port=port, **kwargs)
@@ -402,7 +481,7 @@ def start_mission_control_background(
     return server
 
 
-def serve_mission_control(runs_dir: str | Path = "agent_runs", host: str = "127.0.0.1", port: int = 8770) -> None:
+def serve_mission_control(runs_dir: str | Path = "agent_runs", host: str = "0.0.0.0", port: int = 8770) -> None:
     """Run Mission Control in the foreground until Ctrl+C. Workers are independent and keep running."""
     server = create_mission_control_server(runs_dir=runs_dir, host=host, port=port)
     print(f"GliderBench Mission Control running at http://{host}:{server.server_address[1]}/ (watching {Path(runs_dir).resolve()})", flush=True)

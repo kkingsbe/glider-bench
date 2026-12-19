@@ -3,7 +3,7 @@
 // (except on a stream `reset`), so anything the reader opened stays open.
 
 import { statusHTML, LIVE_STATUSES } from "./status.js";
-import { esc, fmtDuration, fmtMetres, fmtPercent, modelName, modeLabel } from "./format.js";
+import { esc, fmtDuration, fmtMetres, fmtPercent, modelConfigLines, modelConfigSummary, modelName, modeLabel, startingLabel } from "./format.js";
 import { createPlate } from "./plate3d.js";
 import { createProgression, createTelemetry, landingRuleSVG, windMarkSVG, breakMarkSVG } from "./charts.js";
 
@@ -81,7 +81,7 @@ function copyButton(getText, label = "Copy") {
 }
 
 /** Roving-tabindex tablist. items: [{id, label, count?}] */
-function makeTablist(host, items, { label, onSelect, panelId }) {
+function makeTablist(host, items, { label, onSelect, panelId, idPrefix, onMark }) {
   host.setAttribute("role", "tablist");
   host.setAttribute("aria-label", label);
   const btns = new Map();
@@ -93,11 +93,12 @@ function makeTablist(host, items, { label, onSelect, panelId }) {
       b.setAttribute("aria-selected", on ? "true" : "false");
       b.tabIndex = on ? 0 : -1;
     }
+    if (onMark) onMark(id, btns.get(id));
     if (focus) btns.get(id).focus();
     if (!silent) onSelect(id);
   }
   for (const it of items) {
-    const b = h("button", { type: "button", role: "tab", "aria-selected": "false", tabindex: "-1", "aria-controls": panelId ? panelId(it.id) : null, onclick: () => select(it.id) }, it.label);
+    const b = h("button", { type: "button", role: "tab", "aria-selected": "false", tabindex: "-1", "aria-controls": panelId ? panelId(it.id) : null, id: idPrefix ? `${idPrefix}-${it.id}` : null, onclick: () => select(it.id) }, it.label);
     btns.set(it.id, b);
     host.append(b);
   }
@@ -186,13 +187,16 @@ export function mount(el, params, ctx) {
 
     root.replaceChildren();
     root.innerHTML = `
+      <nav class="rd-skip" aria-label="Skip links">
+        <a href="#" data-skip="trace">Skip to trace</a><a href="#" data-skip="view">Skip to 3D view</a><a href="#" data-skip="charts">Skip to charts</a>
+      </nav>
       <header class="rd-head">
         <div class="rd-bar">
           <a class="rd-back" href="#/" aria-label="Back to runs">${ICONS.back}<span>Runs</span></a>
           <h1 class="rd-id mono" title=""></h1>
           <span class="rd-status"></span>
           <span class="rd-who dim"></span>
-          <dl class="rd-nums"></dl>
+          <div class="rd-nums"></div>
           <div class="rd-actions"></div>
         </div>
         <div class="rd-strip on-live" hidden></div>
@@ -205,32 +209,33 @@ export function mount(el, params, ctx) {
             <div class="rd-trace-tools">
               <span class="rd-conn dim" hidden>Connection lost. Retrying…</span>
               <div class="rd-filters" role="group" aria-label="Filter the trace"></div>
-              <button type="button" class="btn small rd-follow" aria-pressed="false">Follow</button>
+              <button type="button" class="btn small rd-follow" aria-pressed="false"><span class="rd-mark" aria-hidden="true"></span>Follow</button>
             </div>
           </div>
-          <div class="rd-feed" data-filter="all" tabindex="0" aria-label="Agent trace messages"></div>
+          <div class="rd-feed" data-filter="all" tabindex="0" role="region" aria-label="Agent trace messages"></div>
         </section>
         <section class="rd-viz" aria-label="Viewport and charts">
           <div class="rd-view">
-            <div class="rd-vbar"><div class="tabs rd-vtabs"></div><div class="rd-vctl"></div><button type="button" class="btn small quiet rd-expand" aria-pressed="false"></button></div>
-            <div class="rd-stage">
+            <div class="rd-vbar"><div class="tabs rd-vtabs"></div><div class="rd-vtools"><div class="rd-vctl"></div><button type="button" class="btn small quiet rd-tool rd-expand" aria-pressed="false"></button></div></div>
+            <div class="rd-stage" role="tabpanel">
               <div class="rd-plate"></div>
               <div class="rd-hud" aria-live="off"></div>
               <div class="rd-stage-note" hidden></div>
             </div>
             <div class="rd-play" hidden></div>
-            <div class="rd-fstrip" role="group" aria-label="Test flights"></div>
+            <div class="rd-fstrip" role="group" aria-label="Test flights"><span class="rd-fs-label"></span><div class="rd-fs-wrap"><div class="rd-fs-list" tabindex="-1"></div><span class="rd-fs-cue" data-side="start" aria-hidden="true" hidden></span><span class="rd-fs-cue" data-side="end" aria-hidden="true" hidden></span></div></div>
           </div>
           <div class="rd-split" role="separator" aria-orientation="horizontal" aria-label="Resize the 3D view against the charts" tabindex="0"></div>
           <div class="rd-dock">
-            <div class="rd-dock-bar"><div class="tabs rd-dtabs"></div><span class="rd-dock-meta num dim"></span></div>
-            <div class="rd-panel" id="rd-p-progression" role="tabpanel"></div>
-            <div class="rd-panel" id="rd-p-telemetry" role="tabpanel" hidden></div>
-            <div class="rd-panel rd-scroll" id="rd-p-scorecard" role="tabpanel" hidden></div>
-            <div class="rd-panel rd-scroll" id="rd-p-yaml" role="tabpanel" hidden></div>
+            <div class="rd-dock-bar"><div class="tabs rd-dtabs"></div></div>
+            <div class="rd-panel" id="rd-p-progression" role="tabpanel" aria-labelledby="rd-tab-d-progression"></div>
+            <div class="rd-panel" id="rd-p-telemetry" role="tabpanel" aria-labelledby="rd-tab-d-telemetry" tabindex="0" hidden></div>
+            <div class="rd-panel rd-scroll" id="rd-p-scorecard" role="tabpanel" aria-labelledby="rd-tab-d-scorecard" hidden></div>
+            <div class="rd-panel rd-scroll" id="rd-p-yaml" role="tabpanel" aria-labelledby="rd-tab-d-yaml" hidden></div>
           </div>
         </section>
-      </div>`;
+      </div>
+      <div class="rd-sr rd-announce" role="status" aria-live="polite"></div>`;
     const $ = (sel) => root.querySelector(sel);
 
     // ------------------------------------------------------------ header
@@ -241,12 +246,16 @@ export function mount(el, params, ctx) {
       let lastStopSig = "";
       let errSig = "";
       let numsSig = "";
+      let whoSigLast = "";
+      let fitNow = false, fitSig = null, settled = false;
+      function settle() { if (!settled) { settled = true; fitWho(); } }
       let stripBuilt = false;
-      let actEl, elEl, stripActions;
+      let actEl, stripActions;
 
       function activity() {
         const m = R.meta;
         if (R.stopRequested) return "Stop requested. Finishing the current step.";
+        if (m.phase === "loading_model") return "Loading the model with this run's settings";
         if (m.status === "starting") return "Starting the worker";
         switch (m.phase) {
           case "thinking": return m.streaming_reasoning ? `Thinking · ${m.streaming_reasoning.length.toLocaleString()} characters so far` : "Thinking";
@@ -307,31 +316,123 @@ export function mount(el, params, ctx) {
       }
 
       function buildStrip() {
-        stripEl.innerHTML = `<i class="pulse" aria-hidden="true"></i><b>In flight</b><span class="rd-act"></span><span class="grow"></span><span class="rd-el mono"></span><span class="rd-strip-actions"></span>`;
+        stripEl.innerHTML = `<i class="pulse" aria-hidden="true"></i><b>In flight</b><span class="rd-act"></span><span class="grow"></span><span class="rd-strip-actions"></span>`;
         actEl = stripEl.querySelector(".rd-act");
-        elEl = stripEl.querySelector(".rd-el");
         stripActions = stripEl.querySelector(".rd-strip-actions");
         stripBuilt = true;
       }
 
+      // The who-line gives way whole, never as a stump, and always before the run id does. Decided from the header's own width,
+      // data-who = how many parts show, counting the model: the parts after it (.rd-wp) leave least needed first; 1 = the model alone
+      // (it may end in an ellipsis while 9 characters or more of it show); 0 = none. A part that goes is visually hidden with .rd-sr,
+      // so it stays in the accessibility tree, and the id's title carries the whole line.
+      const barEl = $(".rd-bar"), backEl = $(".rd-back"), actionsBox = $(".rd-actions");
+      const textW = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().width; };
+      // Two hidden probes live in the bar (aria-hidden, visibility hidden): 9ch in the who-line's own type, and the widest reference figure a lead has shown in the fixtures.
+      const probeMin = h("span", { class: "rd-fitprobe rd-who dim", "aria-hidden": "true" });
+      // Reserves room for a reference figure of typical length ("vs <13-character name> 00.00 m"), whatever the run.
+      const probeRef = h("span", { class: "rd-fitprobe rd-fitref", "aria-hidden": "true", text: "vs " + "z".repeat(13) + " 00.00 m" });
+      barEl.append(probeMin, probeRef);
+      function fitWho() {
+        const model = whoEl.querySelector(".rd-model");
+        if (!model) return;
+        // the parts after the model, most needed first (data-keep), whatever their order on screen
+        const byKeep = [...whoEl.querySelectorAll(".rd-wp")].sort((a, b) => a.dataset.keep - b.dataset.keep);
+        const bs = getComputedStyle(barEl);
+        let level = byKeep.length + 1;
+        if (bs.flexWrap === "nowrap") {
+          // Natural widths come from text ranges, so nothing is shown or hidden to measure and a refit that changes nothing writes nothing.
+          const gap = parseFloat(bs.columnGap) || 0;
+          const items = [backEl, statusEl, numsEl, ...(getComputedStyle(actionsBox).display === "none" ? [] : [actionsBox])];
+          const nGaps = items.length + 1;   // between the id and who included
+          let used = Math.ceil(textW(idEl)) + (parseFloat(getComputedStyle(backEl).marginLeft) || 0);
+          for (const it of items) used += it.getBoundingClientRect().width;
+          // The reference figure beside the lead arrives with the paths request, after the first paint: until then keep room for it
+          // (the probe is display:none where .rd-ref is, so it reserves nothing there). Once settled, the real figure is in the numbers.
+          const lead = numsEl.querySelector(".rd-lead");
+          if (!settled && lead && !lead.classList.contains("prov") && !lead.querySelector(".rd-ref")) {
+            used += Math.ceil(textW(probeRef)) + (parseFloat(getComputedStyle(lead).columnGap) || 0) * (textW(probeRef) ? 1 : 0);
+          }
+          // Fallback fonts are measured until the web fonts arrive (the figures and the id grow by about a tenth): widen every measured width by that
+          // much meanwhile, so the first state is never wider than the settled one and parts can only be added when the fonts land.
+          const k = document.fonts?.check('16px "Atkinson Hyperlegible Next"') && document.fonts?.check('16px "Atkinson Hyperlegible Mono"') ? 1 : 1.12;
+          const avail = barEl.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) - used * k - nGaps * gap - 3;
+          const wm = textW(model) * k, widths = byKeep.map((p) => textW(p) * k);
+          const min = probeMin.getBoundingClientRect().width;
+          // keep as many parts as fit, the least needed going first; then the model alone, ellipsised down to its minimum; then nothing
+          let n = byKeep.length, total = wm + widths.reduce((a, b) => a + b, 0);
+          while (n > 0 && total > avail) total -= widths[--n];
+          level = total <= avail ? n + 1 : avail >= Math.min(wm, min) ? 1 : 0;
+        }
+        // While the page is still loading, a part that is on screen is never taken away by a transient measurement: the level only rises until settle().
+        if (!settled && bs.flexWrap === "nowrap" && barEl.dataset.who != null && level < +barEl.dataset.who) level = +barEl.dataset.who;
+        const lv = String(level);
+        if (barEl.dataset.who !== lv) barEl.dataset.who = lv;
+        byKeep.forEach((p, i) => p.classList.toggle("rd-sr", level < i + 2));
+        whoEl.classList.toggle("rd-sr", level < 1);
+      }
+      const fitRO = new ResizeObserver(() => { cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(fitWho); });
+      let fitRaf = 0;
+      for (const el of [barEl, numsEl, statusEl, backEl, idEl]) fitRO.observe(el);
+      // web fonts change every width: measure again once they are in
+      let fitDead = false;
+      const refit = () => { if (fitDead) return; cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(fitWho); };
+      document.fonts?.ready.then(refit);
+      document.fonts?.addEventListener?.("loadingdone", refit);
+      onCleanup(() => { fitDead = true; fitRO.disconnect(); cancelAnimationFrame(fitRaf); document.fonts?.removeEventListener?.("loadingdone", refit); });
+
       function update() {
         const m = R.meta;
-        idEl.textContent = m.run_id || runId;
-        idEl.title = m.run_id || runId;
+        const idText = m.run_id || runId;
+        if (idEl.textContent !== idText) idEl.textContent = idText;
         statusEl.innerHTML = statusHTML(m.status);
-        const who = [modelName(m.model) || "model not detected", modeLabel(m.mode), m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || "")].filter(Boolean);
-        whoEl.textContent = who.join(" · ");
-        whoEl.title = m.base_url || "";
+        const modelText = modelName(m.model) || "model not detected";
+        const mcfg = m.params && m.params.model_config;
+        const mcfgSum = modelConfigSummary(mcfg);
+        // The who-line after the model, in display order, each with how long it stays (keep: 0 stays longest). As the header runs out
+        // of room fitWho hides whole parts in this order: endpoint, model settings (also in the who-line's title), starting design, mode;
+        // the model goes after them and the id is the last to shorten.
+        const rest = [
+          mcfgSum ? ["rd-cfg", `settings ${mcfgSum}`, 2] : null,
+          ["rd-mode", modeLabel(m.mode), 0],
+          ["rd-start", startingLabel(m.starting_design), 1],
+          ["rd-ep", m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || ""), 3],
+        ].filter((p) => p && p[1]);
+        const whoSig = [modelText, ...rest.map((p) => p[1])].join("\u0001");
+        if (whoSig !== whoSigLast) {
+          whoSigLast = whoSig;
+          whoEl.replaceChildren(
+            h("span", { class: "rd-model", title: modelText, text: modelText }),
+            ...rest.map(([cls, text, keep]) => h("span", { class: `rd-wp ${cls}`, "data-keep": String(keep), text: ` · ${text}` })));
+          fitNow = true;
+        }
+        // The full line stays on the id (a part that is hidden is also still in the accessibility tree, see fitWho).
+        const idTitle = `${idText}\n${[modelText, ...rest.map((p) => p[1])].join(" · ")}`;
+        if (idEl.title !== idTitle) idEl.title = idTitle;
+        const whoTitle = [m.base_url || "", mcfgSum ? `Model settings\n${modelConfigLines(mcfg).join("\n")}` : ""].filter(Boolean).join("\n\n");
+        if (whoEl.title !== whoTitle) whoEl.title = whoTitle;
         const sc = R.scorecard && R.scorecard.valid ? R.scorecard.primary_score_m : null;
-        const sig = [m.turn, m.max_turns, m.flights_used, m.flight_budget, sc].join("|");
+        const ref = R.paths && R.paths.reference && R.paths.reference.primary_score_m != null ? R.paths.reference : null;
+        let best = null;
+        if (sc == null) for (const f of R.flights) if (f.x_land_m != null && isFinite(f.x_land_m) && (!best || f.x_land_m > best.x_land_m)) best = f;
+        const sig = [m.turn, m.max_turns, m.flights_used, m.flight_budget, sc, ref && ref.name, ref && ref.primary_score_m, best && best.index, best && best.x_land_m, best && best.wind].join("|");
         if (sig !== numsSig) {
           numsSig = sig;
+          let lead = "";
+          if (sc != null) {
+            lead = `<dl class="rd-lead"><dt>Primary score</dt><dd class="rd-fig">${fmtMetres(sc)}<span> m</span></dd>${ref ? `<dd class="rd-ref"><span class="rd-sr">, versus </span><span aria-hidden="true">vs </span>${ref.name ? esc(ref.name) + " " : ""}${fmtMetres(ref.primary_score_m)} m</dd>` : ""}</dl>`;
+          } else if (best) {
+            lead = `<dl class="rd-lead prov"><dt>Best test flight</dt><dd class="rd-fig">${best.x_land_m.toFixed(1)}<span> m</span></dd><dd class="rd-ref">#${best.index} ${esc(String(best.wind).replace(/_/g, " "))}</dd></dl>`;
+          }
           numsEl.innerHTML = `
-            <div><dt>Turn</dt><dd>${m.turn}<span> / ${m.max_turns}</span></dd></div>
-            <div><dt>Test flights</dt><dd>${m.flights_used}<span> / ${m.flight_budget}</span></dd></div>
-            <div><dt>Elapsed</dt><dd class="rd-elapsed">${fmtDuration(elapsedNow())}</dd></div>
-            ${sc != null ? `<div><dt>Primary score</dt><dd>${fmtMetres(sc)}<span> m</span></dd></div>` : ""}`;
+            <dl class="rd-prog">
+              <div><dt>Turn</dt><dd>${m.turn}<span> / ${m.max_turns}</span></dd></div>
+              <div><dt>Test flights</dt><dd>${m.flights_used}<span> / ${m.flight_budget}</span></dd></div>
+              <div><dt>Elapsed</dt><dd class="rd-elapsed">${fmtDuration(elapsedNow())}</dd></div>
+            </dl>${lead}`;
         }
+        // first paint and any change of the who-line or the numbers: decide what fits now, not a frame later
+        if (fitNow || sig !== fitSig) { fitNow = false; fitSig = sig; fitWho(); }
         // live strip
         const live = isLive();
         stripEl.hidden = !live;
@@ -364,7 +465,6 @@ export function mount(el, params, ctx) {
       function tick() {
         if (isLive()) {
           const e = fmtDuration(elapsedNow());
-          if (elEl) elEl.textContent = `elapsed ${e}`;
           const d = numsEl.querySelector(".rd-elapsed");
           if (d) d.textContent = e;
         }
@@ -372,9 +472,8 @@ export function mount(el, params, ctx) {
       function finalElapsed() {
         const d = numsEl.querySelector(".rd-elapsed");
         if (d) d.textContent = fmtDuration(elapsedNow());
-        if (elEl) elEl.textContent = `elapsed ${fmtDuration(elapsedNow())}`;
       }
-      return { update, tick, finalElapsed };
+      return { update, tick, finalElapsed, settle, statusText: () => statusEl.textContent.trim() };
     })();
 
     // ------------------------------------------------------------ trace
@@ -390,7 +489,6 @@ export function mount(el, params, ctx) {
       };
       let flightsByOut = new Map();
       let selectedFlight = null;
-      let ignoreScroll = 0;
       let liveVisible = false;
       let liveParts = null;
 
@@ -416,17 +514,57 @@ export function mount(el, params, ctx) {
       function scrollEnd() {
         if (disposed) return;
         requestAnimationFrame(() => {
-          ignoreScroll = performance.now() + 120;
+          if (disposed) return;
           feed.scrollTop = feed.scrollHeight;
         });
       }
       followBtn.addEventListener("click", () => { T.follow = !T.follow; paintFollow(); if (T.follow) scrollEnd(); });
-      feed.addEventListener("scroll", () => {
-        if (performance.now() < ignoreScroll) return;
+      // Only the operator turns Follow off. A scroll event counts as theirs when it follows a wheel, touch,
+      // key or pointer press (scrollbar drag) on the feed; a scroll caused by content changing height does not.
+      let inputUntil = 0;     // wheel / touch / key / press seen on the feed: its scroll events are the operator's for a moment
+      let pressUntil = 0;     // a click or key on the feed (opening a turn, say): do not re-pin under their hands
+      let pointerHeld = false;
+      const noteInput = () => { inputUntil = performance.now() + 600; };
+      const notePress = () => { noteInput(); pressUntil = performance.now() + 1000; };
+      const onPointerDown = () => { pointerHeld = true; notePress(); };
+      const onPointerUp = () => { pointerHeld = false; };
+      const onFeedScroll = () => {
+        if (!pointerHeld && performance.now() > inputUntil) return;
         const gap = feed.scrollHeight - feed.scrollTop - feed.clientHeight;
-        if (gap > 80 && T.follow) { T.follow = false; paintFollow(); }
+        if (gap > 6 && T.follow) { T.follow = false; paintFollow(); }
         else if (gap < 6 && !T.follow && isLive()) { T.follow = true; paintFollow(); }
-      }, { passive: true });
+      };
+      // While Follow is on the feed stays on the last line as content settles (off-screen turns replace their
+      // placeholder height when they render) or arrives.
+      const repin = () => {
+        if (disposed || !T.follow || pointerHeld || performance.now() < pressUntil) return;
+        if (feed.scrollHeight - feed.scrollTop - feed.clientHeight > 0) feed.scrollTop = feed.scrollHeight;
+      };
+      const sizeRO = new ResizeObserver(repin);
+      const watchTurns = () => { for (const c of feed.children) sizeRO.observe(c); };
+      const turnMO = new MutationObserver(watchTurns);
+      sizeRO.observe(feed);
+      watchTurns();
+      turnMO.observe(feed, { childList: true });
+      feed.addEventListener("scroll", onFeedScroll, { passive: true });
+      feed.addEventListener("wheel", noteInput, { passive: true });
+      feed.addEventListener("touchstart", noteInput, { passive: true });
+      feed.addEventListener("touchmove", noteInput, { passive: true });
+      feed.addEventListener("keydown", notePress);
+      feed.addEventListener("pointerdown", onPointerDown);
+      window.addEventListener("pointerup", onPointerUp);
+      window.addEventListener("pointercancel", onPointerUp);
+      onCleanup(() => {
+        sizeRO.disconnect(); turnMO.disconnect();
+        feed.removeEventListener("scroll", onFeedScroll);
+        feed.removeEventListener("wheel", noteInput);
+        feed.removeEventListener("touchstart", noteInput);
+        feed.removeEventListener("touchmove", noteInput);
+        feed.removeEventListener("keydown", notePress);
+        feed.removeEventListener("pointerdown", onPointerDown);
+        window.removeEventListener("pointerup", onPointerUp);
+        window.removeEventListener("pointercancel", onPointerUp);
+      });
       paintFollow();
 
       function updateNote() {
@@ -536,12 +674,22 @@ export function mount(el, params, ctx) {
         if (!rec.isFly || rec.btn) return;
         const f = flightsByOut.get(rec.outDir);
         if (!f) return;
-        const btn = h("button", { type: "button", class: "btn small rd-replay", "data-index": f.index, "aria-pressed": f.index === selectedFlight ? "true" : "false", title: `Replay test flight ${f.index} in 3D`,
-          html: `<span>Replay 3D</span><span class="num dim">${f.x_land_m.toFixed(1)} m</span>`,
+        const brk = !!f.structural_failure;
+        const dist = `${f.x_land_m.toFixed(1)} m`;
+        const windWord = String(f.wind).replace(/_/g, " ");
+        const btn = h("button", { type: "button", class: "btn small rd-replay" + (brk ? " brk" : ""), "data-index": f.index, "aria-pressed": f.index === selectedFlight ? "true" : "false", title: `Replay test flight ${f.index} in 3D · ${windWord}`,
+          "aria-label": `Replay #${f.index} in 3D, ${windWord}, landed ${dist}${brk ? ", break" : ""}`,
+          html: `<span class="rd-rp-l" data-t="Replay #${f.index}">Replay #${f.index}</span>${windMarkSVG(f.wind, 10)}${brk ? `${breakMarkSVG(10)}<span class="rd-rp-b">break</span>` : ""}<b class="rd-rp-d num">${dist}</b>`,
           onclick: (e) => { e.preventDefault(); e.stopPropagation(); callbacks.onReplay(f.index); },
           onkeydown: (e) => e.stopPropagation(), onkeyup: (e) => e.stopPropagation() });
         rec.btn = btn;
         rec.right.prepend(btn);
+        markSelectedTurns();
+      }
+
+      // the turn that holds the selected flight's fly call gets a rule on its left edge
+      function markSelectedTurns() {
+        for (const rec of T.fly) rec.turnEl?.classList.toggle("is-flight-selected", !!rec.btn && Number(rec.btn.dataset.index) === selectedFlight);
       }
 
       // ---- message rendering
@@ -551,7 +699,6 @@ export function mount(el, params, ctx) {
           const rec = T.items.get(msg.tool_call_id);
           T.pending.delete(msg.tool_call_id);
           if (rec) { setOutput(rec, String(msg.content ?? "")); return null; }
-          const o = { d: null };
           const el = h("article", { class: "rd-turn orphan has-tools" },
             h("header", { class: "rd-turn-head" }, h("span", { class: "rd-turn-no", text: "Tool result" }), h("span", { class: "dim mono", text: msg.name || "" })),
             h("div", { class: "rd-turn-body" }, preDetails({ cls: "it-tool", label: msg.name || "tool", preview: String(msg.content || "").split("\n")[0].slice(0, 120), text: String(msg.content ?? "") })));
@@ -589,14 +736,15 @@ export function mount(el, params, ctx) {
           if (tc.id) { T.pending.add(tc.id); }
           body.append(rec.d);
           paintBadge(rec);
+          rec.turnEl = el;
           if (rec.isFly) { T.fly.push(rec); hasFly = true; attachReplay(rec); }
         }
         if (tcs.length) { el.classList.add("has-tools"); T.counts.tools++; }
         if (hasFly) { el.classList.add("has-fly"); T.counts.flights++; }
         if (!reasoning && !content && !tcs.length) body.append(h("div", { class: "dim", text: "Empty response." }));
         el.insertBefore(h("header", { class: "rd-turn-head" },
-          h("span", { class: "rd-turn-no", text: `Turn ${String(T.turns).padStart(2, "0")}` }),
-          h("span", { class: "dim num", text: tcs.length ? `${tcs.length} tool call${tcs.length > 1 ? "s" : ""}` : "response" })), body);
+          h("span", { class: "rd-turn-no", title: tcs.length ? `${tcs.length} tool call${tcs.length > 1 ? "s" : ""}` : "response", html: `<span class="rd-sr">Turn </span>${String(T.turns).padStart(2, "0")}` }),
+          h("span", { class: "dim num rd-sr", text: tcs.length ? `${tcs.length} tool call${tcs.length > 1 ? "s" : ""}` : "response" })), body);
         return el;
       }
 
@@ -691,6 +839,7 @@ export function mount(el, params, ctx) {
         setSelected(idx) {
           selectedFlight = idx;
           for (const rec of T.fly) if (rec.btn) rec.btn.setAttribute("aria-pressed", Number(rec.btn.dataset.index) === idx ? "true" : "false");
+          markSelectedTurns();
         },
         refreshPending() { for (const id of T.pending) { const rec = T.items.get(id); if (rec) { paintBadge(rec); if (rec.outPre && rec.out == null) rec.outPre.textContent = pendingText(); } } },
         count: () => T.n + T.queue.length,
@@ -699,7 +848,8 @@ export function mount(el, params, ctx) {
 
     // ------------------------------------------------------------ viewport + plate
     const vtabs = makeTablist($(".rd-vtabs"), [{ id: "model", label: "Model" }, { id: "replay", label: "Replay" }, { id: "exposure", label: "Long exposure" }],
-      { label: "Viewport mode", onSelect: (id) => chooseView(id), panelId: () => "rd-stage" });
+      { label: "Viewport mode", onSelect: (id) => chooseView(id), panelId: () => "rd-stage", idPrefix: "rd-tab-v",
+        onMark: (id, b) => $(".rd-stage").setAttribute("aria-labelledby", b.id) });
     $(".rd-stage").id = "rd-stage";
     vtabs.select("model", false, true);
 
@@ -708,15 +858,20 @@ export function mount(el, params, ctx) {
     const hud = $(".rd-hud");
     const stageNote = $(".rd-stage-note");
     const vctl = $(".rd-vctl");
+    const vbar = $(".rd-vbar");
     const playBar = $(".rd-play");
     const fstrip = $(".rd-fstrip");
+    const fslabel = $(".rd-fs-label");
+    const fscroll = $(".rd-fs-list");
+    const fswrap = $(".rd-fs-wrap");
+    const fscueS = $(".rd-fs-cue[data-side=start]"), fscueE = $(".rd-fs-cue[data-side=end]");
 
     // playback bar
     playBar.innerHTML = `
       <button type="button" class="btn quiet rd-ico rd-playbtn" aria-label="Pause" title="Pause (space)"></button>
       <button type="button" class="btn quiet rd-ico rd-restart" aria-label="Restart flight" title="Restart">${ICONS.restart}</button>
       <label class="rd-speed"><span class="rd-sr">Playback speed</span><select class="select rd-speedsel" aria-label="Playback speed"><option value="0.25">0.25×</option><option value="0.5">0.5×</option><option value="1" selected>1×</option><option value="2">2×</option></select></label>
-      <input type="range" class="rd-scrub" min="0" max="1" step="1" value="0" aria-label="Flight timeline">
+      <span class="rd-scrubw"><input type="range" class="rd-scrub" min="0" max="1" step="1" value="0" aria-label="Flight timeline"></span>
       <span class="rd-time num"></span>`;
     const playBtn = playBar.querySelector(".rd-playbtn");
     const scrub = playBar.querySelector(".rd-scrub");
@@ -724,7 +879,22 @@ export function mount(el, params, ctx) {
     playBtn.addEventListener("click", () => plate && plate.toggle());
     playBar.querySelector(".rd-restart").addEventListener("click", () => plate && plate.restart());
     playBar.querySelector(".rd-speedsel").addEventListener("change", (e) => plate && plate.setSpeed(e.target.value));
-    scrub.addEventListener("input", () => plate && plate.seek(Number(scrub.value)));
+    // the played part of the track follows the value (drawn by the wrapper, see .rd-scrubw)
+    // Each write is made only when its value differs from the last one written, so a paused replay costs no DOM writes.
+    let lastP = null, lastVT = null, lastTime = null;
+    const paintScrub = () => {
+      const mx = Number(scrub.max) || 1;
+      const pv = String(Math.min(1, Math.max(0, Number(scrub.value) / mx)));
+      if (pv !== lastP) { lastP = pv; scrub.parentNode.style.setProperty("--p", pv); }
+      // the same two numbers as the readout beside it, in words: "2.94 of 5.02 seconds"
+      const rep = plate && plate.getState().replay;
+      if (rep && rep.frames.length) {
+        const f = rep.frames[Math.min(Math.max(0, Number(scrub.value) || 0), rep.frames.length - 1)];
+        const vt = `${f.t.toFixed(2)} of ${rep.frames[rep.frames.length - 1].t.toFixed(2)} seconds`;
+        if (vt !== lastVT) { lastVT = vt; scrub.setAttribute("aria-valuetext", vt); }
+      } else if (lastVT !== null) { lastVT = null; scrub.removeAttribute("aria-valuetext"); }
+    };
+    scrub.addEventListener("input", () => { paintScrub(); plate && plate.seek(Number(scrub.value)); });
 
     function seg(label, items, onPick) {
       const g = h("div", { class: "rd-seg", role: "group", "aria-label": label });
@@ -737,13 +907,16 @@ export function mount(el, params, ctx) {
       if (vctl.dataset.view !== view) {
         vctl.dataset.view = view;
         vctl.replaceChildren();
-        const reset = () => h("button", { type: "button", class: "btn small", html: `${ICONS.reset}<span>Reset view</span>`, onclick: () => plate && plate.resetView() });
+        // Tools give up their words as the column narrows (container query on .rd-viz); the name stays in aria-label and title.
+        const tool = (cls, text, icon, extra) => h("button", { type: "button", class: `btn small rd-tool ${cls}`, "aria-label": text, title: text, html: `${icon}<span class="rd-lbl">${extra && extra["aria-pressed"] ? `<span class="rd-mark" aria-hidden="true"></span>` : ""}${text}</span>`, ...extra });
+        vbar.dataset.view = view;
+        const reset = () => tool("rd-reset", "Reset view", ICONS.reset, { onclick: () => plate && plate.resetView() });
         if (view === "model") {
-          vctl.append(h("button", { type: "button", class: "btn small", "data-k": "autorotate", "aria-pressed": "false", html: `${ICONS.rotate}<span>Auto-rotate</span>`, onclick: () => plate && plate.setAutoRotate(!plate.getState().autoRotate) }), reset());
+          vctl.append(tool("rd-rotate", "Auto-rotate", ICONS.rotate, { "data-k": "autorotate", "aria-pressed": "false", onclick: () => plate && plate.setAutoRotate(!plate.getState().autoRotate) }), reset());
         } else if (view === "replay") {
           vctl.append(
             seg("Camera", [["chase", "Chase"], ["orbit", "Orbit"], ["side", "Side"], ["top", "Top"]], (id) => plate && plate.setCamera(id)),
-            h("button", { type: "button", class: "btn small", "data-k": "wind", "aria-pressed": "false", html: `${ICONS.wind}<span>Wind</span>`, onclick: () => plate && plate.setWind(!plate.getState().wind) }),
+            tool("rd-wind", "Wind", ICONS.wind, { "data-k": "wind", "aria-pressed": "false", onclick: () => plate && plate.setWind(!plate.getState().wind) }),
             reset());
         } else vctl.append(reset());
       }
@@ -761,6 +934,7 @@ export function mount(el, params, ctx) {
       playBtn.setAttribute("aria-label", st.playing ? "Pause" : "Play");
       playBtn.title = st.playing ? "Pause (space)" : "Play (space)";
       scrub.max = String(Math.max(0, (st.frameCount || 1) - 1));
+      paintScrub();
       paintStageNote();
     }
     function paintStageNote() {
@@ -803,21 +977,50 @@ export function mount(el, params, ctx) {
     }
 
     // HUD
-    function hudRows(rows) {
-      return rows.map(([k, v, cls]) => `<div class="rd-hud-row"><dt>${esc(k)}</dt><dd class="${cls || ""}">${v}</dd></div>`).join("");
+    // `core` names the rows that stay when the stage is too small to spare the room (hud[data-compact]); omit it and every row is core.
+    function hudRows(rows, core, live) {
+      return rows.map(([k, v, cls]) => `<div class="rd-hud-row${!core || core.includes(k) ? " core" : ""}"><dt>${esc(k)}</dt><dd class="${live ? "" : cls || ""}">${live ? "" : v}</dd></div>`).join("");
     }
+    // Decided by the stage's own size, not the window's.
+    const stageEl = $(".rd-stage");
+    const hudFit = () => { hud.dataset.compact = stageEl.clientHeight < 420 || stageEl.clientWidth < 520 ? "1" : ""; };
+    const hudRO = new ResizeObserver(hudFit);
+    hudRO.observe(stageEl);
+    hudFit();
+    onCleanup(() => hudRO.disconnect());
+    // The rows are built once per structure. In the Replay view the values change on every frame, so those rows
+    // (`live`) carry plain text and only the text nodes whose string changed are written; the other views are static
+    // and rebuild when any of their content changes, as before.
     let hudSig = "";
+    let hudCells = [];
+    function hudRender(rows, core, tail, live) {
+      const sig = `${live ? "L" : "S"}|${core ? core.join(",") : "*"}|${tail}|${rows.map(([k, v, c]) => (live ? k : `${k}\u0001${v}\u0001${c || ""}`)).join("\u0002")}`;
+      if (sig !== hudSig) {
+        hudSig = sig;
+        hud.innerHTML = `<dl>${hudRows(rows, core, live)}${tail}</dl>`;
+        hudCells = live ? [...hud.querySelectorAll(".rd-hud-row dd")].map((dd) => { const t = document.createTextNode(""); dd.append(t); return { dd, t, cls: "" }; }) : [];
+      }
+      if (live) {
+        rows.forEach(([, v, c], i) => {
+          const cell = hudCells[i];
+          if (cell.t.data !== v) cell.t.data = v;
+          if (cell.cls !== (c || "")) { cell.cls = c || ""; cell.dd.className = cell.cls; }
+        });
+      }
+    }
     function paintHud() {
       const view = vtabs.current();
       const st = plate ? plate.getState() : null;
       let html = "";
+      let tail = "";   // static views only: markup that follows the <dl>
+      let live = null;
       if (view !== "model" && !R.flights.length) {
         html = hudRows([["Test flights", "None yet"]]);
       } else if (view === "replay" && st && st.replay && st.replay.frames.length) {
         const rep = st.replay, f = rep.frames[Math.min(st.frameIdx, rep.frames.length - 1)];
         const stress = f.peak_stress_ratio >= 1 ? "brk" : "";
-        html = hudRows([
-          ["Flight", `#${rep.index} ${esc(String(rep.wind).replace(/_/g, " "))}`],
+        live = [
+          ["Flight", `#${rep.index} ${String(rep.wind).replace(/_/g, " ")}`],
           ["t", `${f.t.toFixed(2)} s`],
           ["x / y / z", `${f.x.toFixed(2)} / ${f.y.toFixed(2)} / ${f.z.toFixed(2)} m`],
           ["Airspeed", `${f.airspeed.toFixed(2)} m/s`],
@@ -825,9 +1028,9 @@ export function mount(el, params, ctx) {
           ["Roll / pitch / yaw", `${f.roll_deg.toFixed(0)}° / ${f.pitch_deg.toFixed(0)}° / ${f.yaw_deg.toFixed(0)}°`],
           ["Load / stress", `${f.load_factor_g.toFixed(2)} g / ${(f.peak_stress_ratio * 100).toFixed(0)}%`, stress],
           // Flights logged before airframes were recorded can only be shown with the current design.
-          ["Airframe", rep.airframe_source === "flight_record" ? "as flown" : "current design (not recorded for this flight)", rep.airframe_source === "flight_record" ? "" : "brk"],
-          ...(rep.termination && rep.termination !== "ground_contact" ? [["Ended", esc(String(rep.termination).replace(/_/g, " ")), "brk"]] : []),
-        ]);
+          ["Airframe", rep.airframe_source === "flight_record" ? "as flown" : "current design\n(not recorded for this flight)", rep.airframe_source === "flight_record" ? "" : "note"],
+          ...(rep.termination && rep.termination !== "ground_contact" ? [["Ended", String(rep.termination).replace(/_/g, " "), "brk"]] : []),
+        ];
       } else if (view === "exposure") {
         const sel = st && st.flightIndex != null ? R.flights.find((f) => f.index === st.flightIndex) : null;
         const ref = R.paths && R.paths.reference;
@@ -846,12 +1049,13 @@ export function mount(el, params, ctx) {
           rows.push(["Peak stress", `${(sel.peak_stress_ratio * 100).toFixed(0)}%`]);
           rows.push(["Break", sel.structural_failure ? esc(String(sel.break_component || "yes").replace(/^surface:/, "").replace(/:/g, " ")) : "none", sel.structural_failure ? "brk" : ""]);
         }
-        html = hudRows(rows);
+        html = hudRows(rows, R.flights.length ? ["Best", "Playing", "Landed", "Reached", "Ended"] : null);
       } else {
         const d = R.design;
         if (!d || !d.exists) html = hudRows([["Design", "No design.yaml yet"]]);
         else {
-          const errs = !d.valid && d.errors && d.errors.length ? `<div class="rd-hud-err">${esc(d.errors.slice(0, 2).join("; "))}</div>` : "";
+          // the error text is a sibling of the <dl>, not a child of it (a bare div is not valid inside a dl)
+          tail = !d.valid && d.errors && d.errors.length ? `<div class="rd-hud-err">${esc(d.errors.slice(0, 2).join("; "))}</div>` : "";
           html = hudRows([
             ["Design", esc(d.name || "unnamed")],
             ["Static check", d.valid ? `${ICONS.pass} passed` : `${ICONS.fail} failed`, d.valid ? "ok" : "brk"],
@@ -861,10 +1065,11 @@ export function mount(el, params, ctx) {
             ["Length", d.length_m != null ? `${d.length_m.toFixed(2)} m` : "—"],
             ["CG x", d.cg_m ? `${(d.cg_m[0] * 1000).toFixed(1)} mm` : "—"],
             ["Launch", d.launch ? `${d.launch.speed_mps.toFixed(1)} m/s @ ${d.launch.elevation_deg.toFixed(1)}°` : "—"],
-          ]) + errs;
+          ], ["Design", "Static check", "Mass"]);
         }
       }
-      if (html !== hudSig) { hudSig = html; hud.innerHTML = `<dl>${html}</dl>`; }
+      if (live) hudRender(live, ["Flight", "t", "Airspeed", "Ended"], "", true);
+      else if (html + "\u0003" + tail !== hudSig) { hudSig = html + "\u0003" + tail; hud.innerHTML = `<dl>${html}</dl>${tail}`; hudCells = []; }
     }
 
     // flight strip
@@ -873,49 +1078,181 @@ export function mount(el, params, ctx) {
       const sig = JSON.stringify(R.flights.map((f) => [f.index, f.wind, f.x_land_m, f.structural_failure]));
       if (sig !== stripSig) {
         stripSig = sig;
-        fstrip.replaceChildren();
+        fscroll.replaceChildren();
+        chipM = null;
         if (!R.flights.length) {
-          fstrip.append(h("span", { class: "rd-fs-label", text: "Test flights" }), h("span", { class: "dim", text: "None yet. Each one appears here when it lands." }));
+          fslabel.textContent = "Test flights";
+          fscroll.append(h("span", { class: "dim", text: "None yet. Each one appears here when it lands." }));
         } else {
-          fstrip.append(h("span", { class: "rd-fs-label", text: `Test flights ${R.flights.length}` }));
+          // the break count sits in the pinned label (plain text; the comma is for screen readers)
+          const nb = R.flights.filter((f) => f.structural_failure).length;
+          fslabel.innerHTML = `Test flights ${R.flights.length}` + (nb ? `<span class="rd-sr">, </span><span class="rd-fs-brk">${breakMarkSVG(10)}<span><span class="num">${nb}</span> break${nb === 1 ? "" : "s"}</span></span>` : "");
           for (const f of R.flights) {
             const brk = f.structural_failure;
-            fstrip.append(h("button", { type: "button", class: "rd-chip" + (brk ? " brk" : ""), "data-index": f.index, "aria-pressed": "false",
+            fscroll.append(h("button", { type: "button", class: "rd-chip" + (brk ? " brk" : ""), "data-index": f.index, "aria-pressed": "false",
               title: `Test flight ${f.index}, ${String(f.wind).replace(/_/g, " ")}, landed ${f.x_land_m.toFixed(2)} m${brk ? `, break${f.break_component ? " at " + f.break_component : ""}` : ""}. Replay it.`,
               html: `${windMarkSVG(f.wind, 10)}<span class="num">${f.index}</span><span class="dim">${esc(String(f.wind).replace(/_/g, " "))}</span><b class="num">${f.x_land_m.toFixed(1)}</b>${brk ? breakMarkSVG(10) + `<span class="rd-sr">break</span>` : ""}`,
               onclick: () => selectFlight(f.index) }));
           }
+          measureFull();
+          applyDense(fullW > fscroll.clientWidth + 1);
         }
       }
       syncSelected();
+      paintStripEdges();
     }
+    // Dense chips: when the chips do not all fit at full size the wind word is visually hidden (still in the accessible name).
+    // The decision compares the chips' natural FULL-size width (measured with the word showing, cached) to the list's width, which does not
+    // depend on the chips, so it cannot flip back and forth. Re-decided on resize and whenever a flight is added.
+    let fullW = 0, dense = false, chipM = null;
+    function applyDense(on) {
+      if (on === dense && fscroll.classList.contains("dense") === on) return;
+      dense = on;
+      fscroll.classList.toggle("dense", on);
+      for (const w of fscroll.querySelectorAll(".rd-chip .dim")) w.classList.toggle("rd-sr", on);
+      chipM = null;
+    }
+    function measureFull() {
+      const was = dense;
+      applyDense(false);
+      const last = fscroll.lastElementChild;
+      fullW = last && last.classList.contains("rd-chip") ? last.offsetLeft + last.offsetWidth : 0;
+      applyDense(was);
+    }
+    document.fonts && document.fonts.ready.then(() => { if (!disposed && fscroll.querySelector(".rd-chip")) { cueW1 = 0; measureFull(); applyDense(fullW > fscroll.clientWidth + 1); restStrip(false); paintStripEdges(); } });
+    // Cues for the chips scrolled out of sight: an opaque cell over each edge that has some, with the count (a count only; which one broke is for the chips and the chart).
+    // A cell is its content wide at least (cueNeed) and grows to the next chip edge, so a chip beside a cue is always whole. Chip geometry is cached; scrolling only reads scrollLeft.
+    // edges(s) is the one description of what the strip shows at scroll position s; the painter, the resting rule and the focus rule all read it.
+    // Fractional edges from the rects (offsetWidth rounds, which could leave a chip a fraction of a pixel under a cell); .w is the list's own width.
+    const metrics = () => {
+      if (chipM) return chipM;
+      const lr = fscroll.getBoundingClientRect(), s = fscroll.scrollLeft;
+      chipM = [...fscroll.querySelectorAll(".rd-chip")].map((c) => { const r = c.getBoundingClientRect(); return { l: r.left - lr.left + s, r: r.right - lr.left + s }; });
+      chipM.w = lr.width;
+      return chipM;
+    };
+    const CHEV = (d) => `<svg class="rd-fs-chev" width="6" height="10" viewBox="0 0 6 10" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    const cueHTML = (side, n) => side === "start" ? `${CHEV("M5 1L1 5l4 4")}<span class="num">${n}</span>` : `<span class="num">${n}</span>${CHEV("M1 1l4 4-4 4")}`;
+    // The natural width of a cell for a one- and a two-digit count, measured once (the font decides it; re-measured when fonts arrive).
+    let cueW1 = 0, cueW2 = 0, cueSig = "";
+    function measureCue() {
+      const was = [fscueS.hidden, fscueS.style.width, fscueS.innerHTML];
+      fscueS.hidden = false; fscueS.style.width = "auto";
+      fscueS.innerHTML = cueHTML("start", 1); cueW1 = Math.ceil(fscueS.offsetWidth);
+      fscueS.innerHTML = cueHTML("start", 10); cueW2 = Math.ceil(fscueS.offsetWidth);
+      fscueS.hidden = was[0]; fscueS.style.width = was[1]; fscueS.innerHTML = was[2];
+      cueSig = "";
+    }
+    const cueNeed = (n) => { if (!cueW1) measureCue(); return cueW1 + (String(n).length - 1) * (cueW2 - cueW1); };
+    const EPS = 0.05;   // sub-pixel slack in the geometry above
+    function edges(s) {
+      const m = metrics(), cw = m.w, n = m.length;
+      let L = 0, wl = 0, R = 0, wr = 0;
+      if (n && s > 1) {
+        let i = 0;
+        while (i < n && m[i].l < s + cueNeed(i) - EPS) i++;
+        L = i; wl = i < n ? Math.max(cueNeed(i), Math.ceil(m[i].l - s)) : cueNeed(i);
+      }
+      if (n && m[n - 1].r > s + cw + 1) {
+        let j = n - 1;
+        while (j >= 0 && m[j].r > s + cw - cueNeed(n - 1 - j) + EPS) j--;
+        R = n - 1 - j; wr = j >= 0 ? Math.max(cueNeed(R), Math.ceil(s + cw - m[j].r)) : cueNeed(R);
+      }
+      return { L, wl, R, wr, lo: s + (L ? wl : 0), hi: s + cw - (R ? wr : 0) };
+    }
+    function paintStripEdges() {
+      const e = edges(fscroll.scrollLeft);
+      const sig = `${e.L}|${e.wl}|${e.R}|${e.wr}`;
+      if (sig === cueSig) return;
+      cueSig = sig;
+      const paint = (el, side, n, w) => {
+        el.hidden = !n;
+        if (!n) { el.innerHTML = ""; return; }
+        el.style.width = w + "px";
+        el.innerHTML = cueHTML(side, n);
+      };
+      paint(fscueS, "start", e.L, e.wl);
+      paint(fscueE, "end", e.R, e.wr);
+    }
+    let edgeRaf = 0;
+    fscroll.addEventListener("scroll", () => { if (!edgeRaf) edgeRaf = requestAnimationFrame(() => { edgeRaf = 0; paintStripEdges(); }); }, { passive: true });
+    onCleanup(() => { if (edgeRaf) cancelAnimationFrame(edgeRaf); });
+    // The cells overlay the list, so a wheel or trackpad scroll over one is forwarded to the list (they stay inert for clicks: a click must not reach a chip hidden under a cell).
+    const cueWheel = (e) => {
+      const d = (Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? fscroll.clientWidth : 1);
+      const before = fscroll.scrollLeft;
+      fscroll.scrollLeft = before + d;
+      if (fscroll.scrollLeft !== before) e.preventDefault();   // at either end the page keeps the gesture
+    };
+    for (const c of [fscueS, fscueE]) { c.addEventListener("wheel", cueWheel, { passive: false }); onCleanup(() => c.removeEventListener("wheel", cueWheel)); }
+    // Placing a chip: when the chips overflow, the chip is always completely visible between the cues. If it is not, the list scrolls so it is centred
+    // (clamped, so the last chip ends flush with the right edge: no blank tail). One rule for the selected chip (restStrip) and a chip that takes focus.
+    // Among the scroll positions that show it whole, prefer one that is near the centred one and leaves the least empty room in the cells: a chip edge
+    // sits exactly beside a cell's content, so any spare room falls in the cell at the other end (or nowhere, at the ends of the list).
+    function placeChip(c, force) {
+      const m = metrics(), cw = m.w;
+      if (!cw || !m.length) return;
+      if (m[m.length - 1].r <= cw + 1) { if (fscroll.scrollLeft) fscroll.scrollLeft = 0; return; }
+      if (!c) return;
+      const max = fscroll.scrollWidth - fscroll.clientWidth, s = fscroll.scrollLeft;
+      const cr = c.getBoundingClientRect(), lr = fscroll.getBoundingClientRect();
+      const l = cr.left - lr.left + s, r = cr.right - lr.left + s;
+      if (!force) { const e = edges(s); if (l >= e.lo - EPS && r <= e.hi + EPS) return; }
+      const mid = Math.max(0, Math.min(max, Math.round((l + r) / 2 - cw / 2)));
+      let best = mid, bestCost = Infinity;
+      const cands = [mid, 0, max];   // whole pixels, rounded away from the cell so a chip is never a fraction under it
+      m.forEach((k, i) => cands.push(Math.ceil(k.l - cueNeed(i)), Math.floor(k.r + cueNeed(m.length - 1 - i) - cw)));
+      for (let t of cands) {
+        t = Math.max(0, Math.min(max, t));
+        const e = edges(t);
+        if (l < e.lo - EPS || r > e.hi + EPS) continue;
+        const spare = (e.L ? e.wl - cueNeed(e.L) : 0) + (e.R ? e.wr - cueNeed(e.R) : 0);
+        const cost = Math.abs(t - mid) + spare;
+        if (cost < bestCost) { bestCost = cost; best = t; }
+      }
+      fscroll.scrollLeft = best;
+      paintStripEdges();
+    }
+    const restStrip = (force) => placeChip(fscroll.querySelector(`.rd-chip[aria-pressed="true"]`), force);
+    const stripFocus = (e) => { const c = e.target.closest && e.target.closest(".rd-chip"); if (c) placeChip(c, false); };
+    fscroll.addEventListener("focusin", stripFocus);
+    onCleanup(() => fscroll.removeEventListener("focusin", stripFocus));
+    const stripRO = new ResizeObserver(() => { chipM = null; if (fscroll.querySelector(".rd-chip")) applyDense(fullW > fscroll.clientWidth + 1); restStrip(false); paintStripEdges(); });
+    stripRO.observe(fscroll);
+    onCleanup(() => stripRO.disconnect());
     function syncSelected() {
       const idx = plate ? plate.getState().flightIndex : null;
-      for (const c of fstrip.querySelectorAll(".rd-chip")) {
+      let changed = false;
+      for (const c of fscroll.querySelectorAll(".rd-chip")) {
         const on = Number(c.dataset.index) === idx;
         c.setAttribute("aria-pressed", on ? "true" : "false");
-        if (on && c._seen !== idx) {
-          const left = c.offsetLeft, right = left + c.offsetWidth;
-          if (left < fstrip.scrollLeft + 60) fstrip.scrollLeft = Math.max(0, left - 90);
-          else if (right > fstrip.scrollLeft + fstrip.clientWidth - 12) fstrip.scrollLeft = right - fstrip.clientWidth + 24;
-        }
+        if (!on) c._seen = null;
+        else if (c._seen !== idx) { c._seen = idx; changed = true; }
       }
+      if (changed) restStrip(false);
       trace.setSelected(idx);
       progression.update({ selected: idx });
     }
 
     // ------------------------------------------------------------ dock
     const dock = (() => {
-      const meta = $(".rd-dock-meta");
-      const tabs = makeTablist($(".rd-dtabs"), [{ id: "progression", label: "Flight progression" }, { id: "telemetry", label: "Flight telemetry" }, { id: "scorecard", label: "Scorecard" }, { id: "yaml", label: "design.yaml" }],
-        { label: "Dock", panelId: (id) => `rd-p-${id}`, onSelect: (id) => {
+      const host = $(".rd-dtabs");
+      const tabs = makeTablist(host, [{ id: "progression", label: "Flight progression" }, { id: "telemetry", label: "Flight telemetry" }, { id: "scorecard", label: "Scorecard" }, { id: "yaml", label: "design.yaml" }],
+        { label: "Dock", panelId: (id) => `rd-p-${id}`, idPrefix: "rd-tab-d", onSelect: (id) => {
+          // If the four tabs ever outgrow the bar they scroll; the chosen one is kept in view.
+          const b = tabs.button(id);
+          if (b && host.scrollWidth > host.clientWidth + 1) {
+            const hb = host.getBoundingClientRect(), bb = b.getBoundingClientRect();
+            if (bb.left < hb.left) host.scrollLeft += bb.left - hb.left;
+            else if (bb.right > hb.right) host.scrollLeft += bb.right - hb.right;
+          }
           for (const p of root.querySelectorAll(".rd-panel")) p.hidden = p.id !== `rd-p-${id}`;
           if (id === "progression") progression.resize();
           if (id === "telemetry") tele.resize();
           if (id === "scorecard") drawLandingRule();
         } });
       tabs.select("progression", false, true);
-      return { tabs, meta };
+      return { tabs };
     })();
     const progression = createProgression($("#rd-p-progression"), { onSelect: (i) => selectFlight(i) });
     const tele = createTelemetry($("#rd-p-telemetry"), { onSeek: (i) => plate && plate.seek(i) });
@@ -923,7 +1260,7 @@ export function mount(el, params, ctx) {
 
     // yaml
     const yamlPanel = $("#rd-p-yaml");
-    const yamlPre = h("pre", { class: "rd-yaml", tabindex: "0" });
+    const yamlPre = h("pre", { class: "rd-yaml", tabindex: "0", "aria-label": "design.yaml" });
     yamlPanel.append(h("div", { class: "rd-yaml-bar" }, h("span", { class: "dim", text: "design.yaml as the agent last wrote it" }), copyButton(() => yamlPre.textContent, "Copy")), yamlPre);
     function paintYaml() {
       const t = (R.design && R.design.yaml_text) || "";
@@ -942,8 +1279,10 @@ export function mount(el, params, ctx) {
       const host = scPanel.querySelector(".rd-lr");
       const sc = R.scorecard;
       if (!host || !sc || !sc.seed_results) return;
-      const w = Math.max(320, Math.floor(host.clientWidth));
-      host.innerHTML = landingRuleSVG(sc.seed_results, { score: sc.valid ? sc.primary_score_m : null, reference: R.paths && R.paths.reference ? R.paths.reference.primary_score_m : null, width: w, height: 54 });
+      const w = Math.max(200, Math.floor(host.clientWidth));
+      const compactRule = scPanel.clientWidth < 640;   // summary band of a narrow panel: the rule is 10px shorter (see run.css)
+      if (!host.clientWidth) return;   // panel hidden: the dock's onSelect redraws when the tab is shown
+      host.innerHTML = landingRuleSVG(sc.seed_results, { score: sc.valid ? sc.primary_score_m : null, reference: R.paths && R.paths.reference ? R.paths.reference.primary_score_m : null, width: w, height: compactRule ? 44 : 54, compact: compactRule });
     }
     let scSig = "";
     function paintScorecard() {
@@ -964,31 +1303,38 @@ export function mount(el, params, ctx) {
       }
       const rows = (sc.seed_results || []).map((r, i) => `<tr${r.structural_failure ? ' class="brk"' : ""}>
           <td class="n">${i + 1}</td><td class="mono">${esc(r.name)}</td><td>${esc(String(r.regime).replace(/_/g, " "))}</td>
-          <td class="n">${fmtMetres(r.x_land_m)}</td><td class="n">${fmtMetres(r.y_land_m)}</td><td class="n">${Number(r.flight_time_s).toFixed(2)} s</td>
+          <td class="n">${fmtMetres(r.x_land_m)}</td><td class="n c-drift">${fmtMetres(r.y_land_m)}</td><td class="n">${Number(r.flight_time_s).toFixed(2)} s</td>
           <td class="n">${(Number(r.peak_stress_ratio) * 100).toFixed(0)}%</td>
           <td>${r.structural_failure ? `${breakMarkSVG(10)}<span class="brk"> break${r.break_component ? ", " + esc(String(r.break_component).replace(/^surface:/, "").replace(/:/g, " ")) : ""}</span>` : ""}</td></tr>`).join("");
-      const lk = links.map((r) => `<a class="rd-link" href="${esc(r.url)}" target="_blank" rel="noopener">${ICONS.link}<span>${esc(r.name.replace(/\.html$/, "").replace(/_/g, " "))}</span></a>`).join("");
+      // "best 20" / "median 16" / "worst 13" stay whole; the seed name after it is what gives way (ellipsis) when the three links share one row
+      const lk = links.map((r) => {
+        const full = r.name.replace(/\.html$/, "").replace(/_/g, " ");
+        const m = /^(\S+ \d+)(?: (.*))?$/.exec(full);
+        return `<a class="rd-link" href="${esc(r.url)}" target="_blank" rel="noopener" title="${esc(full)}">${ICONS.link}<span class="lk">${m ? `<span class="lk-k">${esc(m[1])}</span>${m[2] ? ` <span class="lk-n">${esc(m[2])}</span>` : ""}` : esc(full)}</span></a>`;
+      }).join("");
+      // The table is the subject; the summary is its caption. Wide panel: summary column left, table right.
+      // Narrow panel: summary on top, table below (the panel scrolls). The switch is a container query on #rd-p-scorecard.
       scPanel.innerHTML = `
-        <div class="rd-sc-sum">
-          <div class="rd-bignum"><small>Primary score</small><b>${fmtMetres(sc.primary_score_m)}<span> m</span></b></div>
-          <div class="rd-bignum"><small>Median</small><b>${fmtMetres(sc.median_distance_m)}<span> m</span></b></div>
-          <div class="rd-bignum"><small>Min</small><b>${fmtMetres(sc.min_distance_m)}<span> m</span></b></div>
-          <div class="rd-bignum"><small>Max</small><b>${fmtMetres(sc.max_distance_m)}<span> m</span></b></div>
-          <div class="rd-bignum"><small>Break rate</small><b${sc.structural_failure_rate > 0 ? ' class="brk"' : ""}>${fmtPercent(sc.structural_failure_rate)}</b></div>
-          <div class="rd-sc-links"><small>Replays of the best, median and worst seeds</small><div>${lk || '<span class="dim">None saved</span>'}</div></div>
-        </div>
-        <div class="rd-lr" aria-hidden="false"></div>
-        <table class="data rd-sc-table"><thead><tr><th class="n">#</th><th>Seed</th><th>Regime</th><th class="n">Landing, m</th><th class="n">Drift y, m</th><th class="n">Flight time</th><th class="n">Peak stress</th><th>Break</th></tr></thead><tbody>${rows}</tbody></table>`;
+        <div class="rd-sc">
+          <div class="rd-sc-sum">
+            <div class="rd-sc-figs">
+              <div class="rd-fig lead"><small>Primary score</small><b>${fmtMetres(sc.primary_score_m)}<span> m</span></b></div>
+              <div class="rd-fig"><small>Median</small><b>${fmtMetres(sc.median_distance_m)}<span> m</span></b></div>
+              <div class="rd-fig"><small>Min</small><b>${fmtMetres(sc.min_distance_m)}<span> m</span></b></div>
+              <div class="rd-fig"><small>Max</small><b>${fmtMetres(sc.max_distance_m)}<span> m</span></b></div>
+              <div class="rd-fig"><small>Break rate</small><b${sc.structural_failure_rate > 0 ? ' class="brk"' : ""}>${fmtPercent(sc.structural_failure_rate)}</b></div>
+            </div>
+            <div class="rd-lr"></div>
+            <div class="rd-sc-links"><small>Replays of the best, median and worst seeds</small><div role="group" aria-label="Replays of the best, median and worst seeds">${lk || '<span class="dim">None saved</span>'}</div></div>
+          </div>
+          <div class="rd-sc-tw"><table class="data rd-sc-table"><thead><tr><th class="n">#</th><th>Seed</th><th>Regime</th><th class="n">Landing, m</th><th class="n c-drift">Drift y, m</th><th class="n">Flight time</th><th class="n">Peak stress</th><th>Break</th></tr></thead><tbody>${rows}</tbody></table></div>
+        </div>`;
       drawLandingRule();
       const lr = scPanel.querySelector(".rd-lr");
       lrObserver = new ResizeObserver(() => drawLandingRule());
       lrObserver.observe(lr);
     }
     onCleanup(() => lrObserver && lrObserver.disconnect());
-
-    function paintDockMeta() {
-      dock.meta.textContent = `${R.flights.length} test flight${R.flights.length === 1 ? "" : "s"} · ${trace.count()} messages`;
-    }
 
     // ------------------------------------------------------------ data in
     function pushProgression() {
@@ -998,6 +1344,7 @@ export function mount(el, params, ctx) {
         reference: R.paths && R.paths.reference ? R.paths.reference.primary_score_m : null,
         referenceName: R.paths && R.paths.reference ? R.paths.reference.name : "",
         selected: plate ? plate.getState().flightIndex : null,
+        budget: R.meta.flight_budget,
       });
     }
 
@@ -1011,6 +1358,7 @@ export function mount(el, params, ctx) {
         const p = await api.paths(runId);
         if (disposed) return;
         R.paths = p;
+        header.update();   // the reference score arrives with the paths
         if (plate) plate.update({ paths: p, flights: R.flights });
         pushProgression();
         scSig = "";
@@ -1022,6 +1370,7 @@ export function mount(el, params, ctx) {
         if (plate && !disposed) plate.update({ flights: R.flights });
       } finally {
         pathsBusy = false;
+        if (!disposed) header.settle();
         if (pathsAgain && !disposed) { pathsAgain = false; refreshPaths(); }
       }
     }
@@ -1031,6 +1380,7 @@ export function mount(el, params, ctx) {
       R.flights = part.flights || R.flights;
       R.scorecard = part.scorecard !== undefined ? part.scorecard : R.scorecard;
       R.evalReplays = part.eval_replays || R.evalReplays;
+      if (!scoreAnnounced && scoreWords()) { scoreAnnounced = true; announce(scoreWords()); }
       const sig = JSON.stringify(R.flights.map((f) => [f.index, f.x_land_m, f.structural_failure, f.wind]));
       const changed = sig !== flightsSig;
       flightsSig = sig;
@@ -1047,7 +1397,6 @@ export function mount(el, params, ctx) {
       }
       pushProgression();
       paintScorecard();
-      paintDockMeta();
       header.update();
       paintHud();
     }
@@ -1058,6 +1407,12 @@ export function mount(el, params, ctx) {
       paintHud();
       paintStageNote();
     }
+    // One polite live region. It speaks only when the status changes after first paint, and once when
+    // the scorecard arrives; never turn-by-turn activity or elapsed time.
+    const announceEl = $(".rd-announce");
+    const announce = (text) => { if (!disposed && text) announceEl.textContent = text; };
+    const scoreWords = () => (R.scorecard && R.scorecard.valid && R.scorecard.primary_score_m != null ? `Primary score ${fmtMetres(R.scorecard.primary_score_m)} m.` : "");
+    let scoreAnnounced = !!scoreWords();
     let lastStatus = R.meta.status;
     function applyMeta(meta) {
       R.meta = meta;
@@ -1067,6 +1422,9 @@ export function mount(el, params, ctx) {
       trace.updateLive();
       if (lastStatus !== meta.status) {
         lastStatus = meta.status;
+        const lead = scoreWords();
+        if (lead) scoreAnnounced = true;
+        announce(`${header.statusText()}.${lead ? " " + lead : ""}`);
         trace.refreshPending();
         trace.updateNote();
         header.finalElapsed();
@@ -1078,7 +1436,7 @@ export function mount(el, params, ctx) {
     trace.callbacks.onReplay = (i) => selectFlight(i);
     trace.callbacks.onGap = () => {
       // we missed messages: take the full state once, rebuild once
-      api.state(runId).then((s) => { if (!disposed) { trace.reset(s.messages || []); paintDockMeta(); } }).catch(() => {});
+      api.state(runId).then((s) => { if (!disposed) { trace.reset(s.messages || []); } }).catch(() => {});
     };
 
     // ------------------------------------------------------------ first paint
@@ -1089,12 +1447,10 @@ export function mount(el, params, ctx) {
     paintStrip();
     paintYaml();
     paintScorecard();
-    paintDockMeta();
     paintControls();
     paintHud();
     flightsSig = JSON.stringify(R.flights.map((f) => [f.index, f.x_land_m, f.structural_failure, f.wind]));
     pushProgression();
-    if (!isLive() && trace.count()) { /* finished runs open at the top of the trace */ }
 
     // the 3D plate arrives when three.js has loaded; the rest of the page does not wait for it
     (async () => {
@@ -1110,7 +1466,7 @@ export function mount(el, params, ctx) {
       p.on("flight", (payload) => {
         tele.setFrames(payload.frames);
         tele.setCursor(p.getState().frameIdx);
-        scrub.value = "0";
+        scrub.value = "0"; paintScrub();
         paintStrip(); paintHud();
       });
       p.on("view", (v) => { vtabs.select(v, false, true); paintControls(); paintHud(); });
@@ -1123,8 +1479,10 @@ export function mount(el, params, ctx) {
       };
       p.onFrame((i, f) => {
         tele.setCursor(i);
-        scrub.value = String(i);
-        timeEl.textContent = timeFmt(p.getState());
+        if (scrub.value !== String(i)) scrub.value = String(i);
+        paintScrub();
+        const tt = timeFmt(p.getState());
+        if (tt !== lastTime) { lastTime = tt; timeEl.textContent = tt; }
         if (vtabs.current() === "replay") paintHud();
       });
       // open on the signature view when there is something to show
@@ -1179,10 +1537,18 @@ export function mount(el, params, ctx) {
       const paintExpand = () => {
         const on = work.classList.contains("is-expanded");
         btn.setAttribute("aria-pressed", on ? "true" : "false");
-        btn.innerHTML = `${on ? ICONS.collapse : ICONS.expand}<span>${on ? "Restore" : "Expand"}</span>`;
+        btn.innerHTML = `${on ? ICONS.collapse : ICONS.expand}<span class="rd-lbl">${on ? "Restore" : "Expand"}</span>`;
+        btn.setAttribute("aria-label", on ? "Restore" : "Expand");
         btn.title = on ? "Show the trace and charts again (F or Esc)" : "Give the whole page to the 3D view (F)";
       };
-      const toggle = (force) => { work.classList.toggle("is-expanded", force); paintExpand(); requestAnimationFrame(apply); };
+      const toggle = (force) => {
+        work.classList.toggle("is-expanded", force);
+        paintExpand();
+        // The trace and dock are hidden while expanded: if focus was inside them it would fall to <body>.
+        const a = document.activeElement;
+        if (a && a !== document.body && a !== btn && a.getClientRects().length === 0) btn.focus();
+        requestAnimationFrame(apply);
+      };
       btn.addEventListener("click", () => toggle());
       const onKey = (e) => {
         if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1203,6 +1569,18 @@ export function mount(el, params, ctx) {
       if (e.key === " " && plate && vtabs.current() !== "model" && e.target.tagName === "CANVAS") { e.preventDefault(); plate.toggle(); }
     });
 
+    // skip links: move focus with preventDefault so the hash router never sees them
+    for (const a of root.querySelectorAll(".rd-skip a")) {
+      a.setAttribute("href", location.hash || "#/");
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        const to = a.dataset.skip;
+        const target = to === "trace" ? $(".rd-feed") : to === "view" ? vtabs.button(vtabs.current()) : dock.tabs.button(dock.tabs.current());
+        target.focus();
+        if (document.activeElement !== target) $(".rd-expand").focus();   // expanded view hides the trace and charts
+      });
+    }
+
     // ------------------------------------------------------------ stream
     const connEl = $(".rd-conn");
     const closeStream = api.stream(runId, trace.count(), {
@@ -1212,7 +1590,6 @@ export function mount(el, params, ctx) {
       messages: (d) => {
         connEl.hidden = true;
         if (d.reset) trace.reset(d.messages || []); else trace.append(d.start, d.messages || []);
-        paintDockMeta();
       },
       error: () => { connEl.hidden = false; },
     });
