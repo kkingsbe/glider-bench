@@ -257,23 +257,51 @@
 .rd-yaml { margin: 0; font: 400 var(--fs-xs)/18px var(--font-mono); white-space: pre; tab-size: 2; min-height: 40px; color: var(--ink); }
 .rd-yaml.empty { color: var(--ink-2); font-family: var(--font-ui); font-size: var(--fs-s); }
 
-.rd-sc-sum { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s2) var(--s5); }
-.rd-bignum { border-top: 1px solid var(--line); padding-top: 4px; min-width: 64px; }
-.rd-bignum small, .rd-sc-links small { display: block; color: var(--ink-2); font-size: var(--fs-xs); line-height: 16px; }
-.rd-bignum b { font: 500 var(--fs-l)/22px var(--font-mono); }
-.rd-bignum b span { font-size: var(--fs-xs); color: var(--ink-2); }
-.rd-sc-links { margin-left: auto; border-top: 1px solid var(--line); padding-top: 4px; max-width: 100%; }
-.rd-sc-links > div { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 3px; }
+/* Scorecard: the table of 20 seeds is the subject, the summary is its caption.
+   Panel >= 1040px wide (the table needs ~810px beside a 260px summary): summary column left (figures, landing rule, replay links), table right, only the table scrolls.
+   Narrower: summary on top, table below, the panel scrolls. The container is the panel itself. */
+#rd-p-scorecard { padding: 0; container-type: inline-size; }
+#rd-p-scorecard > .rd-empty { padding: var(--s4) var(--s3); }
+.rd-sc-sum { padding: var(--s2) var(--s3) var(--s1); display: flex; flex-direction: column; gap: var(--s2); min-width: 0; }
+.rd-sc-figs { display: flex; flex-wrap: wrap; gap: 2px var(--s5); }
+.rd-fig small, .rd-sc-links small { display: block; color: var(--ink-2); font-size: var(--fs-xs); line-height: 16px; }
+.rd-fig b { display: block; font: 400 16px/20px var(--font-mono); white-space: nowrap; }
+.rd-fig.lead b { font-weight: 700; }
+.rd-fig b span { font-size: var(--fs-xs); color: var(--ink-2); font-weight: 400; }
+.rd-sc-links > div { display: flex; flex-wrap: wrap; gap: 4px; margin-top: 2px; }
 .rd-link { display: inline-flex; align-items: center; gap: 6px; height: 22px; padding: 0 var(--s2); border: 1px solid var(--line-strong); border-radius: var(--r);
   color: var(--ink); text-decoration: none; font-size: var(--fs-xs); font-weight: 500; }
 .rd-link:hover { background: var(--raised); }
-.rd-lr { margin: var(--s3) 0 var(--s2); background: var(--plate); border: 1px solid var(--line); border-radius: var(--r); min-height: 54px; }
-.rd-sc-table { font-size: var(--fs-xs); }
-.rd-sc-table th { position: sticky; top: calc(-1 * var(--s3)); background: var(--ground); z-index: 1; }
-.rd-sc-table td { height: 28px; font-size: var(--fs-xs); }
+.rd-sc-links .rd-link { height: auto; min-height: 22px; padding-block: 2px; line-height: 16px; max-width: 100%; }
+.rd-lr { background: var(--plate); border: 1px solid var(--line); border-radius: var(--r); min-height: 56px; }
+.rd-sc-tw { padding: 0 var(--s3) var(--s2); }
+.rd-sc-table { font-size: var(--fs-xs); border-collapse: separate; border-spacing: 0; }
+.rd-sc-table th { position: sticky; top: 0; z-index: 1; background: var(--ground); }
+table.data.rd-sc-table td { height: 24px; padding: 0 6px; line-height: 16px; font-size: var(--fs-xs); }
+table.data.rd-sc-table th { height: 24px; padding: 0 6px; }
+table.data.rd-sc-table th.n { font-family: var(--font-ui); }
 .rd-sc-table tr.brk td { color: var(--break-text); }
 .rd-sc-table td.n, .rd-sc-table th.n { text-align: right; }
 .rd-sc-table td.mono { font-size: var(--fs-xs); }
+.rd-sc-table td .break-mark { vertical-align: -1px; }
+@container (min-width: 1040px) {
+  .rd-sc { position: absolute; inset: 0; display: grid; grid-template-columns: clamp(260px, 24%, 320px) minmax(0, 1fr); }
+  .rd-sc-sum { overflow: auto; border-right: 1px solid var(--line); padding: var(--s3); gap: var(--s3); }
+  .rd-sc-tw { overflow: auto; padding: 0; min-height: 0; }
+  .rd-sc-table th:first-child, .rd-sc-table td:first-child { padding-left: var(--s3); }
+  .rd-sc-table th:last-child, .rd-sc-table td:last-child { padding-right: var(--s3); }
+}
+/* 640-1039px: too narrow for two columns, so the summary becomes a band: figures left, landing rule right, replay links under both. */
+@container (min-width: 640px) and (max-width: 1039px) {
+  .rd-sc-sum { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; gap: var(--s1) var(--s3); padding-top: var(--s1); padding-bottom: 0; }
+  .rd-sc-figs { gap: 2px var(--s4); }
+  .rd-sc-links { grid-column: 1 / -1; }
+  .rd-sc-tw { padding-top: 0; }
+}
+/* Drift y is the least important column: it goes below 880px of panel width. */
+@container (max-width: 879px) { .rd-sc-table .c-drift { display: none; } }
+/* Below ~760px even the seven remaining columns need ~735px: the table scrolls sideways inside its own box rather than widening the panel. */
+@container (max-width: 759px) { .rd-sc-tw { overflow-x: auto; } }
 
 /* ------------------------------------------------------------------ charts */
 .pg-svg { display: block; }
