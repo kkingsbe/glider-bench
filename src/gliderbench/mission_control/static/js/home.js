@@ -1,13 +1,17 @@
 // Runs home: the in-flight panel (amber strip, 3D plate, side column), the queue, and the runs table
 // whose signature column draws each run's flights and held-out landings on one shared 0-50 m rule.
-import { statusHTML, LIVE_STATUSES } from "./status.js";
+import { statusHTML, statusMark, LIVE_STATUSES } from "./status.js";
 import { esc, fmtDuration, fmtMetres, fmtPercent, fmtMass, fmtMm, fmtUpdated, modelName, modeLabel, toolPreview } from "./format.js";
 
-const SIG_W = 308, SIG_H = 38, PX_PER_M = 6;   // 300 px = 0-50 m, shared by every row
+const SIG_H = 38, SIG_PAD = 22;                // cell padding either side of the plot (regular tier: 14 left, so the Turns sort arrow hanging in the gutter clears the ruler; 8 right)
+const SIG_PAD_C = 12, SIG_MIN_C = 224;         // compact tier (wrapper narrower than the regular minimum sum): tighter cell padding, 4.48 px/m plot
+const SIG_MIN = 308, SIG_MAX = 600;            // plot width: 6.16 px/m at the narrowest, 12 px/m at the widest
+let SIG_W = SIG_MIN, PX_PER_M = SIG_W / 50;    // 0-50 m spans the whole plot, shared by every row
 const GROUND_Y = 29, Z_SCALE = 4;
 const POLL_MS = 3000;
 const SLOT_MAX = 30;
 const REF_M = 29.33;
+const SCORE_NOTE = "Primary score is the mean landing distance over 20 held-out wind seeds, counting a backwards landing as 0 m.";   // the table footer's sentence, also the first-run plate's caption
 
 const COLUMNS = [
   { key: "pick", label: "" },
@@ -23,7 +27,9 @@ const COLUMNS = [
   { key: "elapsed", label: "Elapsed", num: true, sort: (r) => r.elapsed_s },
   { key: "updated", label: "Updated", num: true, sort: (r) => r.updated_at },
 ];
-const COL_WIDTHS = [28, 184, 150, 120, 58, 48, 324, 80, 64, 58, 64, 64];   // ~1240 px: fits 1280 with the page padding
+const COL_WIDTHS = [28, 174, 150, 120, 58, 54, SIG_MIN + SIG_PAD, 92, 64, 60, 67, 74];   // minimum widths, 1271 px (numeric headers hang their sort arrow in the gutter, 12 px clear of the next label); surplus goes to the signature column first
+const PIN_MIN = 520;   // a wrapper narrower than this does not pin its first two columns (188 px, see home.css)
+const COL_WIDTHS_C = [28, 160, 128, 116, 52, 40, SIG_MIN_C + SIG_PAD_C, 80, 56, 50, 54, 62];   // compact minimums, 1062 px; surplus restores Run/Model, then the plot, then the rest, so 1271 px lands exactly on COL_WIDTHS
 const COL = Object.fromEntries(COLUMNS.map((c, i) => [c.key, i]));
 
 /* ---------------- plate fallback (empty plate with the metre rule) ---------------- */
@@ -50,7 +56,8 @@ const sy = (z) => GROUND_Y - z * Z_SCALE;
 
 function ruleSVG() {
   let d = "";
-  for (let i = 0; i < 10; i += 2) d += `M${i * 30},30h30v3h-30z`;
+  const b = 5 * PX_PER_M;
+  for (let i = 0; i < 10; i += 2) d += `M${(i * b).toFixed(1)},30h${b.toFixed(1)}v3h-${b.toFixed(1)}z`;
   return `<path d="M0,${GROUND_Y}H${SIG_W}" class="s-axis"/><path d="${d}" class="s-rule"/>`;
 }
 
@@ -58,7 +65,13 @@ function pathD(points) {
   return points.map((p, i) => `${i ? "L" : "M"}${(p[0] * PX_PER_M).toFixed(1)},${sy(p[1]).toFixed(1)}`).join("");
 }
 
+const TICK_Y = 14, MARK_H = 10;   // landings run TICK_Y to the axis; the mean's triangle stands on top of that band
+const WIDE_PX_M = 8;   // 2 px ticks and a 12 px mean from 8 px/m up; 1.5 px and 10 px below
+
 function sigSVG(r, data) {
+  const WIDE = PX_PER_M >= WIDE_PX_M;
+  // one clipPath per plot, so the document has no duplicate ids; stable for a run, so unchanged cells still diff equal
+  const clip = "sig-clip-" + String(r.run_id).replace(/[^A-Za-z0-9_-]/g, (c) => "_" + c.charCodeAt(0).toString(16) + "_");
   let body = `<path d="M${(REF_M * PX_PER_M).toFixed(1)},2V36" class="s-ref"/>`;
   if (data) {
     const flights = data.flights || [];
@@ -77,21 +90,51 @@ function sigSVG(r, data) {
       }
     });
     let ticks = "";
+    const hw = WIDE ? 1 : 0.75;   // half a tick's stroke: edge landings stay whole inside the plot
     for (const s of data.seeds || []) {
-      const x = Math.min(SIG_W - 1, Math.max(0.75, s.x_land_m * PX_PER_M));
-      ticks += `<path d="M${x.toFixed(1)},20v9" class="s-tick${s.structural_failure ? " brk" : ""}"/>`;
+      const x = Math.min(SIG_W - hw, Math.max(hw, s.x_land_m * PX_PER_M));
+      ticks += `<path d="M${x.toFixed(1)},${TICK_Y}V${GROUND_Y}" class="s-tick${s.structural_failure ? " brk" : ""}"/>`;
     }
     let mark = "";
-    if (data.primary_score_m != null) mark = `<path d="M${sx(data.primary_score_m).toFixed(1)},19l-5,-9h10z" class="s-mark"/>`;
-    body += `<g clip-path="url(#clip0)">${paths}</g>${ticks}${mark}`;
+    if (data.primary_score_m != null) {
+      const mx = sx(data.primary_score_m).toFixed(1), hwm = WIDE ? 6 : 5;   // the mean: a stem through the landings, a triangle whose tip rests on the top of the tick band
+      mark = `<path d="M${mx},${TICK_Y}V${GROUND_Y}" class="s-stem"/><path d="M${mx},${TICK_Y}l-${hwm},-${MARK_H}h${hwm * 2}z" class="s-mark"/>`;
+    }
+    body += `<g clip-path="url(#${clip})">${paths}</g>${ticks}${mark}`;
   }
+  const nF = data ? (data.flights || []).length : 0, nS = data ? (data.seeds || []).length : 0;
   const label = data
-    ? `${(data.flights || []).length} test flights${(data.seeds || []).length ? `, ${data.seeds.length} held-out landings` : ""}`
+    ? `${nF} test flight${nF === 1 ? "" : "s"}${nS ? `, ${nS} held-out landing${nS === 1 ? "" : "s"}` : ""}`
     : "Flight paths";
-  return `<svg class="sig" width="${SIG_W}" height="${SIG_H}" viewBox="0 0 ${SIG_W} ${SIG_H}" role="img" aria-label="${esc(label)}"><defs><clipPath id="clip0"><rect x="0" y="0" width="${SIG_W}" height="${SIG_H}"/></clipPath></defs>${ruleSVG()}${body}</svg>`;
+  return `<svg class="sig${WIDE ? " wide" : ""}" width="${SIG_W}" height="${SIG_H}" viewBox="0 0 ${SIG_W} ${SIG_H}" role="img" aria-label="${esc(label)}"><defs><clipPath id="${clip}"><rect x="0" y="0" width="${SIG_W}" height="${SIG_H}"/></clipPath></defs>${ruleSVG()}${body}</svg>`;
 }
 
 const firstLine = (s) => (s ? String(s).split("\n").filter(Boolean).pop() : "");
+
+// the header repeats the rule: numerals at the same x as those metres in every plot below
+function axisSVG() {
+  let g = "";
+  for (let m = 0; m <= 50; m += 10) {
+    const x = Math.min(SIG_W - 0.5, Math.max(0.5, m * PX_PER_M));
+    const anchor = m === 0 ? "start" : m === 50 ? "end" : "middle";
+    g += `<path d="M${x.toFixed(1)},0v4" class="a-tick"/><text x="${(m === 0 ? 0 : m * PX_PER_M).toFixed(1)}" y="14" text-anchor="${anchor}" data-m="${m}">${m === 50 ? "50 m" : m}</text>`;
+  }
+  return `<svg class="sig-axis" width="${SIG_W}" height="15" viewBox="0 0 ${SIG_W} 15" aria-hidden="true">${g}</svg>`;
+}
+
+/* ---------------- first-run plate: the empty 0-50 m range a first run will fill ---------------- */
+
+// drawn with the table plot's vocabulary (ground line, 5 m rule, dashed reference, header numerals) but in percentages of its own width, so it needs no measuring
+function firstPlateSVG() {
+  const p = (m) => `${(m * 2).toFixed(2)}%`;
+  let rule = "", ticks = "";
+  for (let i = 0; i < 10; i += 2) rule += `<rect x="${i * 10}%" y="81" width="10%" height="3" class="s-rule"/>`;
+  for (let m = 0; m <= 50; m += 10) {
+    const edge = m === 0 ? " lo" : m === 50 ? " hi" : "";
+    ticks += `<line x1="${p(m)}" x2="${p(m)}" y1="0" y2="4" class="a-tick${edge}"/><text x="${p(m)}" y="14" text-anchor="${m === 0 ? "start" : m === 50 ? "end" : "middle"}">${m === 50 ? "50 m" : m}</text>`;
+  }
+  return `<svg class="sig first-sig" aria-hidden="true" focusable="false"><line x1="0" x2="100%" y1="80.5" y2="80.5" class="s-axis"/>${rule}<line x1="${p(REF_M)}" x2="${p(REF_M)}" y1="2" y2="84" class="s-ref"/><g class="sig-axis" transform="translate(0,90)">${ticks}</g></svg>`;
+}
 
 /* ---------------- page ---------------- */
 
@@ -112,30 +155,31 @@ export function mount(el, params, ctx) {
 
   el.innerHTML = `
     <div class="home">
+      <h1 class="vh">Runs</h1>
       <div class="home-error" id="home-error" role="alert" hidden></div>
       <div id="panel"></div>
-      <section id="runs-section" class="runs-section" hidden>
+      <section id="runs-section" class="runs-section" aria-labelledby="runs-heading" hidden>
         <div class="tool">
-          <h2>All runs <span class="dim" id="run-count"></span></h2>
+          <h2 id="runs-heading">All runs <span class="dim" id="run-count"></span></h2>
           <input id="filter" class="input" type="search" placeholder="Filter runs" aria-label="Filter runs" autocomplete="off">
           <button id="compare" class="btn" type="button" disabled title="Comparing runs arrives in Phase 2">Compare</button>
           <div class="lg" aria-label="Legend">
             <span><svg width="14" height="10" aria-hidden="true"><path d="M1,8C5,1 9,1 13,8" fill="none" stroke="var(--ink-3)"/></svg>test-flight paths</span>
-            <span><svg width="8" height="10" aria-hidden="true"><path d="M4,1v8" stroke="var(--ink)" stroke-width="1.5"/></svg>held-out seed landing</span>
-            <span><svg width="8" height="10" aria-hidden="true"><path d="M4,1v8" stroke="var(--break)" stroke-width="1.5"/></svg>break</span>
-            <span><svg width="10" height="10" aria-hidden="true"><path d="M5,9L1,1h8z" fill="var(--live)"/></svg>primary score (mean of 20)</span>
+            <span><svg width="8" height="12" aria-hidden="true"><path d="M4,0v12" stroke="var(--ink)" stroke-width="2"/></svg>held-out seed landing</span>
+            <span><svg width="8" height="12" aria-hidden="true"><path d="M4,0v12" stroke="var(--break)" stroke-width="2"/></svg>break</span>
+            <span><svg width="12" height="14" aria-hidden="true"><path d="M6,14V8" stroke="var(--ink)"/><path d="M6,9L0,0h12z" fill="var(--ink)"/></svg>primary score (mean of 20)</span>
             <span><svg width="8" height="10" aria-hidden="true"><path d="M4,0v10" stroke="var(--ink-3)" stroke-dasharray="2 2"/></svg>classic_balsa 29.33 m</span>
           </div>
         </div>
-        <div class="table-wrap">
-          <table class="data runs-table">
+        <div class="table-area"><div class="table-wrap">
+          <table class="data runs-table" aria-labelledby="runs-heading">
             <colgroup>${COL_WIDTHS.map((w) => `<col style="width:${w}px">`).join("")}</colgroup>
             <thead><tr></tr></thead>
             <tbody></tbody>
           </table>
           <p id="no-match" class="empty-note" hidden>No runs match this filter.</p>
-        </div>
-        <div class="foot"><span>Primary score is the mean landing distance over 20 held-out wind seeds, counting a backwards landing as 0 m.</span><span>Statuses: Queued · Starting · Running · Completed · Failed · Stopped · Interrupted</span></div>
+        </div></div>
+        <div class="foot"><span>${SCORE_NOTE}</span><span class="keyline"><span class="sep">Statuses: </span>${[["queued", "Queued"], ["starting", "Starting"], ["running", "Running"], ["completed", "Completed"], ["failed", "Failed"], ["stopped", "Stopped"], ["interrupted", "Interrupted"]].map(([k, w], i, a) => `<span class="sk-u"><span class="sk">${statusMark(k)}${w}</span>${i < a.length - 1 ? '<span class="sep"> · </span>' : ""}</span>`).join("")}</span></div>
       </section>
     </div>`;
 
@@ -145,12 +189,89 @@ export function mount(el, params, ctx) {
 
   /* ---- table head ---- */
   headRow.innerHTML = COLUMNS.map((c) => {
-    if (c.key === "pick") return `<th><input type="checkbox" id="pick-all" aria-label="Select all shown runs"></th>`;
+    if (c.key === "pick") return `<th scope="col"><label class="hit"><input type="checkbox" id="pick-all" aria-label="Select all shown runs"></label></th>`;
     const cls = c.num ? ' class="n"' : "";
-    if (!c.sort) return `<th${cls}>${esc(c.label)}</th>`;
-    return `<th${cls} data-col="${c.key}" aria-sort="none"><button type="button">${esc(c.label)}<svg class="sort-ind" width="8" height="9" viewBox="0 0 8 9" aria-hidden="true"><path d="M4,0v7M1,4.5l3,3.5l3,-3.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button></th>`;
+    if (c.key === "sig") return `<th scope="col" class="sig-h"><span>${esc(c.label)}</span>${axisSVG()}</th>`;
+    if (!c.sort) return `<th scope="col"${cls}>${esc(c.label)}</th>`;
+    return `<th scope="col"${cls} data-col="${c.key}" aria-sort="none"><button type="button">${esc(c.label)}<svg class="sort-ind" width="8" height="9" viewBox="0 0 8 9" aria-hidden="true"><path d="M4,0v7M1,4.5l3,3.5l3,-3.5" fill="none" stroke="currentColor" stroke-width="1.3"/></svg></button></th>`;
   }).join("");
   const ths = [...headRow.children];
+
+  /* ---- column widths: the signature column takes the spare width, up to a 12 px/m plot ---- */
+  const cols = [...el.querySelectorAll("colgroup col")];
+  const MIN_SUM = COL_WIDTHS.reduce((a, b) => a + b, 0);
+  const wrap = $(".table-wrap");
+  const table = $("table.runs-table");
+  function fitCols(repaint) {
+    const avail = Math.floor(wrap.clientWidth);
+    if (!avail) return;   // section still hidden
+    const compact = avail < MIN_SUM;   // below the regular minimum the tight tier applies at every width (the stacked layout too); under its 1062 px the wrapper scrolls
+    table.classList.toggle("tight", compact);
+    const pad = compact ? SIG_PAD_C : SIG_PAD;
+    const w = (compact ? COL_WIDTHS_C : COL_WIDTHS).slice();
+    if (compact) {
+      let extra = avail - w.reduce((a, b) => a + b, 0);
+      const give = (i, to) => { const d = Math.max(0, Math.min(extra, to - w[i])); w[i] += d; extra -= d; };
+      give(COL.run, COL_WIDTHS[COL.run]); give(COL.model, COL_WIDTHS[COL.model]);
+      give(COL.sig, SIG_MIN + pad);
+      for (let i = 0; i < w.length; i++) if (i !== COL.sig) give(i, COL_WIDTHS[i]);
+      if (extra > 0) w[COL.sig] += extra;   // a few px left between the two tiers
+    } else {
+      let extra = Math.max(0, avail - MIN_SUM);
+      const first = Math.min(extra, 64);   // the first 64 px keep run ids and model names whole
+      w[COL.run] += Math.round(first * 36 / 64);
+      w[COL.model] += first - Math.round(first * 36 / 64);
+      extra -= first;
+      const toSig = Math.min(extra, SIG_MAX - SIG_MIN);
+      w[COL.sig] += toSig;
+      extra -= toSig;
+      const numCols = [COL.flights, COL.turns, COL.score, COL.median, COL.breaks, COL.elapsed, COL.updated];
+      const toNum = Math.min(14, Math.floor(extra / numCols.length));   // plot at its cap: the numeric columns each take up to 14 px (the same for all) before Run/Model/Status
+      numCols.forEach((i) => { w[i] += toNum; });
+      extra -= toNum * numCols.length;
+      const run = Math.floor(extra * 0.45), model = Math.floor(extra * 0.35), status = Math.floor(extra * 0.2);
+      w[COL.run] += run + (extra - run - model - status);   // rounding remainder goes to Run
+      w[COL.model] += model;
+      w[COL.status] += status;
+    }
+    cols.forEach((c, i) => { const px = w[i] + "px"; if (c.style.width !== px) c.style.width = px; });
+    paintMore();
+    const plot = w[COL.sig] - pad;
+    if (plot === SIG_W) return;
+    SIG_W = plot;
+    PX_PER_M = SIG_W / 50;
+    ths[COL.sig].querySelector("svg").outerHTML = axisSVG();
+    if (repaint) renderTable();
+  }
+  const area = wrap.parentElement;   // the fade is an overlay on this wrapper, so the wrap's own scrollbar stays clear
+  const paintMore = () => {
+    area.style.setProperty("--sbh", `${wrap.offsetHeight - wrap.clientHeight}px`);
+    const over = wrap.scrollWidth - wrap.clientWidth > 1;
+    area.classList.toggle("more", over && wrap.scrollLeft + wrap.clientWidth < wrap.scrollWidth - 1);
+    area.classList.toggle("pin", over && wrap.clientWidth >= PIN_MIN);   // the checkbox and Run columns stay at the left edge while the rest scrolls (not in a view too narrow to spare them)
+    area.classList.toggle("away", over && wrap.scrollLeft > 0);   // scrolled off its start: the pinned edge gets its rule
+    const sc = ths[COL.score], plot = ths[COL.sig];   // the plot is never pinned, so its box gives the score's natural place (the score's own offsets follow its sticky position)
+    const stuck = over && wrap.clientWidth >= PIN_MIN && plot.offsetLeft + plot.offsetWidth + sc.offsetWidth > wrap.scrollLeft + wrap.clientWidth + 1;   // the Primary score column is pinned to the right edge while its natural place is still off to the right
+    area.classList.toggle("stuck", stuck);
+    if (stuck) area.style.setProperty("--scw", `${sc.offsetWidth}px`); else area.style.removeProperty("--scw");
+  };
+  wrap.addEventListener("scroll", paintMore, { passive: true });
+  wrap.addEventListener("focusin", (e) => {   // keyboard focus lands fully in view: clear of the right fade and of the pinned columns (Chrome only scrolls a target that is hidden altogether)
+    const t = e.target;
+    if (!(t instanceof Element) || !t.matches(":focus-visible") || wrap.scrollWidth - wrap.clientWidth <= 1) return;
+    const cell = t.closest("th, td");
+    if (area.classList.contains("pin") && cell && cell.cellIndex < 2) return;   // the pinned pair is always in view
+    const stuck = area.classList.contains("stuck");
+    if (stuck && cell && cell.cellIndex === COL.score) return;   // so is the score column while it is pinned to the right edge
+    const wr = wrap.getBoundingClientRect(), r = t.getBoundingClientRect();
+    const left = area.classList.contains("pin") ? ths[COL.run].getBoundingClientRect().right : wr.left;
+    const under = stuck && cell && cell.cellIndex < COL.score ? ths[COL.score].offsetWidth : 0;   // left of the pinned score: clear of it (a control right of the score scrolls it back to its place)
+    const right = wr.right - wrap.offsetWidth + wrap.clientWidth - under - 36;   // the fade is 36px; the scrollbar (if any) is not part of the view
+    if (r.right + 2 > right) wrap.scrollLeft += Math.ceil(r.right + 2 - right);
+    else if (r.left - 2 < left) wrap.scrollLeft -= Math.ceil(left - (r.left - 2));
+  });
+  const ro = new ResizeObserver(() => { if (!disposed) { fitCols(true); paintMore(); } });
+  ro.observe(wrap);
   function paintSortHeads() {
     ths.forEach((th) => {
       const key = th.dataset.col;
@@ -188,7 +309,7 @@ export function mount(el, params, ctx) {
     paintSelection();
   });
   tbody.addEventListener("click", (e) => {
-    if (e.target.closest("input, a, button")) return;
+    if (e.target.closest("input, a, button, label")) return;
     const tr = e.target.closest("tr");
     if (tr) ctx.navigate(`#/run/${encodeURIComponent(tr.dataset.id)}`);
   });
@@ -225,8 +346,39 @@ export function mount(el, params, ctx) {
     panelKind = kind;
     if (same && panel.dataset.html === html) return;
     panel.dataset.html = html;
+    const st = focusState(panel);
     panel.innerHTML = html;
+    restoreFocus(panel, st);
   }
+
+  /* ---- focus survives a re-render: remember what had focus inside a host, put it back on the equivalent control ---- */
+  function focusState(host) {
+    const a = document.activeElement;
+    if (a && a !== host && host.contains(a)) {
+      if (a.dataset.remove) return { rm: a.dataset.remove, idx: [...host.querySelectorAll("[data-remove]")].indexOf(a) };
+      if (a.dataset.act) return { act: a.dataset.act };
+      if (a.hasAttribute("data-new")) return { nw: true };
+      return { other: true };
+    }
+    const p = S.rmPending;   // a Remove button that was disabled by its own click may already have dropped focus
+    if (p && p.host === host && Date.now() - p.t < 10000 && (!a || a === document.body)) { S.rmPending = null; return { rm: p.id, idx: p.idx }; }
+    return null;
+  }
+  function restoreFocus(host, st) {
+    if (!st) return;
+    const one = (sel) => host.querySelector(sel);
+    const removes = [...host.querySelectorAll("[data-remove]")];
+    let t = null;
+    if (st.rm) t = removes.find((b) => b.dataset.remove === st.rm) || removes[Math.min(Math.max(st.idx, 0), removes.length - 1)] || null;
+    else if (st.act) t = one(`[data-act="${st.act}"]`) || (st.act === "stop" ? one('[data-act="keep"]') : st.act === "keep" ? one('[data-act="stop"]') : null);   // arming moves focus to the safe choice, not to the destructive one
+    else if (st.nw) t = one("[data-new]");
+    if (!t) t = one('[data-act="stop"]') || one(".acts a") || one("[data-new]") || one(".q h2") || one("h2");
+    if (!t) return;
+    if (!t.matches("button, a, input")) t.setAttribute("tabindex", "-1");
+    t.focus({ preventScroll: true });
+  }
+  const setHTML = (el, html) => { if (el._h !== html) { el._h = html; el.innerHTML = html; } };   // write only what changed: selection, hover and screen-reader reading are not interrupted
+  const setText = (el, text) => { if (el.textContent !== text) el.textContent = text; };
 
   function renderPanel() {
     if (S.runs === null) {
@@ -237,9 +389,11 @@ export function mount(el, params, ctx) {
     if (S.runs.length === 0) {
       teardownLive();
       setPanel("first", `<div class="compact first">
-        <div><h2>No runs yet</h2>
-        <p class="dim">A run gives a model a flight budget to design and test a glider turn by turn, then scores it on 20 held-out wind seeds.</p></div>
-        <button class="btn primary" type="button" data-new>New run</button></div>`);
+        <div class="first-text"><h2>No runs yet</h2>
+        <p class="dim">A run gives a model a flight budget to design and test a glider turn by turn, then scores it on 20 held-out wind seeds.</p>
+        <button class="btn primary" type="button" data-new>New run</button></div>
+        <div class="first-fig"><div class="first-plate"><span class="first-ref">classic_balsa 29.33 m</span>${firstPlateSVG()}</div>
+        <p class="first-cap">${SCORE_NOTE}</p></div></div>`);
       return;
     }
     const activeId = S.queue.active;
@@ -253,7 +407,7 @@ export function mount(el, params, ctx) {
     setPanel("idle", `<section class="compact idle" aria-label="No run in flight">
       ${queued.length
         ? `<div><h2>Next run starts within a second or two</h2><p class="dim">Nothing is running right now. Runs go one at a time.</p></div>`
-        : `<div><h2>Nothing running</h2><p class="dim">Queue a run, or a batch of models, to watch its flights land here.</p></div><button class="btn primary" type="button" data-new>New run</button>`}
+        : `<div><h2>Nothing running</h2><p class="dim">Queue a run, or a batch of models, to watch its flights land here.</p></div><button class="btn" type="button" data-new>New run</button>`}
       ${queued.length ? queueHTML(queued) : ""}</section>`);
   }
 
@@ -262,6 +416,8 @@ export function mount(el, params, ctx) {
     if (!t) return;
     if (t.hasAttribute("data-new")) window.dispatchEvent(new Event("mc:new-run"));
     else if (t.dataset.remove) {
+      const host = t.closest(".q-slot") || panel;
+      S.rmPending = { host, id: t.dataset.remove, idx: [...host.querySelectorAll("[data-remove]")].indexOf(t), t: Date.now() };
       t.disabled = true;
       try { await api.stopRun(t.dataset.remove); } catch (err) { ctx.toast?.(err.message); }
       poll();
@@ -279,9 +435,12 @@ export function mount(el, params, ctx) {
 
   function queueHTML(queued) {
     return `<div class="q"><h2>Up next <span class="dim">· ${queued.length} queued, one run at a time</span></h2>
-      <ul>${queued.map((r) => `<li><b class="mono" title="${esc(r.run_id)}">${esc(r.run_id)}</b>
-        <span class="dim q-desc">${esc(r.model ? modelName(r.model) : "Auto-detect model")} · ${modeLabel(r.mode)} · ${r.flight_budget} flight${r.flight_budget === 1 ? "" : "s"}</span>
-        <button class="btn small quiet" type="button" data-remove="${esc(r.run_id)}" aria-label="Remove ${esc(r.run_id)} from the queue">Remove</button></li>`).join("")}</ul></div>`;
+      <ul>${queued.map((r) => {
+        const desc = `${r.model ? modelName(r.model) : "Auto-detect model"} · ${modeLabel(r.mode)} · ${r.flight_budget} flight${r.flight_budget === 1 ? "" : "s"}`;
+        return `<li><b class="mono" title="${esc(r.run_id)}">${esc(r.run_id)}</b>
+        <span class="dim q-desc" title="${esc(desc)}">${esc(desc)}</span>
+        <button class="btn small quiet" type="button" data-remove="${esc(r.run_id)}" aria-label="Remove ${esc(r.run_id)} from the queue">Remove</button></li>`;
+      }).join("")}</ul></div>`;
   }
 
   /* ---- live panel ---- */
@@ -290,6 +449,7 @@ export function mount(el, params, ctx) {
     S.stopArmed = false; S.stopping = false;
     panelKind = "live";
     panel.dataset.html = "";
+    S.refocus = focusState(panel);   // restored once the strip and queue are filled in (updateLive)
     panel.innerHTML = `<section class="live" aria-label="Run in flight">
       <div class="strip on-live">
         <i class="pulse" aria-hidden="true"></i><b>In flight</b>
@@ -382,19 +542,33 @@ export function mount(el, params, ctx) {
     if (!L) return;
     const m = liveMeta();
     if (!m) return;
-    L.q(".rid").textContent = L.id;
-    L.q(".who").textContent = `${m.model ? modelName(m.model) : "Auto-detect model"} · ${modeLabel(m.mode)}`;
+    setText(L.q(".rid"), L.id);
+    setText(L.q(".who"), `${m.model ? modelName(m.model) : "Auto-detect model"} · ${modeLabel(m.mode)}`);
     const act = L.q(".activity");
     const text = activityText(m);
     if (act.textContent !== text) { act.textContent = text; act.title = text; }
-    L.q(".elapsed").textContent = `elapsed ${fmtDuration(elapsedFor(m))}`;
+    setText(L.q(".elapsed"), `elapsed ${fmtDuration(elapsedFor(m))}`);
     updateSide();
     const queued = S.queue.queued.map(runById).filter(Boolean);
     const qs = L.q(".q-slot");
     const html = queued.length ? queueHTML(queued) : `<div class="q"><h2>Up next <span class="dim">· queue empty</span></h2></div>`;
-    if (qs.dataset.html !== html) { qs.dataset.html = html; qs.innerHTML = html; }
+    if (qs.dataset.html !== html) { qs.dataset.html = html; const st = focusState(qs); qs.innerHTML = html; restoreFocus(qs, st); }
+    if (!qs._cue) {   // a queue longer than the slot scrolls: fade its bottom edge while there is more below
+      qs._cue = true;
+      qs.addEventListener("scroll", () => paintQueueCue(qs), { passive: true });
+      new ResizeObserver(() => paintQueueCue(qs)).observe(qs);
+    }
+    paintQueueCue(qs);
     if (S.stopping && !LIVE_STATUSES.has(m.status)) S.stopping = false;
     paintActions();
+    if (S.refocus) { restoreFocus(L.root, S.refocus); S.refocus = null; }
+  }
+
+  function paintQueueCue(qs) {
+    const pad = qs.classList.contains("scrolls") ? 8 : 0;   // the 8px the class adds below the list does not count as overflow
+    const over = qs.scrollHeight - pad > qs.clientHeight + 1;
+    qs.classList.toggle("scrolls", over);
+    qs.classList.toggle("more", over && qs.scrollTop + qs.clientHeight < qs.scrollHeight - 1);
   }
 
   function paintActions() {
@@ -406,16 +580,16 @@ export function mount(el, params, ctx) {
     else if (S.stopArmed) html = `<button class="btn solid" type="button" data-act="confirm">Stop this run</button><button class="btn" type="button" data-act="keep">Keep running</button>`;
     else html = `<button class="btn solid" type="button" data-act="stop">Stop</button>`;
     html += `<a class="btn" href="#/run/${encodeURIComponent(L.id)}">Open run</a>`;
-    if (acts.dataset.html !== html) { acts.dataset.html = html; acts.innerHTML = html; }
+    if (acts.dataset.html !== html) { acts.dataset.html = html; const st = focusState(acts); acts.innerHTML = html; restoreFocus(acts, st); }
   }
 
   function updateSide() {
     const L = S.live;
     if (!L) return;
     const m = liveMeta() || {};
-    L.q(".v-turn").innerHTML = `${m.turn ?? 0}<span> / ${m.max_turns ?? "—"}</span>`;
+    setHTML(L.q(".v-turn"), `${m.turn ?? 0}<span> / ${m.max_turns ?? "—"}</span>`);
     const budget = m.flight_budget ?? 0, used = m.flights_used ?? 0;
-    L.q(".v-flights").innerHTML = budget ? `${used}<span> / ${budget}</span>` : `${used}<span> · one-shot</span>`;
+    setHTML(L.q(".v-flights"), budget ? `${used}<span> / ${budget}</span>` : `${used}<span> · one-shot</span>`);
     const fl = (L.paths && L.paths.flights) || [];
     const slots = L.q(".slots");
     if (budget && budget <= SLOT_MAX) {
@@ -424,29 +598,32 @@ export function mount(el, params, ctx) {
         const f = fl.find((x) => x.index === i + 1);
         h += `<u class="${i < used ? (f && f.structural_failure ? "b" : "x") : ""}"></u>`;
       }
-      slots.innerHTML = h;
-    } else slots.innerHTML = "";
+      setHTML(slots, h);
+    } else setHTML(slots, "");
     const done = fl.filter((f) => f.points && f.points.length);
-    const fmt = (f) => `${f.x_land_m.toFixed(1)}<span> m · #${f.index} ${esc(f.wind)}${f.structural_failure ? " · break" : ""}</span>`;
+    const fmt = (f) => `${f.x_land_m.toFixed(1)}<span class="u"> m</span><span class="mt"><i> · </i>#${f.index} ${esc(f.wind)}${f.structural_failure ? " · break" : ""}</span>`;
     if (done.length) {
       const best = done.reduce((a, b) => (b.x_land_m > a.x_land_m ? b : a));
-      L.q(".v-best").innerHTML = fmt(best);
-      L.q(".v-latest").innerHTML = fmt(done[done.length - 1]);
+      setHTML(L.q(".v-best"), fmt(best));
+      setHTML(L.q(".v-latest"), fmt(done[done.length - 1]));
     } else {
-      L.q(".v-best").innerHTML = L.q(".v-latest").innerHTML = `<span class="dim">—</span>`;
+      setHTML(L.q(".v-best"), `<span class="dim">—</span>`);
+      setHTML(L.q(".v-latest"), `<span class="dim">—</span>`);
     }
     const d = L.design, dEl = L.q(".v-design"), cEl = L.q(".v-check");
     if (d && d.exists) {
-      dEl.textContent = `${d.name} · ${fmtMass(d.mass_kg)} · span ${d.span_m != null ? d.span_m.toFixed(2) + " m" : "—"} · CG ${d.cg_m ? fmtMm(d.cg_m[0]) : "—"}`;
-      dEl.title = dEl.textContent;
+      setText(dEl, `${d.name} · ${fmtMass(d.mass_kg)} · span ${d.span_m != null ? d.span_m.toFixed(2) + " m" : "—"} · CG ${d.cg_m ? fmtMm(d.cg_m[0]) : "—"}`);
+      if (dEl.title !== dEl.textContent) dEl.title = dEl.textContent;
       dEl.classList.remove("dim");
-      cEl.textContent = d.valid ? "Static check passed" : "Static check failed";
-      cEl.className = `v-check ${d.valid ? "ok" : "bad"}`;
-      cEl.title = d.valid ? "" : (d.errors || []).join("\n");
+      setText(cEl, d.valid ? "Static check passed" : "Static check failed");
+      const cls = `v-check ${d.valid ? "ok" : "bad"}`;
+      if (cEl.className !== cls) cEl.className = cls;
+      const tip = d.valid ? "" : (d.errors || []).join("\n");
+      if (cEl.title !== tip) cEl.title = tip;
     } else {
-      dEl.textContent = "No design yet";
+      setText(dEl, "No design yet");
       dEl.classList.add("dim");
-      cEl.textContent = "";
+      setText(cEl, "");
     }
   }
 
@@ -474,6 +651,9 @@ export function mount(el, params, ctx) {
 
   const sigKey = (r) => `${r.status}|${r.flights_used}|${r.primary_score_m}`;
 
+  // break opportunities after path/identifier separators (added after escaping; the separators never occur inside an entity), so a long path fills the line before it wraps; textContent is unchanged
+  const softBreaks = (s) => s.replace(/[\\/.:_=,-]/g, "$&<wbr>");
+
   function cellHTML(r) {
     const next = S.queue.queued[0] === r.run_id ? " · next" : "";
     const data = S.cache.get(r.run_id)?.data;
@@ -492,14 +672,13 @@ export function mount(el, params, ctx) {
       flights: `${r.flights_used}/${r.flight_budget}`,
       turns: queued ? dash : String(r.turn),
       sig: failedEmpty
-        ? `<span class="err mono" title="${esc(r.error || "")}">No flights · ${esc(firstLine(r.error) || "failed before the first flight")}</span>`
-        : queued ? `<div class="sig-empty" role="img" aria-label="Not started"></div>` : sigSVG(r, data),
+        ? `<span class="err mono" title="${esc(r.error || "")}">No flights · ${softBreaks(esc(firstLine(r.error) || "failed before the first flight"))}</span>`
+        : queued ? `<div class="sig-empty" role="img" aria-label="Not started" style="width:${SIG_W}px"></div>` : sigSVG(r, data),
       score: hasScore ? fmtMetres(r.primary_score_m) : dash,
       median: hasScore ? fmtMetres(r.median_distance_m) : dash,
       breaks: hasScore ? fmtPercent(r.structural_failure_rate) : dash,
       elapsed,
       updated: fmtUpdated(r.updated_at),
-      _failedEmpty: failedEmpty,
     };
   }
 
@@ -510,7 +689,7 @@ export function mount(el, params, ctx) {
       const td = document.createElement("td");
       td.dataset.k = c.key;
       td.className = c.key === "score" ? "n sc" : c.num ? "n" : "";
-      if (c.key === "pick") td.innerHTML = `<input type="checkbox" aria-label="Select ${esc(id)}">`;
+      if (c.key === "pick") td.innerHTML = `<label class="hit"><input type="checkbox" aria-label="Select ${esc(id)}"></label>`;
       tr.appendChild(td);
       return td;
     });
@@ -524,6 +703,7 @@ export function mount(el, params, ctx) {
     const all = S.runs || [];
     section.hidden = all.length === 0;
     if (!all.length) return;
+    fitCols(false);
     const rows = shownRuns();
     $("#run-count").textContent = S.filter ? `· ${rows.length} of ${all.length}` : `· ${all.length}`;
     $("#no-match").hidden = rows.length > 0;
@@ -539,10 +719,8 @@ export function mount(el, params, ctx) {
         if (c.key === "pick") return;
         if (rec.html[c.key] !== h[c.key]) { rec.cells[i].innerHTML = h[c.key]; rec.html[c.key] = h[c.key]; }
       });
-      rec.cells[COL.sig].colSpan = h._failedEmpty ? 4 : 1;
-      [COL.score, COL.median, COL.breaks].forEach((i) => { rec.cells[i].style.display = h._failedEmpty ? "none" : ""; });
       rec.tr.classList.toggle("live", LIVE_STATUSES.has(r.status));
-      rec.tr.classList.toggle("fresh", S.fresh.has(r.run_id));
+      rec.tr.classList.toggle("fresh", S.fresh.has(r.run_id)); rec.tr.classList.toggle("queued", r.status === "queued");
       order.push(rec.tr);
       if (S.visible.has(r.run_id)) ensureSig(r);
     }
@@ -629,6 +807,7 @@ export function mount(el, params, ctx) {
     clearInterval(tickTimer);
     window.removeEventListener("mc:runs-created", onCreated);
     io.disconnect();
+    ro.disconnect();
     teardownLive();
   };
 }
