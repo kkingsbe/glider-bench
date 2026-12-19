@@ -306,12 +306,12 @@ export function mount(el, params, ctx) {
           <div class="nums">
             <div><small>Turn</small><b class="v-turn"></b></div>
             <div><small>Test flights</small><b class="v-flights"></b><div class="slots" aria-hidden="true"></div></div>
-            <div><small>Best test flight</small><b class="v-best"></b></div>
-            <div><small>Latest test flight</small><b class="v-latest"></b></div>
+            <div class="hl"><small>Best test flight</small><b class="v-best"></b></div>
+            <div class="hl"><small>Latest test flight</small><b class="v-latest"></b></div>
           </div>
           <div class="des"><small>Current design</small><span class="mono v-design"></span><span class="v-check"></span></div>
-          <div class="q-slot"></div>
         </div>
+        <div class="q-slot"></div>
       </div>
     </section>`;
     const root = panel.querySelector(".live");
