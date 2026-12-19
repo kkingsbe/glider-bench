@@ -21,15 +21,30 @@
 .rd-back { display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-h); padding: 0 var(--s2) 0 6px; margin-left: -6px;
   color: var(--ink-2); text-decoration: none; border-radius: var(--r); font-weight: 500; }
 .rd-back:hover { color: var(--ink); background: var(--raised); }
-.rd-id { margin: 0; min-width: 0; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+.rd-id { margin: 0; flex: 0 1 auto; min-width: 14ch; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 500 var(--fs-m)/var(--lh) var(--font-mono); }
 .rd-status { flex: none; }
-.rd-who { flex: 0 1 auto; min-width: 60px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.rd-nums { display: flex; gap: var(--s5); margin: 0 0 0 auto; flex: none; }
-.rd-nums > div { border-top: 1px solid var(--line); padding-top: 4px; }
+/* who: the model leads; the endpoint is the first thing to give way */
+.rd-who { display: flex; flex: 0 1 auto; min-width: 12ch; overflow: hidden; white-space: pre; }
+.rd-who > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.rd-model { flex: 0 1 auto; min-width: 8ch; }
+.rd-mode { flex: none; }
+.rd-ep { flex: 0 100 auto; }
+/* numbers: the primary score leads on the right; turn, flights and elapsed are one quiet group */
+.rd-nums { display: flex; align-items: flex-end; gap: var(--s4); margin: 0 0 0 auto; flex: none; }
+.rd-nums dl { margin: 0; }
 .rd-nums dt { color: var(--ink-2); font-size: var(--fs-xs); line-height: 16px; white-space: nowrap; }
-.rd-nums dd { margin: 0; font: 500 var(--fs-l)/22px var(--font-mono); white-space: nowrap; }
-.rd-nums dd span { font-size: var(--fs-xs); color: var(--ink-2); }
+.rd-nums dd { margin: 0; white-space: nowrap; }
+.rd-prog { display: flex; gap: var(--s4); }
+.rd-prog > div { border-top: 1px solid var(--line); padding-top: 4px; }
+.rd-prog dd { font: 400 16px/22px var(--font-mono); }
+.rd-prog dd span { font-size: var(--fs-xs); color: var(--ink-2); }
+.rd-lead { display: grid; grid-template-columns: auto auto; column-gap: var(--s2); align-items: baseline; justify-content: start;
+  padding-left: var(--s4); border-left: 1px solid var(--line); }
+.rd-lead dt { grid-column: 1 / -1; }
+.rd-lead .rd-fig { font: 600 26px/28px var(--font-mono); }
+.rd-lead .rd-fig span { line-height: 0; font-size: var(--fs-s); font-weight: 400; color: var(--ink-2); }
+.rd-lead .rd-ref { font-size: var(--fs-xs); color: var(--ink-2); }
 .rd-actions { display: flex; align-items: center; gap: var(--s2); flex: none; }
 .rd-actions:empty { display: none; }
 .rd-actions .btn svg, .rd-strip .btn svg { margin-right: -2px; }
@@ -43,7 +58,6 @@
 .rd-strip .pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--live-ink); animation: rd-pulse 2s ease-in-out infinite; }
 .rd-strip .rd-act { color: var(--live-ink); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0; flex: 0 1 auto; }
 .rd-strip .grow { flex: 1 1 0; min-width: 8px; }
-.rd-strip .rd-el { color: var(--live-ink-2); white-space: nowrap; }
 .rd-strip-actions { display: flex; align-items: center; gap: var(--s2); }
 .rd-strip .rd-stop-err { color: var(--live-ink); font-weight: 600; }
 .rd-strip :focus-visible { outline-color: var(--live-ink); }
@@ -303,13 +317,9 @@
 .tele-empty b { color: var(--ink); font-weight: 600; }
 
 /* ------------------------------------------------------------------ narrow windows */
-@media (max-width: 1240px) {
-  .rd-who { display: none; }
-  .rd-nums { gap: var(--s4); }
-}
 @media (max-width: 980px) {
   .rd { height: auto; }
-  .rd-bar { flex-wrap: wrap; }
+  .rd-lead .rd-ref { display: none; }   /* the reference score has no room here; it stays on the plate */
   .rd-work { grid-template-columns: minmax(0, 1fr); }
   .rd-trace { height: 70vh; border-right: 0; border-bottom: 1px solid var(--line); }
   .rd-viz { grid-template-rows: minmax(420px, 60vh) minmax(380px, auto); }   /* splitter hidden: two rows */
@@ -319,6 +329,7 @@
 @media (max-width: 760px) {
   .rd-expand span { display: none; }
   .rd-vbar { overflow-x: auto; }
+  .rd-bar { flex-wrap: wrap; }
   .rd-nums { flex-wrap: wrap; row-gap: var(--s2); }
   .rd-dock-meta { display: none; }
 }

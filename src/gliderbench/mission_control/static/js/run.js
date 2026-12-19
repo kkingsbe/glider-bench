@@ -192,7 +192,7 @@ export function mount(el, params, ctx) {
           <h1 class="rd-id mono" title=""></h1>
           <span class="rd-status"></span>
           <span class="rd-who dim"></span>
-          <dl class="rd-nums"></dl>
+          <div class="rd-nums"></div>
           <div class="rd-actions"></div>
         </div>
         <div class="rd-strip on-live" hidden></div>
@@ -241,8 +241,9 @@ export function mount(el, params, ctx) {
       let lastStopSig = "";
       let errSig = "";
       let numsSig = "";
+      let whoSigLast = "";
       let stripBuilt = false;
-      let actEl, elEl, stripActions;
+      let actEl, stripActions;
 
       function activity() {
         const m = R.meta;
@@ -307,9 +308,8 @@ export function mount(el, params, ctx) {
       }
 
       function buildStrip() {
-        stripEl.innerHTML = `<i class="pulse" aria-hidden="true"></i><b>In flight</b><span class="rd-act"></span><span class="grow"></span><span class="rd-el mono"></span><span class="rd-strip-actions"></span>`;
+        stripEl.innerHTML = `<i class="pulse" aria-hidden="true"></i><b>In flight</b><span class="rd-act"></span><span class="grow"></span><span class="rd-strip-actions"></span>`;
         actEl = stripEl.querySelector(".rd-act");
-        elEl = stripEl.querySelector(".rd-el");
         stripActions = stripEl.querySelector(".rd-strip-actions");
         stripBuilt = true;
       }
@@ -319,18 +319,37 @@ export function mount(el, params, ctx) {
         idEl.textContent = m.run_id || runId;
         idEl.title = m.run_id || runId;
         statusEl.innerHTML = statusHTML(m.status);
-        const who = [modelName(m.model) || "model not detected", modeLabel(m.mode), m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || "")].filter(Boolean);
-        whoEl.textContent = who.join(" · ");
+        const modelText = modelName(m.model) || "model not detected";
+        const rest = [modeLabel(m.mode), m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || "")];
+        const whoSig = [modelText, ...rest].join("\u0001");
+        if (whoSig !== whoSigLast) {
+          whoSigLast = whoSig;
+          // model first and last to shrink; the endpoint gives way before it
+          whoEl.replaceChildren(
+            h("span", { class: "rd-model", title: modelText, text: modelText }),
+            rest[0] ? h("span", { class: "rd-mode", text: ` · ${rest[0]}` }) : null,
+            rest[1] ? h("span", { class: "rd-ep", text: ` · ${rest[1]}` }) : null);
+        }
         whoEl.title = m.base_url || "";
         const sc = R.scorecard && R.scorecard.valid ? R.scorecard.primary_score_m : null;
-        const sig = [m.turn, m.max_turns, m.flights_used, m.flight_budget, sc].join("|");
+        const ref = R.paths && R.paths.reference && R.paths.reference.primary_score_m != null ? R.paths.reference : null;
+        let best = null;
+        if (sc == null) for (const f of R.flights) if (f.x_land_m != null && isFinite(f.x_land_m) && (!best || f.x_land_m > best.x_land_m)) best = f;
+        const sig = [m.turn, m.max_turns, m.flights_used, m.flight_budget, sc, ref && ref.name, ref && ref.primary_score_m, best && best.index, best && best.x_land_m, best && best.wind].join("|");
         if (sig !== numsSig) {
           numsSig = sig;
+          let lead = "";
+          if (sc != null) {
+            lead = `<dl class="rd-lead"><dt>Primary score</dt><dd class="rd-fig">${fmtMetres(sc)}<span> m</span></dd>${ref ? `<dd class="rd-ref">${ref.name ? esc(ref.name) + " " : ""}${fmtMetres(ref.primary_score_m)} m</dd>` : ""}</dl>`;
+          } else if (best) {
+            lead = `<div class="rd-lead"><dt>Best test flight</dt><dd class="rd-fig">${best.x_land_m.toFixed(1)}<span> m</span></dd><dd class="rd-ref">#${best.index} ${esc(String(best.wind).replace(/_/g, " "))}</dd></dl>`;
+          }
           numsEl.innerHTML = `
-            <div><dt>Turn</dt><dd>${m.turn}<span> / ${m.max_turns}</span></dd></div>
-            <div><dt>Test flights</dt><dd>${m.flights_used}<span> / ${m.flight_budget}</span></dd></div>
-            <div><dt>Elapsed</dt><dd class="rd-elapsed">${fmtDuration(elapsedNow())}</dd></div>
-            ${sc != null ? `<div><dt>Primary score</dt><dd>${fmtMetres(sc)}<span> m</span></dd></div>` : ""}`;
+            <dl class="rd-prog">
+              <div><dt>Turn</dt><dd>${m.turn}<span> / ${m.max_turns}</span></dd></div>
+              <div><dt>Test flights</dt><dd>${m.flights_used}<span> / ${m.flight_budget}</span></dd></div>
+              <div><dt>Elapsed</dt><dd class="rd-elapsed">${fmtDuration(elapsedNow())}</dd></div>
+            </dl>${lead}`;
         }
         // live strip
         const live = isLive();
@@ -364,7 +383,6 @@ export function mount(el, params, ctx) {
       function tick() {
         if (isLive()) {
           const e = fmtDuration(elapsedNow());
-          if (elEl) elEl.textContent = `elapsed ${e}`;
           const d = numsEl.querySelector(".rd-elapsed");
           if (d) d.textContent = e;
         }
@@ -372,7 +390,6 @@ export function mount(el, params, ctx) {
       function finalElapsed() {
         const d = numsEl.querySelector(".rd-elapsed");
         if (d) d.textContent = fmtDuration(elapsedNow());
-        if (elEl) elEl.textContent = `elapsed ${fmtDuration(elapsedNow())}`;
       }
       return { update, tick, finalElapsed };
     })();
@@ -1009,6 +1026,7 @@ export function mount(el, params, ctx) {
         reference: R.paths && R.paths.reference ? R.paths.reference.primary_score_m : null,
         referenceName: R.paths && R.paths.reference ? R.paths.reference.name : "",
         selected: plate ? plate.getState().flightIndex : null,
+        budget: R.meta.flight_budget,
       });
     }
 
@@ -1022,6 +1040,7 @@ export function mount(el, params, ctx) {
         const p = await api.paths(runId);
         if (disposed) return;
         R.paths = p;
+        header.update();   // the reference score arrives with the paths
         if (plate) plate.update({ paths: p, flights: R.flights });
         pushProgression();
         scSig = "";
