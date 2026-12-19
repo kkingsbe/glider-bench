@@ -3,7 +3,7 @@
 // (except on a stream `reset`), so anything the reader opened stays open.
 
 import { statusHTML, LIVE_STATUSES } from "./status.js";
-import { esc, fmtDuration, fmtMetres, fmtPercent, modelName, modeLabel } from "./format.js";
+import { esc, fmtDuration, fmtMetres, fmtPercent, modelConfigLines, modelConfigSummary, modelName, modeLabel, startingLabel } from "./format.js";
 import { createPlate } from "./plate3d.js";
 import { createProgression, createTelemetry, landingRuleSVG, windMarkSVG, breakMarkSVG } from "./charts.js";
 
@@ -253,6 +253,7 @@ export function mount(el, params, ctx) {
       function activity() {
         const m = R.meta;
         if (R.stopRequested) return "Stop requested. Finishing the current step.";
+        if (m.phase === "loading_model") return "Loading the model with this run's settings";
         if (m.status === "starting") return "Starting the worker";
         switch (m.phase) {
           case "thinking": return m.streaming_reasoning ? `Thinking · ${m.streaming_reasoning.length.toLocaleString()} characters so far` : "Thinking";
@@ -324,18 +325,11 @@ export function mount(el, params, ctx) {
         idEl.textContent = m.run_id || runId;
         idEl.title = m.run_id || runId;
         statusEl.innerHTML = statusHTML(m.status);
-        const modelText = modelName(m.model) || "model not detected";
-        const rest = [modeLabel(m.mode), m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || "")];
-        const whoSig = [modelText, ...rest].join("\u0001");
-        if (whoSig !== whoSigLast) {
-          whoSigLast = whoSig;
-          // model first and last to shrink; the endpoint gives way before it
-          whoEl.replaceChildren(
-            h("span", { class: "rd-model", title: modelText, text: modelText }),
-            rest[0] ? h("span", { class: "rd-mode", text: ` · ${rest[0]}` }) : null,
-            rest[1] ? h("span", { class: "rd-ep", text: ` · ${rest[1]}` }) : null);
-        }
-        whoEl.title = m.base_url || "";
+        const mcfg = m.params && m.params.model_config;
+        const mcfgSum = modelConfigSummary(mcfg);
+        const who = [modelName(m.model) || "model not detected", mcfgSum ? `settings ${mcfgSum}` : "", modeLabel(m.mode), startingLabel(m.starting_design), m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || "")].filter(Boolean);
+        whoEl.textContent = who.join(" · ");
+        whoEl.title = [m.base_url || "", mcfgSum ? `Model settings\n${modelConfigLines(mcfg).join("\n")}` : ""].filter(Boolean).join("\n\n");
         const sc = R.scorecard && R.scorecard.valid ? R.scorecard.primary_score_m : null;
         const ref = R.paths && R.paths.reference && R.paths.reference.primary_score_m != null ? R.paths.reference : null;
         let best = null;

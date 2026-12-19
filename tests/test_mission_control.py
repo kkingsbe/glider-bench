@@ -120,9 +120,9 @@ class Env:
             return [sys.executable, str(self.scripts["ok"]), str(run_dir), str(self.work), str(self.order)]
         return [sys.executable, str(self.scripts[self.script]), str(run_dir)]
 
-    def start(self, scheduler: bool = False):
+    def start(self, scheduler: bool = False, host: str = "127.0.0.1"):
         self.server = create_mission_control_server(
-            self.runs, "127.0.0.1", 0, start_scheduler=False, command_factory=self.factory,
+            self.runs, host, 0, start_scheduler=False, command_factory=self.factory,
             endpoints_path=self.tmp / "endpoints.json",
         )
         self.launcher = self.server.launcher
@@ -294,7 +294,8 @@ def test_create_run_writes_run_json_and_queues(env):
     assert rj["started_at"] is None and rj["pid"] is None and isinstance(rj["queued_at"], float)
     assert rj["params"] == {
         "endpoint": "ep1", "base_url": "http://127.0.0.1:9/v1", "model": "org/Some-Model", "mode": "one_shot",
-        "budget": 0, "max_turns": 7, "temperature": 0.2, "max_tokens": 512, "allow_python": False, "stream": False,
+        "starting_design": "starter", "budget": 0, "max_turns": 7, "temperature": 0.2, "max_tokens": 512,
+        "allow_python": False, "stream": False,
     }
     assert "sk-secret-123" not in json.dumps(rj)
     assert env.status_of("my_run") == "queued"
@@ -309,10 +310,23 @@ def test_create_run_defaults(env):
     assert st == 201 and body == {"run_ids": ["auto_iter_01"]}
     params = json.loads((env.runs / "auto_iter_01" / "run.json").read_text())["params"]
     assert params["model"] is None and params["mode"] == "iterative" and params["budget"] is None
+    assert params["starting_design"] == "starter"
     assert params["max_turns"] == 100 and params["temperature"] == 0.6 and params["max_tokens"] == 4096
     assert params["allow_python"] is True and params["stream"] is True
     assert env.post("/api/runs", {"endpoint": "local", "mode": "one_shot"})[1] == {"run_ids": ["auto_oneshot_01"]}
     assert env.post("/api/runs", {"endpoint": "local"})[1] == {"run_ids": ["auto_iter_02"]}
+
+
+def test_create_run_can_start_blank(env):
+    env.start()
+    st, body = env.post(
+        "/api/runs", {"endpoint": "local", "name": "blank_run", "starting_design": "blank"}
+    )
+    assert st == 201 and body == {"run_ids": ["blank_run"]}
+    params = json.loads((env.runs / "blank_run" / "run.json").read_text())["params"]
+    assert params["starting_design"] == "blank"
+    runs = env.get("/api/runs")[1]["runs"]
+    assert runs[0]["starting_design"] == "blank"
 
 
 def test_auto_naming_models_times_repeats(env):
@@ -336,7 +350,7 @@ def test_model_slug_is_capped(env):
 @pytest.mark.parametrize(
     "patch",
     [
-        {"mode": "weird"}, {"budget": 201}, {"budget": -1}, {"budget": 1.5}, {"max_turns": 0}, {"max_turns": 501},
+        {"mode": "weird"}, {"starting_design": "none"}, {"budget": 201}, {"budget": -1}, {"budget": 1.5}, {"max_turns": 0}, {"max_turns": 501},
         {"temperature": 2.5}, {"temperature": -0.1}, {"max_tokens": 255}, {"max_tokens": 70000},
         {"repeats": 0}, {"repeats": 21}, {"endpoint": None}, {"endpoint": "nope"}, {"name": "../evil"},
         {"name": "_hidden"}, {"models": "m"}, {"models": [1]}, {"allow_python": "yes"}, {"stream": 1},
@@ -398,6 +412,9 @@ def test_default_command_matches_contract(tmp_path):
     rj["params"].update(model=None, budget=None, allow_python=True, stream=True)
     cmd = default_command(tmp_path, rj)
     assert "--model" not in cmd and "--budget" not in cmd and "--no-python" not in cmd and "--no-stream" not in cmd
+    rj["params"]["starting_design"] = "blank"
+    cmd = default_command(tmp_path, rj)
+    assert cmd[cmd.index("--starting-design") + 1] == "blank"
 
 
 # ---------------------------------------------------------------------------
@@ -420,6 +437,25 @@ def test_post_guard(env):
     assert env.post("/api/runs", body, origin=ok_origin, ctype="application/json; charset=utf-8")[0] == 201
     assert env.post("/api/runs", {"endpoint": "local", "name": "g2"}, host=f"localhost:{env.port}",
                     origin=f"http://localhost:{env.port}")[0] == 201
+
+
+def test_wildcard_bind_accepts_lan_hosts(env):
+    env.start(host="0.0.0.0")
+    lan = f"192.168.1.50:{env.port}"
+    assert env.post("/api/runs", {"endpoint": "local", "name": "lan1"}, host=lan,
+                    origin=f"http://{lan}")[0] == 201
+    assert env.get("/api/runs", host=lan)[0] == 200
+    hostname = f"{socket.gethostname()}:{env.port}"
+    assert env.post("/api/runs", {"endpoint": "local", "name": "lan2"}, host=hostname,
+                    origin=f"http://{hostname}")[0] == 201
+    # Cross-origin and DNS-rebinding Host headers are still refused.
+    assert env.post("/api/runs", {"endpoint": "local", "name": "evil"}, host=lan,
+                    origin="http://evil.example")[0] == 403
+    evil = f"evil.example:{env.port}"
+    assert env.post("/api/runs", {"endpoint": "local", "name": "evil"}, host=evil,
+                    origin=f"http://{evil}")[0] == 403
+    assert env.get("/api/runs", host=evil)[0] == 403
+    assert not (env.runs / "evil").exists()
 
 
 # ---------------------------------------------------------------------------
@@ -857,3 +893,114 @@ def test_static_path_traversal_refused(env, path):
     st, body = env.get(path)
     assert st in (403, 404)
     assert b"_make_handler" not in (body if isinstance(body, bytes) else json.dumps(body).encode())
+
+
+# ---------------------------------------------------------------------------
+# model settings
+# ---------------------------------------------------------------------------
+
+def _params(env, rid):
+    return json.loads((env.runs / rid / "run.json").read_text())["params"]
+
+
+def test_create_run_with_model_configs(env):
+    env.start()
+    cfg_a = {"context_length": 49152, "kv_cache_dtype": "q4_0", "sampling": {"temperature": 1.0, "top_k": 20}}
+    st, body = env.post("/api/runs", {
+        "endpoint": "local", "models": ["org/A", "org/B", "org/C"], "temperature": 0.4,
+        "model_config": {"n_parallel": 1, "spec_draft_n_max": 3},  # draft tokens without a draft type: dropped
+        "model_configs": {"org/A": cfg_a, "org/C": {}},
+    })
+    assert st == 201
+    a, b, c = (_params(env, rid) for rid in body["run_ids"])
+    assert a["model_config"] == cfg_a and a["temperature"] == 1.0  # the model's own temperature wins
+    assert b["model_config"] == {"n_parallel": 1} and b["temperature"] == 0.4
+    assert "model_config" not in c and c["temperature"] == 0.4  # an empty per-model config means server default
+    state = env.get(f"/api/run/{body['run_ids'][0]}/state")[1]
+    assert state["meta"]["params"]["model_config"] == cfg_a
+
+
+@pytest.mark.parametrize(
+    "patch",
+    [
+        {"model_config": [1]}, {"model_config": {"kv_cache_dtype": "q3"}}, {"model_config": {"mystery": 1}},
+        {"model_configs": []}, {"model_configs": {"m": {"context_length": 0}}},
+        {"model_configs": {"other": {"context_length": 4096}}},  # not one of the run's models
+    ],
+)
+def test_create_run_model_config_validation_400(env, patch):
+    env.start()
+    st, resp = env.post("/api/runs", {"endpoint": "local", "models": ["m"], **patch})
+    assert st == 400 and "error" in resp
+    assert not env.runs.exists() or not [d for d in env.runs.iterdir() if d.is_dir()]
+
+
+def test_default_command_passes_model_config_by_file(tmp_path):
+    from gliderbench.mission_control.launcher import default_command
+
+    rj = {"params": {"base_url": "http://h/v1", "model": "m", "mode": "iterative", "budget": None, "max_turns": 9,
+                     "temperature": 0.5, "max_tokens": 600, "allow_python": True, "stream": True}}
+    assert "--model-config" not in default_command(tmp_path, rj)
+    rj["params"]["model_config"] = {"context_length": 4096}
+    cmd = default_command(tmp_path, rj)
+    assert cmd[cmd.index("--model-config") + 1] == str((tmp_path / "run.json").resolve())
+
+
+def test_model_config_validate_route(env):
+    env.start()
+    st, body = env.post("/api/model-config/validate", {"config": {
+        "llama_extra_args": "--rope-scaling yarn", "context_length": 8192.0, "gpu_layers": 4, "sampling": {"seed": 3},
+    }})
+    assert st == 200
+    assert body == {"config": {"context_length": 8192, "llama_extra_args": ["--rope-scaling", "yarn"], "sampling": {"seed": 3}}}
+    assert env.post("/api/model-config/validate", {"config": None})[1] == {"config": {}}
+    st, body = env.post("/api/model-config/validate", {"config": {"n_parallel": 0}})
+    assert st == 400 and "n_parallel" in body["error"]
+    assert env.post("/api/model-config/validate", [1])[0] == 400
+
+
+def test_model_presets_crud(env):
+    env.start()
+    assert env.get("/api/model-presets") == (200, {"presets": []})
+    st, saved = env.post("/api/model-presets", {"name": "  Fast   48K ", "config": {"context_length": 49152, "n_batch": ""}})
+    assert st == 200 and saved == {"name": "Fast 48K", "config": {"context_length": 49152}}
+    assert env.post("/api/model-presets", {"name": "Other", "config": {"sampling": {"top_p": 0.9}}})[0] == 200
+    # Same name in another case replaces it.
+    assert env.post("/api/model-presets", {"name": "fast 48k", "config": {"context_length": 32768}})[0] == 200
+    presets = env.get("/api/model-presets")[1]["presets"]
+    assert presets == [{"name": "fast 48k", "config": {"context_length": 32768}},
+                       {"name": "Other", "config": {"sampling": {"top_p": 0.9}}}]
+    assert json.loads((env.tmp / "model_presets.json").read_text())["presets"] == presets
+
+    for bad in ({"name": "", "config": {"context_length": 1}}, {"name": "x" * 81, "config": {"context_length": 1}},
+                {"name": "empty", "config": {}}, {"name": "bad", "config": {"kv_cache_dtype": "q3"}}, [1]):
+        assert env.post("/api/model-presets", bad)[0] == 400
+
+    assert env.req("DELETE", "/api/model-presets/fast%2048k")[0] == 200
+    assert env.req("DELETE", "/api/model-presets/fast%2048k")[0] == 404
+    assert [p["name"] for p in env.get("/api/model-presets")[1]["presets"]] == ["Other"]
+
+
+def test_model_settings_route_reads_unsloth_studio(env):
+    from stub_openai_server import MODEL_ID, StubServer
+
+    env.start()
+    env.post("/api/model-presets", {"name": "Mine", "config": {"n_parallel": 2}})
+    with StubServer(studio=True) as studio, StubServer() as plain:
+        env.add_endpoint("studio", studio.base_url, api_key="sk-secret-123")
+        env.add_endpoint("plain", plain.base_url)
+        st, body = env.post("/api/endpoints/model-settings", {"endpoint": "studio", "model": MODEL_ID})
+        assert st == 200 and "sk-secret-123" not in json.dumps(body)
+        assert body["presets"] == [{"name": "Mine", "config": {"n_parallel": 2}}]
+        assert "q4_0" in body["schema"]["kv_cache_dtypes"]
+        studio_cat = body["studio"]
+        assert studio_cat["supported"] is True and studio_cat["resolved_key"] == f"{MODEL_ID}:Q4_0"
+        assert [p["name"] for p in studio_cat["presets"]] == ["Stub 48K"]
+        assert {row["key"] for row in studio_cat["saved"]} == {f"{MODEL_ID}:Q4_0", "other/model-GGUF:Q8_0"}
+
+        st, body = env.post("/api/endpoints/model-settings", {"endpoint": "plain", "model": MODEL_ID})
+        assert st == 200 and body["studio"]["supported"] is False and body["studio"]["reason"] == "not_studio"
+        assert body["presets"] == [{"name": "Mine", "config": {"n_parallel": 2}}]  # still offered: sampling applies anywhere
+
+    assert env.post("/api/endpoints/model-settings", {"endpoint": "nope"})[0] == 404
+    assert env.post("/api/endpoints/model-settings", {"endpoint": "plain", "model": 3})[0] == 400

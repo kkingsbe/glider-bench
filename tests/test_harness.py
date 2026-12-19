@@ -28,10 +28,16 @@ def test_workspace_has_zero_eval_leakage(tmp_path: Path) -> None:
     """Provisioned iterative & one-shot workspaces and soarsim CLI text must have zero eval leakage."""
     runner = CliRunner()
 
-    for mode, budget in (("iterative", 20), ("one_shot", 0)):
-        ws_dir = tmp_path / f"ws_{mode}"
+    for mode, budget, starting in (
+        ("iterative", 20, "starter"),
+        ("one_shot", 0, "starter"),
+        ("iterative", 20, "blank"),
+    ):
+        ws_dir = tmp_path / f"ws_{mode}_{starting}"
         ledger_dir = tmp_path / "ledgers"
-        ws = provision_workspace(ws_dir, mode=mode, flight_budget=budget, ledger_dir=ledger_dir)
+        ws = provision_workspace(
+            ws_dir, mode=mode, flight_budget=budget, starting_design=starting, ledger_dir=ledger_dir
+        )
 
         # Ledger must be strictly outside workspace_dir
         assert not ws.ledger_path.is_relative_to(ws.workspace_dir)
@@ -47,9 +53,10 @@ def test_workspace_has_zero_eval_leakage(tmp_path: Path) -> None:
         assert help_res.exit_code == 0
         texts_to_check.append(help_res.output)
 
-        val_res = runner.invoke(soarsim_app, ["validate", str(ws.design_path)], env=ws.env_vars())
-        assert val_res.exit_code == 0, val_res.output
-        texts_to_check.append(val_res.output)
+        if ws.design_path.exists():
+            val_res = runner.invoke(soarsim_app, ["validate", str(ws.design_path)], env=ws.env_vars())
+            assert val_res.exit_code == 0, val_res.output
+            texts_to_check.append(val_res.output)
 
         for blob in texts_to_check:
             low = blob.lower()
@@ -244,6 +251,9 @@ def test_3d_html_replay_viewer_generates_valid_payload(tmp_path: Path) -> None:
     assert len(payload["frames"]) > 5
     assert len(payload["geometry"]["booms"]) >= 1
     assert len(payload["geometry"]["panels"]) >= 1
+    # The frames are the CG's path, so the viewer needs the CG to hang the mesh on it.
+    assert payload["geometry"]["cg_m"] == pytest.approx([float(c) for c in val_res.cg_m])
+    assert "gliderBody.position.set(-cgT[0], -cgT[1], -cgT[2])" in content
     assert payload["summary"]["landing_x"] == pytest.approx(sim_res.x_land_m, abs=1e-2)
 
 

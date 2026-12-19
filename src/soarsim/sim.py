@@ -201,7 +201,12 @@ def _build_geometry_mesh(model: StructuralModel) -> dict[str, Any]:
                     ],
                 }
             )
-    return {"booms": booms_out, "panels": panels_out}
+    # Telemetry positions are the CG's, so a viewer must draw this mesh about ``cg_m``.
+    return {
+        "booms": booms_out,
+        "panels": panels_out,
+        "cg_m": [float(v) for v in model.cg_m],
+    }
 
 
 def _collect_cascade_detachments(
