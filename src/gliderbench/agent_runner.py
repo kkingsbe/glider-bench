@@ -35,6 +35,13 @@ from gliderbench.config import (
     run_fingerprint,
     simulator_fingerprint,
 )
+from gliderbench.model_config import (
+    apply_model_config,
+    has_load_settings,
+    normalize_model_config,
+    sampling_payload,
+)
+from gliderbench.model_config import summarize as summarize_model_config
 from gliderbench.sandbox import (
     DENIAL_MARKER,
     resolve_backend,
@@ -62,7 +69,7 @@ You have access to tools in your local engineering workspace:
 - `run_python`: run short Python scripts inside the workspace (e.g., with `csv`, `json`, `math`, `numpy`) to analyze flight-logger `telemetry.csv` and `events.json` files or run hand calculations.
 
 Work methodically like a practicing aerodynamicist:
-1. Read `README.md` and `design.yaml` first to understand the exact schema, coordinate frame (FRD body frame, Z-up Earth frame), materials, and throw-speed curve.
+1. Read `README.md` and `DESIGN_SCHEMA.md` first to understand the exact schema, coordinate frame (FRD body frame, Z-up Earth frame), materials, and throw-speed curve. If `design.yaml` is present, inspect it; otherwise create it from the schema.
 2. Validate your geometry and mass/CG/inertia properties with `run_soarsim` (`validate`).
 3. If test flights are available, use them intentionally across multiple wind profiles (`calm`, `light_breeze`, `crosswind`, `gusty`), analyze the raw sensor data with `run_python`, diagnose pitch trim, lateral/dihedral stability, and structural stress ratios, and iterate.
 4. When your design is ready, run `run_soarsim` with `command="submit"` and `args=["design.yaml"]` to finalize your entry."""
@@ -88,14 +95,22 @@ def tool_schemas(*, allow_python: bool = True) -> list[dict[str, Any]]:
     return [t for t in TOOL_SCHEMAS if t["function"]["name"] != "run_python"]
 
 
-def prompt_fingerprint(*, allow_python: bool, task_prompt: str, readme_text: str, starter_text: str) -> str:
-    """Hash of everything the agent is told: system prompt, tool schemas, task prompt, README, starter."""
+def prompt_fingerprint(
+    *,
+    allow_python: bool,
+    task_prompt: str,
+    readme_text: str,
+    schema_text: str = "",
+    starter_text: str = "",
+) -> str:
+    """Hash of everything the agent is told: system prompt, tool schemas, task prompt, README, schema, starter."""
     h = hashlib.sha256()
     for part in (
         build_system_prompt(allow_python=allow_python),
         json.dumps(tool_schemas(allow_python=allow_python), sort_keys=True),
         task_prompt,
         readme_text,
+        schema_text,
         starter_text,
     ):
         h.update(part.replace("\r\n", "\n").encode("utf-8"))
@@ -228,20 +243,34 @@ def _normalize_base_url(base_url: str) -> str:
     return url
 
 
+# How long a write waits for other processes to let go of the file. Windows refuses to replace a
+# file that another process has open, and Mission Control (every instance watching the runs
+# directory) and virus scanners open transcript.json as soon as it changes. A required write
+# waits long enough to outlast them; a best-effort one (live state, rewritten constantly) does not.
+_WRITE_RETRY_S = 30.0
+_BEST_EFFORT_RETRY_S = 0.5
+
+
 def _atomic_write_json(path: Path, data: Any, *, best_effort: bool = False) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     payload = json.dumps(data, indent=2)
-    last_exc: Exception | None = None
-    for attempt in range(8):
+    deadline = time.monotonic() + (_BEST_EFFORT_RETRY_S if best_effort else _WRITE_RETRY_S)
+    written = False
+    delay = 0.015
+    while True:
         try:
-            tmp.write_text(payload, encoding="utf-8")
+            if not written:
+                tmp.write_text(payload, encoding="utf-8")
+                written = True
             tmp.replace(path)
             return
-        except PermissionError as exc:
-            last_exc = exc
-            time.sleep(0.015 * (attempt + 1))
-    if not best_effort and last_exc is not None:
-        raise last_exc
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                if best_effort:
+                    return
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.25)
 
 
 def _http_chat_completion_stream(
@@ -696,6 +725,7 @@ def run_openai_agent(
     split: SplitType = "val",
     noisy_sensors: bool = False,
     allowed_construction: str | None = None,
+    starting_design: str = "starter",
     max_turns: int = 100,
     temperature: float = 0.6,
     max_tokens: int = 4096,
@@ -704,14 +734,21 @@ def run_openai_agent(
     verbose: bool = True,
     python_sandbox: str = "auto",
     efficiency: bool = True,
+    model_config: dict[str, Any] | None = None,
 ) -> AgentRunResult:
     """Provision a sandboxed workspace, run an OpenAI-compatible agent, and score on held-out seeds.
 
     ``python_sandbox`` chooses where the agent's ``run_python`` code runs (``auto``, ``docker``
     or ``jail``; see ``gliderbench.sandbox``). ``efficiency`` adds held-out evaluations of the
-    designs the agent held after 1, 5, 10 and 20 test flights.
+    designs the agent held after 1, 5, 10 and 20 test flights. ``model_config`` says how the
+    model is loaded and sampled (see ``gliderbench.model_config``); ``None`` leaves both to the
+    server.
     """
     t_start = time.perf_counter()
+    model_config = normalize_model_config(model_config) if model_config is not None else None
+    sampling = (model_config or {}).get("sampling") or {}
+    if "temperature" in sampling:  # a model's own temperature wins over the run-wide one
+        temperature = float(sampling["temperature"])
     root_url = _normalize_base_url(base_url)
     run_root = Path(out_dir).resolve()
     run_root.mkdir(parents=True, exist_ok=True)
@@ -756,7 +793,9 @@ def run_openai_agent(
                 "split": split,
                 "noisy_sensors": noisy_sensors,
                 "construction_class": allowed_construction or "open",
+                "starting_design": starting_design,
                 "python_sandbox": python_sandbox,
+                "model_config": model_config,
             },
         }
     _atomic_write_json(run_json_path, run_meta)
@@ -778,9 +817,9 @@ def run_openai_agent(
     ) -> None:
         ws_cur = ctx["ws"]
         flights_used, submitted_now = 0, False
-        mode_cur, budget_cur = mode, None
+        mode_cur, budget_cur, starting_cur = mode, None, starting_design
         if ws_cur is not None:
-            mode_cur, budget_cur = ws_cur.mode, ws_cur.flight_budget
+            mode_cur, budget_cur, starting_cur = ws_cur.mode, ws_cur.flight_budget, ws_cur.starting_design
             try:
                 ledger_cur = _read_ledger(ws_cur)  # display only; decisions use the guarded read
                 flights_used = int(ledger_cur.get("flights_used", 0))
@@ -792,6 +831,7 @@ def run_openai_agent(
             "model": ctx["model"],
             "base_url": root_url,
             "mode": mode_cur,
+            "starting_design": starting_cur,
             "flight_budget": budget_cur,
             "flights_used": flights_used,
             "submitted": submitted_now,
@@ -903,6 +943,7 @@ def run_openai_agent(
             construction_class=allowed_construction,
             allow_python=allow_python,
             max_turns=max_turns,
+            starting_design=starting_design,
         )
         # Fails now, not after an hour of agent time, if the private test split is not available.
         eval_fp = evaluation_fingerprint(cfg.track, cfg.split)
@@ -911,6 +952,22 @@ def run_openai_agent(
         resolved_model = model or detect_loaded_model(root_url, api_key=api_key)
         ctx["model"] = resolved_model
         _check_stop()
+
+        if has_load_settings(model_config):
+            # Loads the model the way this run asks before the first turn, so every turn of the
+            # run is answered by the same configuration (not whatever happened to be loaded).
+            _write_live_state("loading_model", 0, status="starting")
+            if verbose:
+                print(f"[gliderbench] Loading {resolved_model} with: {summarize_model_config(model_config)}", flush=True)
+            load_info = apply_model_config(root_url, api_key, resolved_model, model_config or {})
+            if verbose:
+                ctx_len = load_info.get("context_length")
+                # Studio answers "already_loaded" when the model is up with exactly these settings.
+                what = "Model was already loaded this way" if load_info.get("status") == "already_loaded" else "Model loaded"
+                print(f"[gliderbench] {what}{f' (context {ctx_len})' if ctx_len else ''}", flush=True)
+                if load_info.get("memory_warning"):
+                    print(f"[gliderbench] Server warning: {load_info['memory_warning']}", flush=True)
+            _check_stop()
 
         ws_dir = run_root / "workspace"
         ledger_dir = run_root / "_ledger"
@@ -928,7 +985,10 @@ def run_openai_agent(
             allow_python=cfg.allow_python,
             task_prompt=ws.prompt_text.replace(str(ws.workspace_dir), "<workspace>"),
             readme_text=ws.readme_path.read_text(encoding="utf-8"),
-            starter_text=ws.design_path.read_text(encoding="utf-8"),
+            schema_text=ws.schema_path.read_text(encoding="utf-8"),
+            starter_text=(
+                ws.design_path.read_text(encoding="utf-8") if ws.design_path.exists() else ""
+            ),
         )
         fingerprints = {
             "run": run_fingerprint(
@@ -938,6 +998,7 @@ def run_openai_agent(
                 temperature=temperature,
                 max_tokens=max_tokens,
                 prompt_fingerprint=prompt_fp,
+                model_config=model_config,
             ),
             "simulator": simulator_fingerprint(),
             "evaluation": eval_fp,
@@ -975,6 +1036,7 @@ def run_openai_agent(
                 "tool_choice": "auto",
                 "temperature": temperature,
                 "max_tokens": max_tokens,
+                **sampling_payload(model_config),
             }
             _write_live_state("thinking", turn)
             if stream:
@@ -1155,16 +1217,22 @@ def run_openai_agent(
         stop_reason = "turn_limit" if turns_used >= max_turns and not submitted else "agent_stopped"
         submission = _resolve_submission(ws, guard, ledger, turns_used=turns_used, stop_reason=stop_reason)
         target_design = Path(submission["design_path"]) if submission.get("design_path") else ws.design_path
-        if verbose and submission["kind"] != "explicit":
+        if verbose and submission["kind"] == "recovered":
             print(
                 f"[gliderbench] No explicit submission ({submission['reason']}); scoring the design left in the "
                 "workspace as a recovery.",
                 flush=True,
             )
+        elif verbose and submission["kind"] == "none":
+            print(
+                f"[gliderbench] No explicit submission ({submission['reason']}) and no design.yaml was left; "
+                "scoring the empty entry as invalid.",
+                flush=True,
+            )
 
         eval_dir.mkdir(parents=True, exist_ok=True)
         _write_live_state("evaluating", turns_used)
-        if verbose:
+        if verbose and target_design.exists():
             print(f"[gliderbench] Running held-out evaluation ({cfg.track}/{cfg.split}) on {target_design}...", flush=True)
 
         from gliderbench.stats import attach_starter_comparison, efficiency_curve, starter_scorecard

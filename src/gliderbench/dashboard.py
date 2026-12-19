@@ -14,6 +14,7 @@ from pathlib import Path
 from typing import Any, Sequence
 
 from gliderbench.config import condition_key, condition_label, infer_conditions
+from gliderbench.ledger_paths import recorded_path
 from gliderbench.seeds import get_eval_seeds
 from gliderbench.stats import summarize_repeats
 from soarsim.ghost_race import generate_ghost_race_html
@@ -51,7 +52,7 @@ def _extract_learning_curve(run_dir: Path) -> tuple[list[dict[str, Any]], set[st
                 x_land = None
         if x_land is None:
             x_land = 0.0
-            out_p = Path(str(r.get("out_dir", "")))
+            out_p = recorded_path(r.get("out_dir", ""))
             if not out_p.is_absolute():
                 out_p = (ws_dir / out_p).resolve()
             csv_p = out_p / "telemetry.csv"

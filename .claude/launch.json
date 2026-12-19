@@ -52,6 +52,25 @@
         "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\home-design-loop\\src"
       },
       "port": 8781
+    },
+    {
+      "name": "mission-control-modelcfg",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./.pytest_tmp_claude/modelcfg/runs", "--port", "8794"],
+      "env": {"GLIDERBENCH_HOME": "./.pytest_tmp_claude/modelcfg/home"},
+      "port": 8794
+    },
+    {
+      "name": "stub-studio",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["tests/stub_openai_server.py", "--port", "8795", "--script", "fly", "--delay", "2", "--studio"],
+      "port": 8795
+    },
+    {
+      "name": "stub-plain",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["tests/stub_openai_server.py", "--port", "8796", "--script", "submit"],
+      "port": 8796
     }
   ]
 }

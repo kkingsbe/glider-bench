@@ -78,11 +78,14 @@ def _extract_from_structural_model(design_name: str, sm: Any) -> dict[str, Any]:
             }
         )
 
+    # Telemetry positions are the CG's, so a viewer must draw this mesh about ``cg_m``.
+    cg = getattr(sm, "cg_m", None)
     return {
         "name": design_name,
         "booms": booms_data,
         "panels": panels_data,
         "pods": pods_data,
+        "cg_m": [float(cg[0]), float(cg[1]), float(cg[2])] if cg is not None else None,
     }
 
 
@@ -230,7 +233,12 @@ def _extract_mesh_from_sim_or_design(design: Any, sim_result: Any) -> dict[str, 
 
     mesh = getattr(sim_result, "geometry_mesh", None) or getattr(sim_result, "mesh", None)
     if isinstance(mesh, dict) and mesh.get("booms") is not None and mesh.get("panels") is not None:
-        return {"name": design_name, "booms": mesh["booms"], "panels": mesh["panels"]}
+        return {
+            "name": design_name,
+            "booms": mesh["booms"],
+            "panels": mesh["panels"],
+            "cg_m": mesh.get("cg_m"),
+        }
 
     sm = getattr(sim_result, "structural_model", None)
     if sm is not None:
@@ -901,8 +909,15 @@ def _render_html_template(payload: dict[str, Any]) -> str:
       }}
 
       // Build glider 3D model
+      // gliderGroup follows the telemetry, which is the CG's path. The airframe hangs inside it,
+      // shifted so its CG (not its body-frame origin) sits on that path.
       gliderGroup = new THREE.Group();
       scene.add(gliderGroup);
+      const gliderBody = new THREE.Group();
+      const cgBody = Array.isArray(geom.cg_m) && geom.cg_m.length === 3 ? geom.cg_m : [0, 0, 0];
+      const cgT = b2t(...cgBody);
+      gliderBody.position.set(-cgT[0], -cgT[1], -cgT[2]);
+      gliderGroup.add(gliderBody);
 
       const matMap = {{
         balsa: new THREE.MeshStandardMaterial({{ color: 0xe6c38d, roughness: 0.65 }}),
@@ -920,7 +935,7 @@ def _render_html_template(payload: dict[str, Any]) -> str:
         const mesh = new THREE.Mesh(cylGeom, matMap[b.material] || matMap.carbon);
         mesh.position.copy(s).addScaledVector(diff, 0.5);
         mesh.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), diff.clone().normalize());
-        gliderGroup.add(mesh);
+        gliderBody.add(mesh);
       }}
 
       for (const p of geom.panels || []) {{
@@ -959,7 +974,7 @@ def _render_html_template(payload: dict[str, Any]) -> str:
           new THREE.LineBasicMaterial({{ color: 0x38bdf8 }})
         );
         mesh.add(edgeLine);
-        gliderGroup.add(mesh);
+        gliderBody.add(mesh);
         panelMeshes.push({{ mesh, mat: pMat, meta: p }});
       }}
 

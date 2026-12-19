@@ -3,7 +3,7 @@
 // (except on a stream `reset`), so anything the reader opened stays open.
 
 import { statusHTML, LIVE_STATUSES } from "./status.js";
-import { esc, fmtDuration, fmtMetres, fmtPercent, modelName, modeLabel } from "./format.js";
+import { esc, fmtDuration, fmtMetres, fmtPercent, modelConfigLines, modelConfigSummary, modelName, modeLabel, startingLabel } from "./format.js";
 import { createPlate } from "./plate3d.js";
 import { createProgression, createTelemetry, landingRuleSVG, windMarkSVG, breakMarkSVG } from "./charts.js";
 
@@ -255,6 +255,7 @@ export function mount(el, params, ctx) {
       function activity() {
         const m = R.meta;
         if (R.stopRequested) return "Stop requested. Finishing the current step.";
+        if (m.phase === "loading_model") return "Loading the model with this run's settings";
         if (m.status === "starting") return "Starting the worker";
         switch (m.phase) {
           case "thinking": return m.streaming_reasoning ? `Thinking · ${m.streaming_reasoning.length.toLocaleString()} characters so far` : "Thinking";
@@ -321,9 +322,10 @@ export function mount(el, params, ctx) {
         stripBuilt = true;
       }
 
-      // The who-line gives way whole, never as a stump, and always before the run id does. Decided from the header's own width:
-      // 3 = model, mode and endpoint; 2 = model and mode; 1 = model (it may end in an ellipsis while 9 characters or more of it show);
-      // 0 = none. A part that goes is visually hidden with .rd-sr, so it stays in the accessibility tree and the id's title carries the line.
+      // The who-line gives way whole, never as a stump, and always before the run id does. Decided from the header's own width,
+      // data-who = how many parts show, counting the model: the parts after it (.rd-wp) leave least needed first; 1 = the model alone
+      // (it may end in an ellipsis while 9 characters or more of it show); 0 = none. A part that goes is visually hidden with .rd-sr,
+      // so it stays in the accessibility tree, and the id's title carries the whole line.
       const barEl = $(".rd-bar"), backEl = $(".rd-back"), actionsBox = $(".rd-actions");
       const textW = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().width; };
       // Two hidden probes live in the bar (aria-hidden, visibility hidden): 9ch in the who-line's own type, and the widest reference figure a lead has shown in the fixtures.
@@ -334,9 +336,10 @@ export function mount(el, params, ctx) {
       function fitWho() {
         const model = whoEl.querySelector(".rd-model");
         if (!model) return;
-        const mode = whoEl.querySelector(".rd-mode"), ep = whoEl.querySelector(".rd-ep");
+        // the parts after the model, most needed first (data-keep), whatever their order on screen
+        const byKeep = [...whoEl.querySelectorAll(".rd-wp")].sort((a, b) => a.dataset.keep - b.dataset.keep);
         const bs = getComputedStyle(barEl);
-        let level = 3;
+        let level = byKeep.length + 1;
         if (bs.flexWrap === "nowrap") {
           // Natural widths come from text ranges, so nothing is shown or hidden to measure and a refit that changes nothing writes nothing.
           const gap = parseFloat(bs.columnGap) || 0;
@@ -354,16 +357,18 @@ export function mount(el, params, ctx) {
           // much meanwhile, so the first state is never wider than the settled one and parts can only be added when the fonts land.
           const k = document.fonts?.check('16px "Atkinson Hyperlegible Next"') && document.fonts?.check('16px "Atkinson Hyperlegible Mono"') ? 1 : 1.12;
           const avail = barEl.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) - used * k - nGaps * gap - 3;
-          const wm = textW(model) * k, wmode = mode ? textW(mode) * k : 0, wep = ep ? textW(ep) * k : 0;
+          const wm = textW(model) * k, widths = byKeep.map((p) => textW(p) * k);
           const min = probeMin.getBoundingClientRect().width;
-          level = wm + wmode + wep <= avail ? 3 : wm + wmode <= avail ? 2 : avail >= Math.min(wm, min) ? 1 : 0;
+          // keep as many parts as fit, the least needed going first; then the model alone, ellipsised down to its minimum; then nothing
+          let n = byKeep.length, total = wm + widths.reduce((a, b) => a + b, 0);
+          while (n > 0 && total > avail) total -= widths[--n];
+          level = total <= avail ? n + 1 : avail >= Math.min(wm, min) ? 1 : 0;
         }
         // While the page is still loading, a part that is on screen is never taken away by a transient measurement: the level only rises until settle().
         if (!settled && bs.flexWrap === "nowrap" && barEl.dataset.who != null && level < +barEl.dataset.who) level = +barEl.dataset.who;
         const lv = String(level);
         if (barEl.dataset.who !== lv) barEl.dataset.who = lv;
-        ep?.classList.toggle("rd-sr", level < 3);
-        mode?.classList.toggle("rd-sr", level < 2);
+        byKeep.forEach((p, i) => p.classList.toggle("rd-sr", level < i + 2));
         whoEl.classList.toggle("rd-sr", level < 1);
       }
       const fitRO = new ResizeObserver(() => { cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(fitWho); });
@@ -382,21 +387,30 @@ export function mount(el, params, ctx) {
         if (idEl.textContent !== idText) idEl.textContent = idText;
         statusEl.innerHTML = statusHTML(m.status);
         const modelText = modelName(m.model) || "model not detected";
-        const rest = [modeLabel(m.mode), m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || "")];
-        const whoSig = [modelText, ...rest].join("\u0001");
+        const mcfg = m.params && m.params.model_config;
+        const mcfgSum = modelConfigSummary(mcfg);
+        // The who-line after the model, in display order, each with how long it stays (keep: 0 stays longest). As the header runs out
+        // of room fitWho hides whole parts in this order: endpoint, model settings (also in the who-line's title), starting design, mode;
+        // the model goes after them and the id is the last to shorten.
+        const rest = [
+          mcfgSum ? ["rd-cfg", `settings ${mcfgSum}`, 2] : null,
+          ["rd-mode", modeLabel(m.mode), 0],
+          ["rd-start", startingLabel(m.starting_design), 1],
+          ["rd-ep", m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || ""), 3],
+        ].filter((p) => p && p[1]);
+        const whoSig = [modelText, ...rest.map((p) => p[1])].join("\u0001");
         if (whoSig !== whoSigLast) {
           whoSigLast = whoSig;
-          // Whole parts leave in this order as the header runs out of room (fitWho): endpoint, mode, then the model; the id is the last to shorten.
           whoEl.replaceChildren(
             h("span", { class: "rd-model", title: modelText, text: modelText }),
-            rest[0] ? h("span", { class: "rd-mode", text: ` · ${rest[0]}` }) : null,
-            rest[1] ? h("span", { class: "rd-ep", text: ` · ${rest[1]}` }) : null);
+            ...rest.map(([cls, text, keep]) => h("span", { class: `rd-wp ${cls}`, "data-keep": String(keep), text: ` · ${text}` })));
           fitNow = true;
         }
         // The full line stays on the id (a part that is hidden is also still in the accessibility tree, see fitWho).
-        const idTitle = `${idText}\n${[modelText, ...rest].filter(Boolean).join(" · ")}`;
+        const idTitle = `${idText}\n${[modelText, ...rest.map((p) => p[1])].join(" · ")}`;
         if (idEl.title !== idTitle) idEl.title = idTitle;
-        whoEl.title = m.base_url || "";
+        const whoTitle = [m.base_url || "", mcfgSum ? `Model settings\n${modelConfigLines(mcfg).join("\n")}` : ""].filter(Boolean).join("\n\n");
+        if (whoEl.title !== whoTitle) whoEl.title = whoTitle;
         const sc = R.scorecard && R.scorecard.valid ? R.scorecard.primary_score_m : null;
         const ref = R.paths && R.paths.reference && R.paths.reference.primary_score_m != null ? R.paths.reference : null;
         let best = null;

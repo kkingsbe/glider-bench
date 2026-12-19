@@ -17,6 +17,8 @@ Unlike static Q&A or pass/fail coding benchmarks, GliderBench offers **continuou
   - *Stage 1 (Static):* 1.5 m × 1.5 m envelope, structural connectivity graph (no floating wings), internal spar-inside-airfoil clearance, NeuralFoil `analysis_confidence` anti-OOD airfoil guard, exact parallel-axis mass/CG/$3 \times 3$ inertia tensor, static self-weight droop guard, and a biomechanically grounded human throw limit $v_{\max}(m) = \sqrt{48 / (0.12 + m)}$.
   - *Stage 2 (In-Flight Dynamic):* Vectorized tip-to-root spar & boom bending/shear stress + Euler-Bernoulli elastic tip deflection check every RK4 step; overloaded panels physically detach mid-flight and log to `events.json`.
 - **Hybrid 6-DoF Aerodynamics & Seeded 3D Wind:** AeroSandbox 3D VLM pre-pass + vectorized strip theory with cached $360^\circ$ NeuralFoil + Viterna-Corrigan polars, McCormick ground-effect modeling, power-law boundary-layer shear, coherent 3D Dryden/Fourier turbulence, and localized Mexican-hat thermal updrafts.
+- **Complete Agent-Facing Design Schema:** Every workspace includes a generated `DESIGN_SCHEMA.md` covering every used field, type, default, bound and cross-field rule, independent of whether a starting glider is provided.
+- **Two Starting Conditions:** `--starting-design starter` (default) seeds the starter `design.yaml`; `--starting-design blank` provides the schema and engineering brief but no `design.yaml`, so the glider is designed from scratch.
 - **Multi-Track Evaluation & Public/Private Splits:**
   - Budget tracks: `iterative` ($N=20$), `sample_efficient` ($N=5$), `one_shot` ($N=0$)
   - Environmental tracks: `standard` (20-seed public `val` + 30-seed private `test` held evaluator-side, not in this package), `thermal` (12 soaring seeds), `storm` (12 severe headwind seeds), plus optional `--noisy-sensors` hard mode (noisy MEMS IMU/baro/GPS/pitot, no direct $\alpha/\beta$)
@@ -63,13 +65,24 @@ gliderbench run-agent \
   --mode iterative \
   --budget 20 \
   --track standard \
+  --starting-design starter \
   --out ./agent_runs/my_model_run \
   --live-ui
+
+# Same conditions, but with no starter design.yaml (the schema is still provided)
+gliderbench run-agent \
+  --base-url "http://localhost:8888/v1" \
+  --mode iterative \
+  --budget 20 \
+  --starting-design blank \
+  --out ./agent_runs/my_model_blank_run
 ```
 
 ### Standalone Mission Control, Dashboard, Batch Sweep & 3D Ghost Race
 ```bash
-# Watch past and active runs live in your browser
+# Watch past and active runs live in your browser.
+# Mission Control binds all interfaces (0.0.0.0) by default, so it is reachable on the LAN
+# at http://<this-machine-ip>:8770/ (use --host 127.0.0.1 to keep it local-only).
 gliderbench ui --runs-dir ./agent_runs --port 8770
 
 # Build the interactive HTML leaderboard dashboard + 3D Ghost Race
@@ -82,12 +95,16 @@ gliderbench ghost-race examples/classic_balsa.yaml examples/canard.yaml examples
 gliderbench sweep examples/sweep_roster.yaml --out ./sweep_runs --resume
 ```
 
-### Docker (Reproducible Cross-Platform Execution)
+### Docker Compose (Mission Control + sandboxed runs)
 ```bash
-docker build -t gliderbench .
-docker run --rm gliderbench eval examples/classic_balsa.yaml --out /tmp/eval_out
-docker run --rm -p 8770:8770 -v "$PWD/agent_runs:/app/agent_runs" gliderbench ui --host 0.0.0.0 --port 8770
+cp .env.example .env      # optional: port, file owner, model server URL
+docker compose up -d      # pulls a release image, or builds this checkout if none is published
+# Mission Control: http://localhost:8770/  (runs, endpoints and presets are kept in ./data)
+
+# The CLI runs in the same image:
+docker compose run --rm app eval /app/examples/classic_balsa.yaml --out /data/eval_out
 ```
+The app starts each `run_python` sandbox as a sibling container through the mounted Docker socket (pulling or building the sandbox image on first start), so every run uses the `docker` sandbox. A model server on this machine is reachable as `http://host.docker.internal:<port>/v1`; on Linux it must listen on more than `127.0.0.1`.
 
 ---
 
@@ -99,7 +116,7 @@ The agent works through five tools. Its files stay in the workspace; `run_soarsi
 
 | `--python-sandbox` | What it is | Use it for |
 | :--- | :--- | :--- |
-| `docker` | Container with no network, a read-only root, only the workspace mounted; image has Python, numpy and PyYAML. Build once with `gliderbench sandbox build`. | Results you publish. This is the isolation boundary. |
+| `docker` | Container with no network, a read-only root, only the workspace mounted; image has Python, numpy and PyYAML. Build once with `gliderbench sandbox build` (the compose stack does this for you). | Results you publish. This is the isolation boundary. |
 | `jail` | Local interpreter in isolated mode, scrubbed environment, and an audit hook that refuses imports beyond the standard library, numpy and yaml, any file access outside the workspace, processes, and network. | Development. It stops every ordinary route and reports attempts, but a CPython audit hook is not proof against a deliberate interpreter exploit. |
 | `auto` (default) | `docker` if the image is built, otherwise `jail`. | |
 
@@ -111,7 +128,28 @@ The flight ledger, the record of every test flight (the exact `design.yaml`, tel
 
 ### Conditions and rankings
 
-`gliderbench.config.resolve_run_config` is the single place a mode, budget, track, split, sensor setting, construction class, tool set and turn limit are resolved. Contradictions are refused before anything runs (for example `one_shot` with a flight budget, or the `test` split on a track that has none). Those resolved conditions are saved with every run, and the dashboard builds one leaderboard per distinct set of conditions. Nothing is ranked across them.
+`gliderbench.config.resolve_run_config` is the single place a mode, budget, track, split, sensor setting, construction class, tool set, turn limit and starting design are resolved. Contradictions are refused before anything runs (for example `one_shot` with a flight budget, or the `test` split on a track that has none). Those resolved conditions are saved with every run, and the dashboard builds one leaderboard per distinct set of conditions. Nothing is ranked across them.
+
+### Design schema and starting design
+
+Every workspace gets `DESIGN_SCHEMA.md`, generated from the simulator's Pydantic design schema. It documents every field it uses, with types, defaults, bounds and cross-field rules; the agent is instructed to read it before writing or changing `design.yaml`.
+
+`starting_design` is independent of the flight-budget mode:
+
+- `starter` (default) — the workspace contains the working `starter_glider` design to inspect and improve.
+- `blank` — the workspace has no `design.yaml`; the agent creates the design from `DESIGN_SCHEMA.md`.
+
+The starting condition is part of `conditions` and of the run and prompt fingerprints, so blank and starter-conditioned runs get separate leaderboards and a sweep will not resume across them. Set it with `--starting-design` on `run-agent` or `provision`, `starting_design: blank` in a sweep roster, or the Starting design control in Mission Control. A blank run that ends without creating a design is scored as invalid (zero) with submission kind `none`; it is never silently treated as a recovered design.
+
+### Model settings
+
+A run can say how its model is loaded and sampled. The settings are the ones in the Run settings panel of Unsloth Studio: context length, LoRA adapter, KV cache dtype, GPU memory (default or manual layers), VRAM budget, vision, speculative decoding, parallel slots, batch and micro-batch size, tensor parallelism, reasoning budget and message, chat template, mmap/mlock, checkpoints, cache RAM, extra `llama-server` arguments, plus sampling (temperature, top-p, top-k, min-p, repetition and presence penalty, seed).
+
+- **Mission Control:** each model in the New run dialog has a Settings button. "Start from" lists presets saved in Mission Control and, on an Unsloth Studio endpoint, the settings Studio saved for that model, Studio's own presets, and the settings saved for other models. "Save as preset" keeps a config in `$GLIDERBENCH_HOME/model_presets.json`. Endpoints and their API keys are kept beside it in `endpoints.json`. `GLIDERBENCH_HOME` defaults to `.gliderbench/` in the directory `gliderbench ui` is started from (git-ignored here).
+- **CLI:** `gliderbench run-agent --model-config cfg.json` (the file is the config object; see `gliderbench/model_config.py` for the keys).
+- **Sweeps:** a `model_config:` mapping under `defaults` or one model in the roster.
+
+A config is sparse: a key that is absent is left to the server. With no load settings the run sends none and the server loads the model its own way (Unsloth Studio then uses the settings saved there). With any load setting the worker calls Studio's `POST /v1/load` before the first turn with exactly that config, and nothing is taken from Studio's saved settings; a refused load fails the run with the server's reason before any turn is taken. Load settings need an Unsloth Studio endpoint. Sampling settings are sent with every request and work on any OpenAI-compatible endpoint; a config's temperature overrides the run-wide one. The VRAM budget is a setting of the whole Studio server, and a run that sets it leaves it set. A non-empty config is recorded in `run.json` and is part of the run fingerprint, so a sweep will not resume across different model settings.
 
 ### Private test split
 
