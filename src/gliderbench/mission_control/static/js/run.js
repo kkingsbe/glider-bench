@@ -247,6 +247,8 @@ export function mount(el, params, ctx) {
       let errSig = "";
       let numsSig = "";
       let whoSigLast = "";
+      let fitNow = false, fitSig = null, settled = false;
+      function settle() { if (!settled) { settled = true; fitWho(); } }
       let stripBuilt = false;
       let actEl, stripActions;
 
@@ -319,22 +321,71 @@ export function mount(el, params, ctx) {
         stripBuilt = true;
       }
 
+      // The who-line gives way whole, never as a stump, and always before the run id does. Decided from the header's own width:
+      // 3 = model, mode and endpoint; 2 = model and mode; 1 = model (it may end in an ellipsis while 9 characters or more of it show);
+      // 0 = none. A part that goes is visually hidden with .rd-sr, so it stays in the accessibility tree and the id's title carries the line.
+      const barEl = $(".rd-bar"), backEl = $(".rd-back"), actionsBox = $(".rd-actions");
+      const textW = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().width; };
+      function fitWho() {
+        const model = whoEl.querySelector(".rd-model");
+        if (!model) return;
+        const mode = whoEl.querySelector(".rd-mode"), ep = whoEl.querySelector(".rd-ep");
+        const bs = getComputedStyle(barEl);
+        let level = 3;
+        if (bs.flexWrap === "nowrap") {
+          // measure with everything shown
+          whoEl.classList.remove("rd-sr"); mode?.classList.remove("rd-sr"); ep?.classList.remove("rd-sr");
+          barEl.dataset.who = "3";
+          const gap = parseFloat(bs.columnGap) || 0;
+          const items = [backEl, statusEl, numsEl, ...(getComputedStyle(actionsBox).display === "none" ? [] : [actionsBox])];
+          const nGaps = items.length + 1;   // between the id and who included
+          let used = Math.ceil(textW(idEl)) + (parseFloat(getComputedStyle(backEl).marginLeft) || 0);
+          for (const it of items) used += it.getBoundingClientRect().width;
+          const avail = barEl.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) - used - nGaps * gap - 3;
+          const wm = textW(model), wmode = mode ? textW(mode) : 0, wep = ep ? textW(ep) : 0;
+          const probe = h("span"); probe.style.cssText = "position:absolute;visibility:hidden;width:9ch";
+          whoEl.append(probe); const min = probe.getBoundingClientRect().width; probe.remove();
+          level = wm + wmode + wep <= avail ? 3 : wm + wmode <= avail ? 2 : avail >= Math.min(wm, min) ? 1 : 0;
+          // Until the web fonts are in and the reference score (which widens the numbers) has been asked for, every width is a guess:
+          // paint the narrow form and let the mode and endpoint appear, never the other way round.
+          if (level > 1 && (!settled || !(document.fonts?.check('16px "Atkinson Hyperlegible Next"') && document.fonts?.check('16px "Atkinson Hyperlegible Mono"')))) level = 1;
+        }
+        // the measuring pass above may have shown everything: always put the chosen level back
+        barEl.dataset.who = String(level);
+        ep?.classList.toggle("rd-sr", level < 3);
+        mode?.classList.toggle("rd-sr", level < 2);
+        whoEl.classList.toggle("rd-sr", level < 1);
+      }
+      const fitRO = new ResizeObserver(() => { cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(fitWho); });
+      let fitRaf = 0;
+      for (const el of [barEl, numsEl, statusEl, backEl, idEl]) fitRO.observe(el);
+      // web fonts change every width: measure again once they are in
+      let fitDead = false;
+      const refit = () => { if (fitDead) return; cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(fitWho); };
+      document.fonts?.ready.then(refit);
+      document.fonts?.addEventListener?.("loadingdone", refit);
+      onCleanup(() => { fitDead = true; fitRO.disconnect(); cancelAnimationFrame(fitRaf); document.fonts?.removeEventListener?.("loadingdone", refit); });
+
       function update() {
         const m = R.meta;
-        idEl.textContent = m.run_id || runId;
-        idEl.title = m.run_id || runId;
+        const idText = m.run_id || runId;
+        if (idEl.textContent !== idText) idEl.textContent = idText;
         statusEl.innerHTML = statusHTML(m.status);
         const modelText = modelName(m.model) || "model not detected";
         const rest = [modeLabel(m.mode), m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || "")];
         const whoSig = [modelText, ...rest].join("\u0001");
         if (whoSig !== whoSigLast) {
           whoSigLast = whoSig;
-          // model first and last to shrink; the endpoint gives way before it
+          // Whole parts leave in this order as the header runs out of room (fitWho): endpoint, mode, then the model; the id is the last to shorten.
           whoEl.replaceChildren(
             h("span", { class: "rd-model", title: modelText, text: modelText }),
             rest[0] ? h("span", { class: "rd-mode", text: ` · ${rest[0]}` }) : null,
             rest[1] ? h("span", { class: "rd-ep", text: ` · ${rest[1]}` }) : null);
+          fitNow = true;
         }
+        // The full line stays on the id (a part that is hidden is also still in the accessibility tree, see fitWho).
+        const idTitle = `${idText}\n${[modelText, ...rest].filter(Boolean).join(" · ")}`;
+        if (idEl.title !== idTitle) idEl.title = idTitle;
         whoEl.title = m.base_url || "";
         const sc = R.scorecard && R.scorecard.valid ? R.scorecard.primary_score_m : null;
         const ref = R.paths && R.paths.reference && R.paths.reference.primary_score_m != null ? R.paths.reference : null;
@@ -345,7 +396,7 @@ export function mount(el, params, ctx) {
           numsSig = sig;
           let lead = "";
           if (sc != null) {
-            lead = `<dl class="rd-lead"><dt>Primary score</dt><dd class="rd-fig">${fmtMetres(sc)}<span> m</span></dd>${ref ? `<dd class="rd-ref">${ref.name ? esc(ref.name) + " " : ""}${fmtMetres(ref.primary_score_m)} m</dd>` : ""}</dl>`;
+            lead = `<dl class="rd-lead"><dt>Primary score</dt><dd class="rd-fig">${fmtMetres(sc)}<span> m</span></dd>${ref ? `<dd class="rd-ref"><span class="rd-sr">, versus </span><span aria-hidden="true">vs </span>${ref.name ? esc(ref.name) + " " : ""}${fmtMetres(ref.primary_score_m)} m</dd>` : ""}</dl>`;
           } else if (best) {
             lead = `<dl class="rd-lead prov"><dt>Best test flight</dt><dd class="rd-fig">${best.x_land_m.toFixed(1)}<span> m</span></dd><dd class="rd-ref">#${best.index} ${esc(String(best.wind).replace(/_/g, " "))}</dd></dl>`;
           }
@@ -356,6 +407,8 @@ export function mount(el, params, ctx) {
               <div><dt>Elapsed</dt><dd class="rd-elapsed">${fmtDuration(elapsedNow())}</dd></div>
             </dl>${lead}`;
         }
+        // first paint and any change of the who-line or the numbers: decide what fits now, not a frame later
+        if (fitNow || sig !== fitSig) { fitNow = false; fitSig = sig; fitWho(); }
         // live strip
         const live = isLive();
         stripEl.hidden = !live;
@@ -396,7 +449,7 @@ export function mount(el, params, ctx) {
         const d = numsEl.querySelector(".rd-elapsed");
         if (d) d.textContent = fmtDuration(elapsedNow());
       }
-      return { update, tick, finalElapsed, statusText: () => statusEl.textContent.trim() };
+      return { update, tick, finalElapsed, settle, statusText: () => statusEl.textContent.trim() };
     })();
 
     // ------------------------------------------------------------ trace
@@ -951,7 +1004,7 @@ export function mount(el, params, ctx) {
           ["Roll / pitch / yaw", `${f.roll_deg.toFixed(0)}° / ${f.pitch_deg.toFixed(0)}° / ${f.yaw_deg.toFixed(0)}°`],
           ["Load / stress", `${f.load_factor_g.toFixed(2)} g / ${(f.peak_stress_ratio * 100).toFixed(0)}%`, stress],
           // Flights logged before airframes were recorded can only be shown with the current design.
-          ["Airframe", rep.airframe_source === "flight_record" ? "as flown" : "current design (not recorded for this flight)", rep.airframe_source === "flight_record" ? "" : "note"],
+          ["Airframe", rep.airframe_source === "flight_record" ? "as flown" : "current design\n(not recorded for this flight)", rep.airframe_source === "flight_record" ? "" : "note"],
           ...(rep.termination && rep.termination !== "ground_contact" ? [["Ended", String(rep.termination).replace(/_/g, " "), "brk"]] : []),
         ];
       } else if (view === "exposure") {
@@ -1260,6 +1313,7 @@ export function mount(el, params, ctx) {
         if (plate && !disposed) plate.update({ flights: R.flights });
       } finally {
         pathsBusy = false;
+        if (!disposed) header.settle();
         if (pathsAgain && !disposed) { pathsAgain = false; refreshPaths(); }
       }
     }
