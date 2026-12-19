@@ -28,16 +28,16 @@
 .rd-back { display: inline-flex; align-items: center; gap: 6px; height: var(--ctl-h); padding: 0 var(--s2) 0 6px; margin-left: -6px;
   color: var(--ink-2); text-decoration: none; border-radius: var(--r); font-weight: 500; }
 .rd-back:hover { color: var(--ink); background: var(--raised); }
-/* A short id takes only its own width. The who-line shrinks far more readily (flex-shrink 1000 against 1), so it gives up its room first and the id truncates only after that. */
-.rd-id { margin: 0; flex: 0 1 auto; min-width: 0; max-width: 34ch; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
+/* The run id is the page's primary key and the last thing in the header to shorten: it keeps its own width while the who-line (see fitWho in run.js) gives up whole parts, and truncates only once none of the who-line is left (data-who="0"). */
+.rd-id { margin: 0; flex: 0 0 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
   font: 500 var(--fs-m)/var(--lh) var(--font-mono); }
+.rd-bar[data-who="0"] .rd-id { flex-shrink: 1; }
 .rd-status { flex: none; }
-/* who: the model leads; the endpoint is the first thing to give way */
+/* who: the endpoint is the first thing to give way, then the mode, then the model (whole parts, chosen in fitWho); the model alone may end in an ellipsis */
 .rd-who { display: flex; flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: pre; }
 .rd-who > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .rd-model { flex: 0 1 auto; min-width: 8ch; }
-.rd-mode { flex: none; }
-.rd-ep { flex: 0 100 auto; }
+.rd-mode, .rd-ep { flex: none; }   /* a shown mode or endpoint is whole, never ellipsised: fitWho hides it instead */
 /* numbers: the primary score leads on the right; turn, flights and elapsed are one quiet group */
 .rd-nums { display: flex; align-items: flex-end; gap: var(--s4); margin: 0 0 0 auto; flex: none; }
 .rd-nums dl { margin: 0; }
@@ -253,7 +253,7 @@
 .rd-hud-row { display: flex; justify-content: space-between; align-items: baseline; gap: var(--s2); min-height: 16px; }
 .rd-hud-row dt { color: var(--ink-2); white-space: nowrap; }
 .rd-hud-row dd { margin: 0; max-width: 26ch; font: 400 var(--fs-xs)/16px var(--font-mono); text-align: right; display: inline-flex; align-items: center; gap: 5px; justify-content: flex-end; }
-.rd-hud-row dd.note { color: var(--ink-2); font-family: var(--font-ui); text-wrap: balance; }
+.rd-hud-row dd.note { color: var(--ink-2); font-family: var(--font-ui); max-width: none; white-space: pre-line; }   /* the value carries its own line break, at the parenthesis */
 .rd-hud-err { margin-top: 4px; padding-top: 4px; border-top: 1px solid var(--line); color: var(--break-text); }
 .rd-hud[data-compact="1"] .rd-hud-row:not(.core) { display: none; }
 .rd-hud[data-compact="1"] .rd-hud-err { display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; line-clamp: 2; overflow: hidden; }
@@ -470,6 +470,7 @@ table.data.rd-sc-table th.n { font-family: var(--font-ui); }
 .rd-dock-bar .tabs > * { white-space: nowrap; }
 @media (max-width: 760px) {
   .rd-bar { flex-wrap: wrap; }
+  .rd-id { flex-shrink: 1; max-width: 34ch; }
   .rd-nums { flex-wrap: wrap; row-gap: var(--s2); }
 }
 /* The viewport bar adapts to the right column's own width (it also depends on the 980px single-column switch).
@@ -528,6 +529,9 @@ table.data.rd-sc-table th.n { font-family: var(--font-ui); }
   .rd-strip .pulse, .rd-livebox .pulse, .rd-badge .pulse { background: CanvasText; }
   .rd-livebox { border-color: Highlight; }
   .rd-livebox .rd-turn-head { border-bottom-color: Highlight; }
+  /* viewport and dock tabs: the selected tab is Highlight (text and its 2px rule); the others lose the rule that forced colours would otherwise paint on every tab */
+  .rd .tabs [role="tab"] { border-bottom-color: Canvas; }
+  .rd .tabs [role="tab"][aria-selected="true"] { color: Highlight; border-bottom-color: Highlight; }
   /* splitter grip */
   .rd-split::after { background: CanvasText; }
   .rd-split:hover::after, .rd-split.dragging::after, .rd-split:focus-visible::after { background: Highlight; }
