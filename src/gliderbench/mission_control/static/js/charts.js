@@ -98,8 +98,7 @@ export function createProgression(host, { onSelect } = {}) {
     const gutter = lines.length > 0 && w - 58 - gutterW >= 520;
     const pad = { l: 58, r: gutter ? gutterW : 22, t: 30, b: 24 };
     const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
-    const budgetRaw = data.budget != null ? data.budget : host.dataset.budget;
-    const budget = Number(budgetRaw) > 0 ? Math.floor(Number(budgetRaw)) : 0;
+    const budget = Number(data.budget) > 0 ? Math.floor(Number(data.budget)) : 0;
     const ys = flights.map((f) => f.x_land_m);
     if (score != null) ys.push(score);
     if (reference != null) ys.push(reference);
