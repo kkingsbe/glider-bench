@@ -1,5 +1,6 @@
 # syntax=docker/dockerfile:1
-FROM python:3.11-slim AS base
+# GliderBench: Mission Control and the CLI. See compose.yaml for how it is meant to run.
+FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
@@ -7,21 +8,34 @@ ENV PYTHONDONTWRITEBYTECODE=1 \
     OMP_NUM_THREADS=1 \
     OPENBLAS_NUM_THREADS=1 \
     MKL_NUM_THREADS=1 \
-    UV_SYSTEM_PYTHON=1
+    UV_PROJECT_ENVIRONMENT=/opt/venv \
+    UV_PYTHON_DOWNLOADS=never \
+    UV_LINK_MODE=copy \
+    UV_COMPILE_BYTECODE=1 \
+    PATH=/opt/venv/bin:$PATH
+
+# uv installs exactly what uv.lock pins; the Docker CLI starts the run_python sandbox
+# containers through the host's socket.
+COPY --from=ghcr.io/astral-sh/uv:0.11 /uv /usr/local/bin/uv
+COPY --from=docker:28-cli /usr/local/bin/docker /usr/local/bin/docker
 
 WORKDIR /app
-
-# Install uv for deterministic lockfile-pinned installs
-COPY --from=ghcr.io/astral-sh/uv:0.6 /uv /usr/local/bin/uv
-
-COPY pyproject.toml uv.lock README.md ./
+COPY pyproject.toml uv.lock ./
+RUN uv sync --frozen --no-dev --no-install-project
+COPY README.md ./
 COPY src ./src
 COPY examples ./examples
+RUN uv sync --frozen --no-dev --no-editable
 
-RUN uv pip install --no-cache -e .
+COPY docker/entrypoint.sh /usr/local/bin/gliderbench-entrypoint
+RUN chmod 0755 /usr/local/bin/gliderbench-entrypoint
 
+# Everything a run writes lives under /data: runs, endpoint profiles and presets, private seeds.
+ENV GLIDERBENCH_HOME=/data/home \
+    GLIDERBENCH_EVALUATOR_DIR=/data/evaluator
+WORKDIR /data
 EXPOSE 8770
 
-# Default entrypoint runs the GliderBench outer CLI
-ENTRYPOINT ["gliderbench"]
-CMD ["--help"]
+# Starts as root only to hand /data and the Docker socket to the unprivileged user (PUID/PGID).
+ENTRYPOINT ["gliderbench-entrypoint"]
+CMD ["ui", "--runs-dir", "/data/runs", "--host", "0.0.0.0", "--port", "8770"]

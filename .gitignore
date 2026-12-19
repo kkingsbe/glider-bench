@@ -8,6 +8,10 @@ __pycache__/
 dist/
 build/
 
+# Docker compose: settings and everything the app writes
+.env
+data/
+
 # Local runs, replays & generated dashboards
 .gliderbench/
 agent_runs/

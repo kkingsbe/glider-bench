@@ -22,34 +22,41 @@ Two backends keep it out:
 
 ``auto`` picks ``docker`` when the image is present and ``jail`` otherwise.
 
+When GliderBench itself runs in a container (the compose stack), ``docker`` starts the sandbox
+as a sibling container through the host's Docker socket. The workspace is then mounted by its
+path on the host, which is read from this container's own mounts.
+
 Every refusal prints a line starting with ``DENIAL_MARKER`` on stderr; the runner counts them
 so a run that tried to reach outside its workspace says so in its summary.
 """
 
 from __future__ import annotations
 
+import json
 import os
+import re
 import shutil
 import subprocess
 import sys
 import uuid
 from dataclasses import dataclass
 from functools import lru_cache
-from pathlib import Path
+from importlib import resources
+from pathlib import Path, PurePosixPath
 
-DOCKER_IMAGE = "gliderbench-analysis:1"
+# GLIDERBENCH_SANDBOX_IMAGE names a published image (the compose stack sets it); without it the
+# image is the one `gliderbench sandbox build` makes locally.
+SANDBOX_IMAGE_ENV = "GLIDERBENCH_SANDBOX_IMAGE"
+LOCAL_IMAGE = "gliderbench-analysis:1"
+DOCKER_IMAGE = os.environ.get(SANDBOX_IMAGE_ENV) or LOCAL_IMAGE
+# "container_prefix=host_prefix", several separated by ";": where a path in this container is on the
+# Docker host. Only needed when the mounts cannot be read from `docker inspect`.
+PATH_MAP_ENV = "GLIDERBENCH_SANDBOX_PATH_MAP"
 DENIAL_MARKER = "[sandbox] denied"
 ALLOWED_THIRD_PARTY = ("numpy", "yaml", "_yaml")
 DEFAULT_TIMEOUT_S = 20.0
 
-# Kept in step with analysis/Dockerfile. No COPY, so it builds from stdin without a context.
-DOCKERFILE = """FROM python:3.14-slim
-RUN python -m pip install --no-cache-dir numpy==2.4.6 PyYAML==6.0.5
-ENV OPENBLAS_NUM_THREADS=1 PYTHONDONTWRITEBYTECODE=1
-WORKDIR /work
-USER 65534:65534
-ENTRYPOINT ["python", "-I", "-B", "-c"]
-"""
+DOCKERFILE = resources.files("gliderbench").joinpath("sandbox.Dockerfile").read_text(encoding="utf-8")
 
 _TIME_LIMIT_MARKER = "[sandbox] time limit reached"
 _TIME_LIMIT_EXIT = 124
@@ -305,16 +312,41 @@ def build_docker_image(image: str = DOCKER_IMAGE) -> None:
     docker_image_available.cache_clear()
 
 
+def ensure_docker_image(image: str = DOCKER_IMAGE) -> str:
+    """Make the sandbox image present: keep it, else pull it, else build it.
+
+    Returns "present", "pulled" or "built". A local-only name such as the default one is never
+    on a registry, so its pull simply fails and it is built.
+    """
+    if docker_image_available(image):
+        return "present"
+    if shutil.which("docker") is None:
+        raise SandboxUnavailable("Docker is not installed or not on PATH.")
+    pulled = _run_quiet(["docker", "pull", "--quiet", image], timeout=900.0)
+    docker_image_available.cache_clear()
+    if pulled is not None and pulled.returncode == 0 and docker_image_available(image):
+        return "pulled"
+    build_docker_image(image)
+    return "built"
+
+
 def resolve_backend(requested: str = "auto") -> str:
     """Turn 'auto' into a concrete backend and check that an explicit one can run."""
     if requested == "auto":
-        return "docker" if docker_image_available() else "jail"
+        if not docker_image_available():
+            return "jail"
+        try:
+            _host_mounts()
+        except SandboxUnavailable:
+            return "jail"
+        return "docker"
     if requested == "docker":
         if not docker_image_available():
             raise SandboxUnavailable(
                 f"Python sandbox 'docker' was requested but the image {DOCKER_IMAGE} is not available. "
-                "Run `gliderbench sandbox build`, or use --python-sandbox jail."
+                "Run `gliderbench sandbox ensure` (pulls or builds it), or use --python-sandbox jail."
             )
+        _host_mounts()  # in a container: fail now, before the run, if sandbox mounts cannot be mapped
         return "docker"
     if requested == "jail":
         return "jail"
@@ -369,6 +401,89 @@ def _run_jail(code: str, workspace: Path, timeout: float) -> PythonResult:
     return PythonResult(proc.returncode, proc.stdout or "", proc.stderr or "", "jail")
 
 
+_CONTAINER_ID_RE = re.compile(r"/(?:docker/)?containers/([0-9a-f]{64})/")
+
+
+def _own_container_id() -> str | None:
+    """This process's container id, or None when it does not run in a Docker container."""
+    if not Path("/.dockerenv").exists():
+        return None
+    try:
+        # /etc/hostname and friends are bind-mounted from the container's own directory on the host.
+        match = _CONTAINER_ID_RE.search(Path("/proc/self/mountinfo").read_text(encoding="utf-8", errors="replace"))
+    except OSError:
+        match = None
+    return match.group(1) if match else (os.environ.get("HOSTNAME") or None)
+
+
+def _parse_path_map(spec: str) -> tuple[tuple[str, str], ...]:
+    pairs = []
+    for item in spec.split(";"):
+        inside, sep, outside = item.partition("=")
+        if sep and inside.strip() and outside.strip():
+            pairs.append((inside.strip().rstrip("/") or "/", outside.strip()))
+    return tuple(pairs)
+
+
+@lru_cache(maxsize=1)
+def _host_mounts() -> tuple[tuple[str, str], ...]:
+    """(path in this container, the same directory as the Docker daemon names it), longest first.
+
+    Empty outside a container. Inside one, a sibling container started through the host's
+    socket must be given host paths: a bind mount of /data/runs/... would otherwise name a
+    directory on the host that has nothing to do with this container's /data.
+    """
+    spec = os.environ.get(PATH_MAP_ENV)
+    if spec:
+        pairs = _parse_path_map(spec)
+    else:
+        cid = _own_container_id()
+        if cid is None:
+            return ()
+        proc = _run_quiet(["docker", "inspect", "--format", "{{json .Mounts}}", cid], timeout=15.0)
+        if proc is None or proc.returncode != 0:
+            raise SandboxUnavailable(
+                "GliderBench runs in a container but cannot read its own mounts with `docker inspect` "
+                f"(is the Docker socket mounted?). Set {PATH_MAP_ENV}=/data=<host path of the data folder>."
+            )
+        mounts = json.loads(proc.stdout or "null") or []
+        pairs = tuple(
+            (m["Destination"].rstrip("/") or "/", m["Source"])
+            for m in mounts
+            if m.get("Type") in ("bind", "volume") and m.get("Source") and m.get("Destination")
+        )
+    return tuple(sorted(pairs, key=lambda p: len(p[0]), reverse=True))
+
+
+def _host_path(path: Path) -> str | None:
+    """Where `path` (inside this container) is on the Docker host; None when it is not on a mount."""
+    posix = PurePosixPath(path.as_posix())
+    for inside, outside in _host_mounts():
+        try:
+            rest = posix.relative_to(inside)
+        except ValueError:
+            continue
+        if rest == PurePosixPath("."):
+            return outside
+        windows = bool(re.match(r"^[A-Za-z]:[\\/]", outside)) or "\\" in outside
+        joiner = "\\" if windows else "/"
+        return outside.rstrip("\\/") + joiner + joiner.join(rest.parts)
+    return None
+
+
+def _workspace_mount_args(workspace: Path) -> list[str]:
+    if not _host_mounts():
+        return ["-v", f"{workspace}:/work"]
+    source = _host_path(workspace)
+    if source is None:
+        raise SandboxUnavailable(
+            f"The workspace {workspace} is not on a mounted volume, so a sandbox container cannot see it. "
+            "Keep runs under the data folder mounted into this container."
+        )
+    # --mount, not -v: a host path such as C:\Users\... contains a colon.
+    return ["--mount", f"type=bind,source={source},target=/work"]
+
+
 def _run_docker(code: str, workspace: Path, timeout: float, image: str) -> PythonResult:
     name = f"gb-analysis-{uuid.uuid4().hex[:12]}"
     cmd = [
@@ -377,7 +492,7 @@ def _run_docker(code: str, workspace: Path, timeout: float, image: str) -> Pytho
         "--read-only", "--tmpfs", "/tmp:rw,size=64m",
         "--memory", "1g", "--cpus", "1", "--pids-limit", "128",
         "--cap-drop", "ALL", "--security-opt", "no-new-privileges",
-        "-v", f"{workspace}:/work", "-w", "/work",
+        *_workspace_mount_args(workspace), "-w", "/work",
         "-e", "OPENBLAS_NUM_THREADS=1", "-e", "HOME=/tmp",
     ]
     if hasattr(os, "getuid"):
