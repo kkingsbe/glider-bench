@@ -58,6 +58,21 @@ function niceStep(span, target = 5) {
   return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * mag;
 }
 
+/**
+ * niceStep, then coarsened until neighbouring ticks are at least minPx apart on screen
+ * (px = length of the axis in pixels, span = the data range it shows). Only ever coarsens:
+ * where the old step already clears minPx the result is the old step.
+ */
+function stepForPx(span, target, px, minPx) {
+  let s = niceStep(span, target);
+  for (let guard = 0; guard < 8 && (s * px) / span < minPx; guard++) {
+    const mag = Math.pow(10, Math.floor(Math.log10(s * 1.0001)));
+    const m = Math.round(s / mag);
+    s = (m < 2 ? 2 : m < 5 ? 5 : 10) * mag;
+  }
+  return s;
+}
+
 // ---------------------------------------------------------------- progression chart (SVG)
 
 /**
@@ -266,14 +281,16 @@ export function createProgression(host, { onSelect } = {}) {
 /**
  * The 20 held-out landings on one 0..max metre rule, the way the runs table draws them:
  * bone tick per seed, red for a break, a triangle for the primary score, dashed line for the reference.
+ * compact: the same drawing with shorter ticks and marker (use height 44), for a narrow summary band.
  */
-export function landingRuleSVG(seeds, { score = null, reference = null, referenceName = "", width = 640, height = 58 } = {}) {
+export function landingRuleSVG(seeds, { score = null, reference = null, referenceName = "", width = 640, height = 58, compact = false } = {}) {
   const vals = seeds.map((s) => s.x_land_m);
   const max = Math.max(50, Math.ceil(Math.max(...vals, score || 0, reference || 0) / 5) * 5);
   const min = Math.min(0, Math.floor(Math.min(...vals) / 5) * 5);
   const padL = 14, padR = 14;
   const sx = (v) => padL + ((v - min) / (max - min)) * (width - padL - padR);
-  const base = 34;
+  const base = compact ? 24 : 34;
+  const tickH = compact ? 11 : 16, capY = compact ? 17 : 22, triTip = compact ? 14 : 18, triH = compact ? 8 : 9, lblY = compact ? 16 : 17;
   const breaks = seeds.filter((s) => s.structural_failure).length;
   const o = [];
   o.push(`<svg class="lr-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Held-out landings from ${min} to ${max} metres${breaks ? `. Break rate ${Math.round((breaks / seeds.length) * 100)}%` : ""}">`);
@@ -283,20 +300,20 @@ export function landingRuleSVG(seeds, { score = null, reference = null, referenc
   }
   o.push(`<line class="pg-zero" x1="${padL}" y1="${base}" x2="${width - padR}" y2="${base}"/>`);
   for (let v = Math.ceil(min / 10) * 10; v <= max; v += 10) {
-    o.push(`<text class="pg-tick" x="${sx(v).toFixed(1)}" y="${base + 17}" text-anchor="middle">${v}${v === max ? " m" : ""}</text>`);
+    o.push(`<text class="pg-tick" x="${sx(v).toFixed(1)}" y="${base + lblY}" text-anchor="middle">${v}${v === max ? " m" : ""}</text>`);
   }
   if (reference != null) {
     o.push(`<line class="pg-ref" x1="${sx(reference).toFixed(1)}" y1="2" x2="${sx(reference).toFixed(1)}" y2="${base}"/>`);
   }
   for (const s of seeds) {
     const x = sx(s.x_land_m).toFixed(1);
-    o.push(`<line class="${s.structural_failure ? "lr-tick brk" : "lr-tick"}" x1="${x}" y1="${base - 16}" x2="${x}" y2="${base - 1}"><title>${esc(s.name)} ${s.x_land_m.toFixed(2)} m${s.structural_failure ? ", break" : ""}</title></line>`);
+    o.push(`<line class="${s.structural_failure ? "lr-tick brk" : "lr-tick"}" x1="${x}" y1="${base - tickH}" x2="${x}" y2="${base - 1}"><title>${esc(s.name)} ${s.x_land_m.toFixed(2)} m${s.structural_failure ? ", break" : ""}</title></line>`);
     // a break is also told by a cross cap on its tick, so it does not rest on red alone
-    if (s.structural_failure) o.push(`<path class="lr-cap" d="M${(sx(s.x_land_m) - 2.5).toFixed(1)},${base - 22}l5,5m0,-5l-5,5"/>`);
+    if (s.structural_failure) o.push(`<path class="lr-cap" d="M${(sx(s.x_land_m) - 2.5).toFixed(1)},${base - capY}l5,5m0,-5l-5,5"/>`);
   }
   if (score != null) {
     const x = sx(score);
-    o.push(`<path class="lr-score" d="M${x.toFixed(1)},${base - 18}l-5,-9h10z"><title>Primary score ${score.toFixed(2)} m</title></path>`);
+    o.push(`<path class="lr-score" d="M${x.toFixed(1)},${base - triTip}l-5,-${triH}h10z"><title>Primary score ${score.toFixed(2)} m</title></path>`);
   }
   o.push(`</svg>`);
   return o.join("");
@@ -322,13 +339,16 @@ function cssVar(name, fallback) {
  */
 export function createTelemetry(host, { onSeek } = {}) {
   host.classList.add("tele");
+  const grid = document.createElement("div");   // the plots' own grid: the host is the scroll container and the size container
+  grid.className = "tele-grid";
+  host.appendChild(grid);
   const boxes = PLOTS.map((p) => {
     const box = document.createElement("div");
     box.className = "tele-box";
     const ser = (x, cls) => `<span class="tele-ser"><i class="sw ${cls}"></i><span class="tele-l">${esc(x.label)}</span><span class="tele-v num"></span><span class="tele-u dim">${esc(x.unit)}</span></span>`;
     box.innerHTML = `<div class="tele-head">${ser(p.a, "a")}${p.b ? ser(p.b, "b") : ""}</div>
       <div class="tele-plot"><canvas class="tele-base"></canvas><canvas class="tele-cursor"></canvas></div>`;
-    host.appendChild(box);
+    grid.appendChild(box);
     return { p, box, base: box.querySelector(".tele-base"), cur: box.querySelector(".tele-cursor"), vals: box.querySelectorAll(".tele-v"), plot: box.querySelector(".tele-plot"), geom: null };
   });
   const empty = document.createElement("div");
@@ -365,6 +385,8 @@ export function createTelemetry(host, { onSeek } = {}) {
     return [lo - padv, hi + padv];
   }
 
+  const fourAcross = () => getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length === 4;   // set by the container query in run.css
+
   function drawBase(b) {
     const { ctx, w, h } = fit(b.base, b.plot);
     fit(b.cur, b.plot);
@@ -375,36 +397,45 @@ export function createTelemetry(host, { onSeek } = {}) {
     const line = cssVar("--line", "#2e2a25"), brk = cssVar("--break", "#e5484d");
     const mono = cssVar("--font-mono", "monospace");
     const t0 = Number(frames[0].t) || 0, t1 = Number(frames[frames.length - 1].t) || 1;
-    const px0 = pad.l, px1 = w - (b.p.b ? pad.r : 6), py0 = pad.t, py1 = h - pad.b;
-    const sx = (t) => px0 + ((t - t0) / Math.max(1e-6, t1 - t0)) * (px1 - px0);
+    const py0 = pad.t, py1 = h - pad.b;
     const ra = range(b.p.a.key);
     const rb = b.p.b ? range(b.p.b.key) : null;
+    ctx.font = `11px ${mono}`;
+    const lab = (v) => (Math.abs(v) < 1e-9 ? "0" : String(+v.toFixed(2)));
+    const ticksOf = (r) => { const st = stepForPx(r[1] - r[0], 3, py1 - py0, 14); const o = []; for (let v = Math.ceil(r[0] / st) * st; v <= r[1]; v += st) o.push(v); return o; };   // labels never closer than 14px centre to centre
+    const tka = ticksOf(ra), tkb = rb ? ticksOf(rb) : [];
+    // axis gutters: 38px each side, except in the four-across layout where the plots are narrow and each gutter is sized to its widest label
+    let gl = pad.l, gr = rb ? pad.r : 6;
+    if (fourAcross()) {
+      const wid = (a) => a.reduce((m, v) => Math.max(m, ctx.measureText(lab(v)).width), 0);
+      gl = Math.ceil(wid(tka)) + 6;
+      gr = Math.max(rb ? Math.ceil(wid(tkb)) + 6 : 6, Math.ceil(ctx.measureText(`${Math.floor(t1)} s`).width / 2) + 2);   // room for the last time label and its unit
+    }
+    const px0 = gl, px1 = w - gr;
+    const sx = (t) => px0 + ((t - t0) / Math.max(1e-6, t1 - t0)) * (px1 - px0);
     const sya = (v) => py1 - ((v - ra[0]) / (ra[1] - ra[0])) * (py1 - py0);
     const syb = rb ? (v) => py1 - ((v - rb[0]) / (rb[1] - rb[0])) * (py1 - py0) : null;
 
-    ctx.font = `11px ${mono}`;
     ctx.lineWidth = 1;
     // grid and left ticks (series a)
-    const step = niceStep(ra[1] - ra[0], 3);
     ctx.textAlign = "right"; ctx.textBaseline = "middle";
-    for (let v = Math.ceil(ra[0] / step) * step; v <= ra[1]; v += step) {
+    for (const v of tka) {
       const y = Math.round(sya(v)) + 0.5;
       ctx.strokeStyle = line;
       ctx.beginPath(); ctx.moveTo(px0, y); ctx.lineTo(px1, y); ctx.stroke();
       ctx.fillStyle = ink2;
-      ctx.fillText(Math.abs(v) < 1e-9 ? "0" : String(+v.toFixed(2)), px0 - 5, y);
+      ctx.fillText(lab(v), px0 - 5, y);
     }
     if (rb) {
-      const stepb = niceStep(rb[1] - rb[0], 3);
       ctx.textAlign = "left";
-      for (let v = Math.ceil(rb[0] / stepb) * stepb; v <= rb[1]; v += stepb) {
+      for (const v of tkb) {
         ctx.fillStyle = ink3;
-        ctx.fillText(Math.abs(v) < 1e-9 ? "0" : String(+v.toFixed(2)), px1 + 5, Math.round(syb(v)) + 0.5);
+        ctx.fillText(lab(v), px1 + 5, Math.round(syb(v)) + 0.5);
       }
     }
     // time axis
     ctx.textAlign = "center"; ctx.textBaseline = "top";
-    const ts = niceStep(t1 - t0, Math.max(2, Math.floor((px1 - px0) / 70)));
+    const ts = stepForPx(t1 - t0, Math.max(2, Math.floor((px1 - px0) / 70)), px1 - px0, 28);
     ctx.fillStyle = ink2;
     for (let t = Math.ceil(t0 / ts) * ts; t <= t1 + 1e-6; t += ts) {
       const x = Math.round(sx(t)) + 0.5;
