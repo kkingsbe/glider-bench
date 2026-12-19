@@ -81,7 +81,7 @@ function copyButton(getText, label = "Copy") {
 }
 
 /** Roving-tabindex tablist. items: [{id, label, count?}] */
-function makeTablist(host, items, { label, onSelect, panelId }) {
+function makeTablist(host, items, { label, onSelect, panelId, idPrefix, onMark }) {
   host.setAttribute("role", "tablist");
   host.setAttribute("aria-label", label);
   const btns = new Map();
@@ -93,11 +93,12 @@ function makeTablist(host, items, { label, onSelect, panelId }) {
       b.setAttribute("aria-selected", on ? "true" : "false");
       b.tabIndex = on ? 0 : -1;
     }
+    if (onMark) onMark(id, btns.get(id));
     if (focus) btns.get(id).focus();
     if (!silent) onSelect(id);
   }
   for (const it of items) {
-    const b = h("button", { type: "button", role: "tab", "aria-selected": "false", tabindex: "-1", "aria-controls": panelId ? panelId(it.id) : null, onclick: () => select(it.id) }, it.label);
+    const b = h("button", { type: "button", role: "tab", "aria-selected": "false", tabindex: "-1", "aria-controls": panelId ? panelId(it.id) : null, id: idPrefix ? `${idPrefix}-${it.id}` : null, onclick: () => select(it.id) }, it.label);
     btns.set(it.id, b);
     host.append(b);
   }
@@ -186,6 +187,9 @@ export function mount(el, params, ctx) {
 
     root.replaceChildren();
     root.innerHTML = `
+      <nav class="rd-skip" aria-label="Skip links">
+        <a href="#" data-skip="trace">Skip to trace</a><a href="#" data-skip="view">Skip to 3D view</a><a href="#" data-skip="charts">Skip to charts</a>
+      </nav>
       <header class="rd-head">
         <div class="rd-bar">
           <a class="rd-back" href="#/" aria-label="Back to runs">${ICONS.back}<span>Runs</span></a>
@@ -213,7 +217,7 @@ export function mount(el, params, ctx) {
         <section class="rd-viz" aria-label="Viewport and charts">
           <div class="rd-view">
             <div class="rd-vbar"><div class="tabs rd-vtabs"></div><div class="rd-vtools"><div class="rd-vctl"></div><button type="button" class="btn small quiet rd-tool rd-expand" aria-pressed="false"></button></div></div>
-            <div class="rd-stage">
+            <div class="rd-stage" role="tabpanel">
               <div class="rd-plate"></div>
               <div class="rd-hud" aria-live="off"></div>
               <div class="rd-stage-note" hidden></div>
@@ -224,13 +228,14 @@ export function mount(el, params, ctx) {
           <div class="rd-split" role="separator" aria-orientation="horizontal" aria-label="Resize the 3D view against the charts" tabindex="0"></div>
           <div class="rd-dock">
             <div class="rd-dock-bar"><div class="tabs rd-dtabs"></div></div>
-            <div class="rd-panel" id="rd-p-progression" role="tabpanel"></div>
-            <div class="rd-panel" id="rd-p-telemetry" role="tabpanel" hidden></div>
-            <div class="rd-panel rd-scroll" id="rd-p-scorecard" role="tabpanel" hidden></div>
-            <div class="rd-panel rd-scroll" id="rd-p-yaml" role="tabpanel" hidden></div>
+            <div class="rd-panel" id="rd-p-progression" role="tabpanel" aria-labelledby="rd-tab-d-progression"></div>
+            <div class="rd-panel" id="rd-p-telemetry" role="tabpanel" aria-labelledby="rd-tab-d-telemetry" tabindex="0" hidden></div>
+            <div class="rd-panel rd-scroll" id="rd-p-scorecard" role="tabpanel" aria-labelledby="rd-tab-d-scorecard" hidden></div>
+            <div class="rd-panel rd-scroll" id="rd-p-yaml" role="tabpanel" aria-labelledby="rd-tab-d-yaml" hidden></div>
           </div>
         </section>
-      </div>`;
+      </div>
+      <div class="rd-sr rd-announce" role="status" aria-live="polite"></div>`;
     const $ = (sel) => root.querySelector(sel);
 
     // ------------------------------------------------------------ header
@@ -391,7 +396,7 @@ export function mount(el, params, ctx) {
         const d = numsEl.querySelector(".rd-elapsed");
         if (d) d.textContent = fmtDuration(elapsedNow());
       }
-      return { update, tick, finalElapsed };
+      return { update, tick, finalElapsed, statusText: () => statusEl.textContent.trim() };
     })();
 
     // ------------------------------------------------------------ trace
@@ -728,7 +733,8 @@ export function mount(el, params, ctx) {
 
     // ------------------------------------------------------------ viewport + plate
     const vtabs = makeTablist($(".rd-vtabs"), [{ id: "model", label: "Model" }, { id: "replay", label: "Replay" }, { id: "exposure", label: "Long exposure" }],
-      { label: "Viewport mode", onSelect: (id) => chooseView(id), panelId: () => "rd-stage" });
+      { label: "Viewport mode", onSelect: (id) => chooseView(id), panelId: () => "rd-stage", idPrefix: "rd-tab-v",
+        onMark: (id, b) => $(".rd-stage").setAttribute("aria-labelledby", b.id) });
     $(".rd-stage").id = "rd-stage";
     vtabs.select("model", false, true);
 
@@ -990,7 +996,7 @@ export function mount(el, params, ctx) {
     const dock = (() => {
       const host = $(".rd-dtabs");
       const tabs = makeTablist(host, [{ id: "progression", label: "Flight progression" }, { id: "telemetry", label: "Flight telemetry" }, { id: "scorecard", label: "Scorecard" }, { id: "yaml", label: "design.yaml" }],
-        { label: "Dock", panelId: (id) => `rd-p-${id}`, onSelect: (id) => {
+        { label: "Dock", panelId: (id) => `rd-p-${id}`, idPrefix: "rd-tab-d", onSelect: (id) => {
           // If the four tabs ever outgrow the bar they scroll; the chosen one is kept in view.
           const b = tabs.button(id);
           if (b && host.scrollWidth > host.clientWidth + 1) {
@@ -1128,6 +1134,7 @@ export function mount(el, params, ctx) {
       R.flights = part.flights || R.flights;
       R.scorecard = part.scorecard !== undefined ? part.scorecard : R.scorecard;
       R.evalReplays = part.eval_replays || R.evalReplays;
+      if (!scoreAnnounced && scoreWords()) { scoreAnnounced = true; announce(scoreWords()); }
       const sig = JSON.stringify(R.flights.map((f) => [f.index, f.x_land_m, f.structural_failure, f.wind]));
       const changed = sig !== flightsSig;
       flightsSig = sig;
@@ -1155,6 +1162,12 @@ export function mount(el, params, ctx) {
       paintHud();
       paintStageNote();
     }
+    // One polite live region. It speaks only when the status changes after first paint, and once when
+    // the scorecard arrives; never turn-by-turn activity or elapsed time.
+    const announceEl = $(".rd-announce");
+    const announce = (text) => { if (!disposed && text) announceEl.textContent = text; };
+    const scoreWords = () => (R.scorecard && R.scorecard.valid && R.scorecard.primary_score_m != null ? `Primary score ${fmtMetres(R.scorecard.primary_score_m)} m.` : "");
+    let scoreAnnounced = !!scoreWords();
     let lastStatus = R.meta.status;
     function applyMeta(meta) {
       R.meta = meta;
@@ -1164,6 +1177,9 @@ export function mount(el, params, ctx) {
       trace.updateLive();
       if (lastStatus !== meta.status) {
         lastStatus = meta.status;
+        const lead = scoreWords();
+        if (lead) scoreAnnounced = true;
+        announce(`${header.statusText()}.${lead ? " " + lead : ""}`);
         trace.refreshPending();
         trace.updateNote();
         header.finalElapsed();
@@ -1280,7 +1296,14 @@ export function mount(el, params, ctx) {
         btn.setAttribute("aria-label", on ? "Restore" : "Expand");
         btn.title = on ? "Show the trace and charts again (F or Esc)" : "Give the whole page to the 3D view (F)";
       };
-      const toggle = (force) => { work.classList.toggle("is-expanded", force); paintExpand(); requestAnimationFrame(apply); };
+      const toggle = (force) => {
+        work.classList.toggle("is-expanded", force);
+        paintExpand();
+        // The trace and dock are hidden while expanded: if focus was inside them it would fall to <body>.
+        const a = document.activeElement;
+        if (a && a !== document.body && a !== btn && a.getClientRects().length === 0) btn.focus();
+        requestAnimationFrame(apply);
+      };
       btn.addEventListener("click", () => toggle());
       const onKey = (e) => {
         if (e.defaultPrevented || e.ctrlKey || e.metaKey || e.altKey) return;
@@ -1300,6 +1323,18 @@ export function mount(el, params, ctx) {
     $(".rd-stage").addEventListener("keydown", (e) => {
       if (e.key === " " && plate && vtabs.current() !== "model" && e.target.tagName === "CANVAS") { e.preventDefault(); plate.toggle(); }
     });
+
+    // skip links: move focus with preventDefault so the hash router never sees them
+    for (const a of root.querySelectorAll(".rd-skip a")) {
+      a.setAttribute("href", location.hash || "#/");
+      a.addEventListener("click", (e) => {
+        e.preventDefault();
+        const to = a.dataset.skip;
+        const target = to === "trace" ? $(".rd-feed") : to === "view" ? vtabs.button(vtabs.current()) : dock.tabs.button(dock.tabs.current());
+        target.focus();
+        if (document.activeElement !== target) $(".rd-expand").focus();   // expanded view hides the trace and charts
+      });
+    }
 
     // ------------------------------------------------------------ stream
     const connEl = $(".rd-conn");
