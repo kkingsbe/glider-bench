@@ -58,6 +58,21 @@ function niceStep(span, target = 5) {
   return (n < 1.5 ? 1 : n < 3.5 ? 2 : n < 7.5 ? 5 : 10) * mag;
 }
 
+/**
+ * niceStep, then coarsened until neighbouring ticks are at least minPx apart on screen
+ * (px = length of the axis in pixels, span = the data range it shows). Only ever coarsens:
+ * where the old step already clears minPx the result is the old step.
+ */
+function stepForPx(span, target, px, minPx) {
+  let s = niceStep(span, target);
+  for (let guard = 0; guard < 8 && (s * px) / span < minPx; guard++) {
+    const mag = Math.pow(10, Math.floor(Math.log10(s * 1.0001)));
+    const m = Math.round(s / mag);
+    s = (m < 2 ? 2 : m < 5 ? 5 : 10) * mag;
+  }
+  return s;
+}
+
 // ---------------------------------------------------------------- progression chart (SVG)
 
 /**
@@ -71,12 +86,21 @@ export function createProgression(host, { onSelect } = {}) {
   svg.setAttribute("role", "group");
   svg.setAttribute("aria-label", "Landing distance of each test flight");
   host.appendChild(svg);
-  let data = { flights: [], score: null, reference: null, selected: null };
+  let data = { flights: [], score: null, reference: null, selected: null, budget: null };
   let w = 0, h = 0;
   let disposed = false;
+  let rove = null;   // flight index of the one Tab stop; null = follow the selection (else the first flight)
 
   function draw() {
     if (disposed) return;
+    // the chart is redrawn as a whole: keep keyboard focus on the same flight across it
+    const ae = document.activeElement;
+    const focusedI = ae && svg.contains(ae) && ae.dataset ? ae.dataset.i : undefined;
+    const refocus = () => {
+      if (focusedI === undefined) return;
+      const el = svg.querySelector(`.pg-hit[data-i="${focusedI}"]`);
+      if (el) el.focus({ preventScroll: true });
+    };
     w = Math.max(240, host.clientWidth);
     h = Math.max(150, host.clientHeight);
     svg.setAttribute("viewBox", `0 0 ${w} ${h}`);
@@ -87,8 +111,37 @@ export function createProgression(host, { onSelect } = {}) {
       svg.innerHTML = `<text class="pg-empty" x="${w / 2}" y="${h / 2}" text-anchor="middle">No test flights yet. Each landing is drawn here as it happens.</text>`;
       return;
     }
-    const pad = { l: 58, r: 22, t: 30, b: 24 };
+    // reference / held-out mean lines, highest first. Labels live in a right-hand gutter when the
+    // plot stays wide enough, otherwise above their line at the left end.
+    const lines = [];
+    if (reference != null) lines.push({ v: reference, cls: "pg-ref", a: String(data.referenceName || "reference"), b: `${data.referenceName ? "reference " : ""}${reference.toFixed(2)} m`, one: `reference ${data.referenceName || ""} ${reference.toFixed(2)} m`.replace(/\s+/g, " ") });
+    if (score != null) lines.push({ v: score, cls: "pg-mean", a: "held-out mean", b: `${score.toFixed(2)} m`, one: `held-out mean ${score.toFixed(2)} m` });
+    lines.sort((a, b) => b.v - a.v);
+    const CH = 6.6; // mono 11px advance
+    const gutterW = lines.length ? Math.ceil(Math.max(...lines.map((l) => Math.max(l.a.length, l.b.length))) * CH) + 16 : 0;
+    const gutter = lines.length > 0 && w - 58 - gutterW >= 520;
+    // Narrow plot (no gutter): the two line labels leave the plot and go in the legend row, right-aligned, each after a 14px sample of its own line.
+    // Full names first; if the wind legend would touch them the reference drops its name ("ref 29.33 m"); if even that does not fit, the wind legend takes a second row.
+    const winds = [...new Set(flights.map((f) => f.wind))];
+    const hasBreak = flights.some((f) => f.structural_failure);
+    const windLegendW = winds.reduce((a, wd) => a + 22 + String(wd).length * CH, 0) + (hasBreak ? 16 + 5 * CH : 0);
+    let keyEntries = [], keyW = 0, wrapWind = false;
+    if (!gutter && lines.length) {
+      const refLine = lines.find((l) => l.cls === "pg-ref"), meanLine = lines.find((l) => l.cls === "pg-mean");
+      const build = (shortRef) => [
+        refLine && { cls: refLine.cls, text: `${shortRef ? "ref" : (data.referenceName || "reference")} ${refLine.v.toFixed(2)} m` },
+        meanLine && { cls: meanLine.cls, text: `held-out mean ${meanLine.v.toFixed(2)} m` },
+      ].filter(Boolean);
+      const widthOf = (es) => es.reduce((a, e) => a + 14 + 5 + e.text.length * CH, 0) + Math.max(0, es.length - 1) * 14;
+      const room = w - 22 - (58 + windLegendW + 16);
+      keyEntries = build(false);
+      if (widthOf(keyEntries) > room) keyEntries = build(true);
+      if (widthOf(keyEntries) > room) { wrapWind = true; keyEntries = build(false); }   // the wind legend takes row 2; row 1 is the key's alone, with the full name
+      keyW = widthOf(keyEntries);
+    }
+    const pad = { l: 58, r: gutter ? gutterW : 22, t: wrapWind ? 46 : 30, b: 24 };
     const pw = w - pad.l - pad.r, ph = h - pad.t - pad.b;
+    const budget = Number(data.budget) > 0 ? Math.floor(Number(data.budget)) : 0;
     const ys = flights.map((f) => f.x_land_m);
     if (score != null) ys.push(score);
     if (reference != null) ys.push(reference);
@@ -99,24 +152,34 @@ export function createProgression(host, { onSelect } = {}) {
     yMin = Math.floor(yMin / step) * step;
     const sy = (v) => pad.t + ph - ((v - yMin) / (yMax - yMin)) * ph;
     const n = flights.length;
-    const slot = pw / Math.max(n, 1);
+    const slots = budget ? Math.max(budget, n) : n;
+    const slot = pw / Math.max(slots, 1);
     const sx = (i) => pad.l + slot * (i + 0.5);
 
     const out = [];
     // legend: wind shapes present, then break
-    const winds = [...new Set(flights.map((f) => f.wind))];
+    const wy = wrapWind ? 28 : 12;   // centre line of the wind legend row (a second row only when the narrow key cannot share the first)
     let lx = pad.l;
     out.push(`<g class="pg-legend">`);
     for (const wd of winds) {
-      out.push(`<g fill="currentColor">${windMarkInner(wd, lx + 5, 12, 3.6)}</g><text x="${lx + 14}" y="16">${esc(String(wd).replace(/_/g, " "))}</text>`);
+      out.push(`<g fill="currentColor">${windMarkInner(wd, lx + 5, wy, 3.6)}</g><text x="${lx + 14}" y="${wy + 4}">${esc(String(wd).replace(/_/g, " "))}</text>`);
       lx += 22 + String(wd).length * 6.6;
     }
-    if (flights.some((f) => f.structural_failure)) {
-      out.push(`<circle class="pg-ring" cx="${lx + 5}" cy="12" r="5.5"/><text x="${lx + 16}" y="16" class="brk">break</text>`);
+    if (hasBreak) {
+      out.push(`<circle class="pg-ring" cx="${lx + 5}" cy="${wy}" r="5.5"/><text x="${lx + 16}" y="${wy + 4}" class="brk">break</text>`);
     }
     out.push(`</g>`);
+    // narrow key: sample + label per line, right-aligned in the first legend row
+    let kx = w - pad.r - keyW;
+    for (const e of keyEntries) {
+      out.push(`<line class="${e.cls}" x1="${kx.toFixed(1)}" y1="12" x2="${(kx + 14).toFixed(1)}" y2="12"/><text class="pg-line-label ${e.cls}-t" x="${(kx + 19).toFixed(1)}" y="16">${esc(e.text)}</text>`);
+      kx += 14 + 5 + e.text.length * CH + 14;
+    }
     const selF = flights.findIndex((f) => f.index === selected);
-    if (selF >= 0) out.push(`<rect class="pg-selband" x="${(sx(selF) - slot / 2).toFixed(1)}" y="${pad.t - 4}" width="${slot.toFixed(1)}" height="${ph + 8}"/>`);
+    if (selF >= 0) {
+      const bw = Math.min(slot, 40);
+      out.push(`<rect class="pg-selband" x="${(sx(selF) - bw / 2).toFixed(1)}" y="${pad.t - 4}" width="${bw.toFixed(1)}" height="${ph + 8}"/>`);
+    }
 
     // metre rule on the left: alternating blocks every `step` metres
     const ruleX = pad.l - 12;
@@ -130,25 +193,49 @@ export function createProgression(host, { onSelect } = {}) {
       out.push(`<line class="${Math.abs(v) < 1e-9 ? "pg-zero" : "pg-grid"}" x1="${pad.l - 4}" y1="${y.toFixed(1)}" x2="${w - pad.r}" y2="${y.toFixed(1)}"/>`);
       out.push(`<text class="pg-tick" x="${ruleX - 5}" y="${(y + 4).toFixed(1)}" text-anchor="end">${v}${v === Math.ceil(yMin / step) * step ? "" : ""}</text>`);
     }
-    out.push(`<text class="pg-unit" x="${ruleX - 5}" y="${pad.t - 6}" text-anchor="end">m</text>`);
+    // unit sits above the axis, in the legend row, clear of the top tick
+    out.push(`<text class="pg-unit" x="${ruleX - 5}" y="15" text-anchor="end">m</text>`);
 
-    // reference and 20-seed mean
-    const lines = [];
-    if (reference != null) lines.push({ v: reference, cls: "pg-ref", label: `reference ${data.referenceName || ""} ${reference.toFixed(2)} m`.replace(/\s+/g, " ") });
-    if (score != null) lines.push({ v: score, cls: "pg-mean", label: `20-seed mean ${score.toFixed(2)} m` });
-    lines.sort((a, b) => b.v - a.v);
-    let lastY = -99;
-    for (const ln of lines) {
-      const y = sy(ln.v);
-      out.push(`<line class="${ln.cls}" x1="${pad.l - 4}" y1="${y.toFixed(1)}" x2="${w - pad.r}" y2="${y.toFixed(1)}"/>`);
-      let ty = y - 5;
-      if (Math.abs(ty - lastY) < 13) ty = y + 14;
-      lastY = ty;
-      out.push(`<text class="pg-line-label ${ln.cls}-t" x="${w - pad.r - 2}" y="${ty.toFixed(1)}" text-anchor="end">${esc(ln.label)}</text>`);
+    // reference and held-out mean
+    const plotR = w - pad.r;
+
+    const ly = lines.map((ln) => sy(ln.v));
+    if (gutter) {
+      // two-line labels in the gutter, each aligned to its own line; nudged apart with a leader
+      const BLOCK = 32, lo = pad.t + 8, hi = pad.t + ph - 8;
+      const py = ly.map((y) => Math.min(hi, Math.max(lo, y)));
+      if (py.length === 2 && py[1] - py[0] < BLOCK) {
+        const mid = (py[0] + py[1]) / 2;
+        py[0] = mid - BLOCK / 2; py[1] = mid + BLOCK / 2;
+        if (py[0] < lo) { py[0] = lo; py[1] = lo + BLOCK; }
+        if (py[1] > hi) { py[1] = hi; py[0] = hi - BLOCK; }
+      }
+      lines.forEach((ln, k) => {
+        const y = ly[k];
+        out.push(`<line class="${ln.cls}" x1="${pad.l - 4}" y1="${y.toFixed(1)}" x2="${plotR}" y2="${y.toFixed(1)}"/>`);
+        if (Math.abs(py[k] - y) > 2) out.push(`<path class="pg-grid" style="stroke:var(--ink-3)" d="M${plotR},${y.toFixed(1)}L${plotR + 6},${py[k].toFixed(1)}"/>`);
+        out.push(`<text class="pg-line-label ${ln.cls}-t" x="${plotR + 9}" y="${(py[k] - 3).toFixed(1)}">${esc(ln.a)}</text>`);
+        out.push(`<text class="pg-line-label ${ln.cls}-t" x="${plotR + 9}" y="${(py[k] + 11).toFixed(1)}">${esc(ln.b)}</text>`);
+      });
+    } else {
+      // narrow: the lines are named in the legend row above (the key), nothing is written over the data
+      lines.forEach((ln, k) => {
+        const y = ly[k];
+        out.push(`<line class="${ln.cls}" x1="${pad.l - 4}" y1="${y.toFixed(1)}" x2="${plotR}" y2="${y.toFixed(1)}"/>`);
+      });
     }
 
-    // flights
+    // budget slots not flown yet: a faint tick on the ground line and their number
+    const every = slots > 22 ? 2 : 1;
     const y0 = sy(0);
+    for (let i = n; i < slots; i++) {
+      const cx = sx(i);
+      out.push(`<line class="pg-grid" x1="${cx.toFixed(1)}" y1="${(y0 - 3).toFixed(1)}" x2="${cx.toFixed(1)}" y2="${(y0 + 3).toFixed(1)}"/>`);
+      if (i % every === 0) out.push(`<text class="pg-xt" x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle">${i + 1}</text>`);
+    }
+
+    // flights. One Tab stop for the chart: the flight chosen by the arrow keys, else the selected one, else the first.
+    const stop = flights.some((f) => f.index === rove) ? rove : flights.some((f) => f.index === selected) ? selected : flights[0].index;
     flights.forEach((f, i) => {
       const cx = sx(i), cy = sy(f.x_land_m);
       const sel = f.index === selected;
@@ -157,12 +244,13 @@ export function createProgression(host, { onSelect } = {}) {
       out.push(`<line class="pg-stem ${cls}" x1="${cx.toFixed(1)}" y1="${y0.toFixed(1)}" x2="${cx.toFixed(1)}" y2="${cy.toFixed(1)}"/>`);
       out.push(`<g class="pg-mark ${cls}" fill="currentColor">${windMarkInner(f.wind, cx.toFixed(1), cy.toFixed(1), sel ? 5.4 : 4.4)}</g>`);
       if (brk) out.push(`<circle class="pg-ring" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="8"/>`);
-      const every = n > 22 ? 2 : 1;
-      if (i % every === 0 || sel) out.push(`<text class="pg-xt${sel ? " pg-xt-sel" : ""}" x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle">${f.index}</text>`);
+      // flown numbers read --ink, the slots still to fly --ink-2 (both pass 4.5:1 in both themes)
+      if (i % every === 0 || sel) out.push(`<text class="pg-xt pg-xt-f${sel ? " pg-xt-sel" : ""}" x="${cx.toFixed(1)}" y="${h - 7}" text-anchor="middle">${f.index}</text>`);
       const title = `Test flight ${f.index}, ${String(f.wind).replace(/_/g, " ")}: landed ${f.x_land_m.toFixed(2)} m${brk ? `, break${f.break_component ? " at " + f.break_component : ""}` : ""}`;
-      out.push(`<circle class="pg-hit" data-i="${f.index}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="11" tabindex="0" role="button" aria-label="${esc(title + ". Replay this flight")}"><title>${esc(title)}</title></circle>`);
+      out.push(`<circle class="pg-hit" data-i="${f.index}" cx="${cx.toFixed(1)}" cy="${cy.toFixed(1)}" r="11" tabindex="${f.index === stop ? 0 : -1}" role="button" aria-label="${esc(title + ". Replay this flight")}"><title>${esc(title)}</title></circle>`);
     });
     svg.innerHTML = out.join("");
+    refocus();
   }
 
   function onClick(e) {
@@ -170,18 +258,34 @@ export function createProgression(host, { onSelect } = {}) {
     if (t && onSelect) onSelect(Number(t.dataset.i));
   }
   function onKey(e) {
-    if ((e.key === "Enter" || e.key === " ") && e.target.classList && e.target.classList.contains("pg-hit")) {
+    if (!e.target.classList || !e.target.classList.contains("pg-hit") || e.altKey || e.ctrlKey || e.metaKey) return;
+    if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       if (onSelect) onSelect(Number(e.target.dataset.i));
+      return;
     }
+    // Left/Right step through the flights, Home/End jump to the ends; the other keys are not ours
+    const hits = [...svg.querySelectorAll(".pg-hit")];
+    const at = hits.indexOf(e.target);
+    const to = e.key === "ArrowRight" ? at + 1 : e.key === "ArrowLeft" ? at - 1 : e.key === "Home" ? 0 : e.key === "End" ? hits.length - 1 : null;
+    if (to === null) return;
+    e.preventDefault();
+    const next = hits[Math.max(0, Math.min(hits.length - 1, to))];
+    if (!next || next === e.target) return;
+    for (const hit of hits) hit.setAttribute("tabindex", hit === next ? "0" : "-1");
+    rove = Number(next.dataset.i);
+    next.focus({ preventScroll: true });
   }
   svg.addEventListener("click", onClick);
   svg.addEventListener("keydown", onKey);
   const ro = new ResizeObserver(() => draw());
   ro.observe(host);
+  const onWinResize = () => draw();
+  window.addEventListener("resize", onWinResize);
 
   return {
     update(next) {
+      if (next.selected !== undefined && next.selected !== data.selected) rove = null;   // the Tab stop follows the selection
       data = { ...data, ...next };
       draw();
     },
@@ -189,6 +293,7 @@ export function createProgression(host, { onSelect } = {}) {
     dispose() {
       disposed = true;
       ro.disconnect();
+      window.removeEventListener("resize", onWinResize);
       svg.removeEventListener("click", onClick);
       svg.removeEventListener("keydown", onKey);
       svg.remove();
@@ -201,34 +306,39 @@ export function createProgression(host, { onSelect } = {}) {
 /**
  * The 20 held-out landings on one 0..max metre rule, the way the runs table draws them:
  * bone tick per seed, red for a break, a triangle for the primary score, dashed line for the reference.
+ * compact: the same drawing with shorter ticks and marker (use height 44), for a narrow summary band.
  */
-export function landingRuleSVG(seeds, { score = null, reference = null, referenceName = "", width = 640, height = 58 } = {}) {
+export function landingRuleSVG(seeds, { score = null, reference = null, referenceName = "", width = 640, height = 58, compact = false } = {}) {
   const vals = seeds.map((s) => s.x_land_m);
   const max = Math.max(50, Math.ceil(Math.max(...vals, score || 0, reference || 0) / 5) * 5);
   const min = Math.min(0, Math.floor(Math.min(...vals) / 5) * 5);
   const padL = 14, padR = 14;
   const sx = (v) => padL + ((v - min) / (max - min)) * (width - padL - padR);
-  const base = 34;
+  const base = compact ? 24 : 34;
+  const tickH = compact ? 11 : 16, capY = compact ? 17 : 22, triTip = compact ? 14 : 18, triH = compact ? 8 : 9, lblY = compact ? 16 : 17;
+  const breaks = seeds.filter((s) => s.structural_failure).length;
   const o = [];
-  o.push(`<svg class="lr-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Held-out landings from ${min} to ${max} metres">`);
+  o.push(`<svg class="lr-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Held-out landings from ${min} to ${max} metres${breaks ? `. Break rate ${Math.round((breaks / seeds.length) * 100)}%` : ""}">`);
   // alternating metre rule: 5 m blocks
   for (let v = min, i = 0; v < max; v += 5, i++) {
     o.push(`<rect class="${i % 2 === 0 ? "pg-rule-a" : "pg-rule-b"}" x="${sx(v).toFixed(1)}" y="${base + 1}" width="${(sx(v + 5) - sx(v)).toFixed(1)}" height="4"/>`);
   }
   o.push(`<line class="pg-zero" x1="${padL}" y1="${base}" x2="${width - padR}" y2="${base}"/>`);
   for (let v = Math.ceil(min / 10) * 10; v <= max; v += 10) {
-    o.push(`<text class="pg-tick" x="${sx(v).toFixed(1)}" y="${base + 17}" text-anchor="middle">${v}${v === max ? " m" : ""}</text>`);
+    o.push(`<text class="pg-tick" x="${sx(v).toFixed(1)}" y="${base + lblY}" text-anchor="middle">${v}${v === max ? " m" : ""}</text>`);
   }
   if (reference != null) {
     o.push(`<line class="pg-ref" x1="${sx(reference).toFixed(1)}" y1="2" x2="${sx(reference).toFixed(1)}" y2="${base}"/>`);
   }
   for (const s of seeds) {
     const x = sx(s.x_land_m).toFixed(1);
-    o.push(`<line class="${s.structural_failure ? "lr-tick brk" : "lr-tick"}" x1="${x}" y1="${base - 16}" x2="${x}" y2="${base - 1}"><title>${esc(s.name)} ${s.x_land_m.toFixed(2)} m${s.structural_failure ? ", break" : ""}</title></line>`);
+    o.push(`<line class="${s.structural_failure ? "lr-tick brk" : "lr-tick"}" x1="${x}" y1="${base - tickH}" x2="${x}" y2="${base - 1}"><title>${esc(s.name)} ${s.x_land_m.toFixed(2)} m${s.structural_failure ? ", break" : ""}</title></line>`);
+    // a break is also told by a cross cap on its tick, so it does not rest on red alone
+    if (s.structural_failure) o.push(`<path class="lr-cap" d="M${(sx(s.x_land_m) - 2.5).toFixed(1)},${base - capY}l5,5m0,-5l-5,5"/>`);
   }
   if (score != null) {
     const x = sx(score);
-    o.push(`<path class="lr-score" d="M${x.toFixed(1)},${base - 18}l-5,-9h10z"><title>Primary score ${score.toFixed(2)} m</title></path>`);
+    o.push(`<path class="lr-score" d="M${x.toFixed(1)},${base - triTip}l-5,-${triH}h10z"><title>Primary score ${score.toFixed(2)} m</title></path>`);
   }
   o.push(`</svg>`);
   return o.join("");
@@ -254,13 +364,16 @@ function cssVar(name, fallback) {
  */
 export function createTelemetry(host, { onSeek } = {}) {
   host.classList.add("tele");
+  const grid = document.createElement("div");   // the plots' own grid: the host is the scroll container and the size container
+  grid.className = "tele-grid";
+  host.appendChild(grid);
   const boxes = PLOTS.map((p) => {
     const box = document.createElement("div");
     box.className = "tele-box";
     const ser = (x, cls) => `<span class="tele-ser"><i class="sw ${cls}"></i><span class="tele-l">${esc(x.label)}</span><span class="tele-v num"></span><span class="tele-u dim">${esc(x.unit)}</span></span>`;
     box.innerHTML = `<div class="tele-head">${ser(p.a, "a")}${p.b ? ser(p.b, "b") : ""}</div>
       <div class="tele-plot"><canvas class="tele-base"></canvas><canvas class="tele-cursor"></canvas></div>`;
-    host.appendChild(box);
+    grid.appendChild(box);
     return { p, box, base: box.querySelector(".tele-base"), cur: box.querySelector(".tele-cursor"), vals: box.querySelectorAll(".tele-v"), plot: box.querySelector(".tele-plot"), geom: null };
   });
   const empty = document.createElement("div");
@@ -271,6 +384,13 @@ export function createTelemetry(host, { onSeek } = {}) {
   let frames = [];
   let cursor = 0;
   let disposed = false;
+  // While the panel is hidden (another dock tab is showing) nothing is drawn: the latest cursor is remembered and
+  // everything is painted when the panel is shown again (resize()) or the size changes.
+  const hidden = () => !!host.closest("[hidden]");
+  let dirty = false;
+  let drawnCursor = -1;                       // the frame the cursor line and readouts currently show
+  let C = null;                               // colours, resolved once per full draw (and so again after a theme change or a resize), never per frame
+  const shown = [];                           // readout text on screen, so a frame writes only what changed
   const pad = { l: 38, r: 38, t: 6, b: 17 };
 
   function fit(canvas, host2) {
@@ -297,46 +417,55 @@ export function createTelemetry(host, { onSeek } = {}) {
     return [lo - padv, hi + padv];
   }
 
+  const fourAcross = () => getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length === 4;   // set by the container query in run.css
+
   function drawBase(b) {
     const { ctx, w, h } = fit(b.base, b.plot);
     fit(b.cur, b.plot);
     ctx.clearRect(0, 0, w, h);
     b.geom = null;
     if (frames.length < 2) return;
-    const ink = cssVar("--ink", "#ece5d6"), ink2 = cssVar("--ink-2", "#a59d8e"), ink3 = cssVar("--ink-3", "#8a8377");
-    const line = cssVar("--line", "#2e2a25"), brk = cssVar("--break", "#e5484d");
-    const mono = cssVar("--font-mono", "monospace");
+    const { ink, ink2, ink3, line, brk, mono } = C;
     const t0 = Number(frames[0].t) || 0, t1 = Number(frames[frames.length - 1].t) || 1;
-    const px0 = pad.l, px1 = w - (b.p.b ? pad.r : 6), py0 = pad.t, py1 = h - pad.b;
-    const sx = (t) => px0 + ((t - t0) / Math.max(1e-6, t1 - t0)) * (px1 - px0);
+    const py0 = pad.t, py1 = h - pad.b;
     const ra = range(b.p.a.key);
     const rb = b.p.b ? range(b.p.b.key) : null;
+    ctx.font = `11px ${mono}`;
+    const lab = (v) => (Math.abs(v) < 1e-9 ? "0" : String(+v.toFixed(2)));
+    const ticksOf = (r) => { const st = stepForPx(r[1] - r[0], 3, py1 - py0, 14); const o = []; for (let v = Math.ceil(r[0] / st) * st; v <= r[1]; v += st) o.push(v); return o; };   // labels never closer than 14px centre to centre
+    const tka = ticksOf(ra), tkb = rb ? ticksOf(rb) : [];
+    // axis gutters: 38px each side, except in the four-across layout where the plots are narrow and each gutter is sized to its widest label
+    let gl = pad.l, gr = rb ? pad.r : 6;
+    if (fourAcross()) {
+      const wid = (a) => a.reduce((m, v) => Math.max(m, ctx.measureText(lab(v)).width), 0);
+      gl = Math.ceil(wid(tka)) + 6;
+      gr = Math.max(rb ? Math.ceil(wid(tkb)) + 6 : 6, Math.ceil(ctx.measureText(`${Math.floor(t1)} s`).width / 2) + 2);   // room for the last time label and its unit
+    }
+    const px0 = gl, px1 = w - gr;
+    const sx = (t) => px0 + ((t - t0) / Math.max(1e-6, t1 - t0)) * (px1 - px0);
     const sya = (v) => py1 - ((v - ra[0]) / (ra[1] - ra[0])) * (py1 - py0);
     const syb = rb ? (v) => py1 - ((v - rb[0]) / (rb[1] - rb[0])) * (py1 - py0) : null;
 
-    ctx.font = `11px ${mono}`;
     ctx.lineWidth = 1;
     // grid and left ticks (series a)
-    const step = niceStep(ra[1] - ra[0], 3);
     ctx.textAlign = "right"; ctx.textBaseline = "middle";
-    for (let v = Math.ceil(ra[0] / step) * step; v <= ra[1]; v += step) {
+    for (const v of tka) {
       const y = Math.round(sya(v)) + 0.5;
       ctx.strokeStyle = line;
       ctx.beginPath(); ctx.moveTo(px0, y); ctx.lineTo(px1, y); ctx.stroke();
       ctx.fillStyle = ink2;
-      ctx.fillText(Math.abs(v) < 1e-9 ? "0" : String(+v.toFixed(2)), px0 - 5, y);
+      ctx.fillText(lab(v), px0 - 5, y);
     }
     if (rb) {
-      const stepb = niceStep(rb[1] - rb[0], 3);
       ctx.textAlign = "left";
-      for (let v = Math.ceil(rb[0] / stepb) * stepb; v <= rb[1]; v += stepb) {
-        ctx.fillStyle = ink3;
-        ctx.fillText(Math.abs(v) < 1e-9 ? "0" : String(+v.toFixed(2)), px1 + 5, Math.round(syb(v)) + 0.5);
+      for (const v of tkb) {
+        ctx.fillStyle = ink2;   // tick labels are text: --ink-2 in both themes (--ink-3 stays for the dashed series line)
+        ctx.fillText(lab(v), px1 + 5, Math.round(syb(v)) + 0.5);
       }
     }
     // time axis
     ctx.textAlign = "center"; ctx.textBaseline = "top";
-    const ts = niceStep(t1 - t0, Math.max(2, Math.floor((px1 - px0) / 70)));
+    const ts = stepForPx(t1 - t0, Math.max(2, Math.floor((px1 - px0) / 70)), px1 - px0, 28);
     ctx.fillStyle = ink2;
     for (let t = Math.ceil(t0 / ts) * ts; t <= t1 + 1e-6; t += ts) {
       const x = Math.round(sx(t)) + 0.5;
@@ -368,7 +497,7 @@ export function createTelemetry(host, { onSeek } = {}) {
     if (!b.geom || !frames[cursor]) return;
     const f = frames[cursor];
     const x = Math.round(b.geom.sx(Number(f.t) || 0)) + 0.5;
-    ctx.strokeStyle = cssVar("--ink", "#ece5d6");
+    ctx.strokeStyle = C.ink;
     ctx.lineWidth = 1;
     ctx.beginPath(); ctx.moveTo(x, b.geom.py0); ctx.lineTo(x, b.geom.py1); ctx.stroke();
   }
@@ -376,17 +505,28 @@ export function createTelemetry(host, { onSeek } = {}) {
   function readout(b) {
     const f = frames[cursor];
     const defs = b.p.b ? [b.p.a, b.p.b] : [b.p.a];
-    defs.forEach((d, i) => { b.vals[i].textContent = f ? d.fmt(Number(f[d.key])) : ""; });
+    defs.forEach((d, i) => setText(b, i, f ? d.fmt(Number(f[d.key])) : ""));
   }
+  function setText(b, i, s) {
+    const key = boxes.indexOf(b) * 2 + i;
+    if (shown[key] !== s || b.vals[i].textContent !== s) { shown[key] = s; b.vals[i].textContent = s; }
+  }
+  const resolveColors = () => {
+    C = { ink: cssVar("--ink", "#ece5d6"), ink2: cssVar("--ink-2", "#a59d8e"), ink3: cssVar("--ink-3", "#8a8377"), line: cssVar("--line", "#2e2a25"), brk: cssVar("--break", "#e5484d"), mono: cssVar("--font-mono", "monospace") };
+  };
 
   function drawAll() {
     if (disposed) return;
+    if (hidden()) { dirty = true; return; }
+    dirty = false;
     const has = frames.length >= 2;
     empty.style.display = has ? "none" : "";
+    if (has) resolveColors();
     for (const b of boxes) {
       b.box.classList.toggle("off", !has);
-      if (has) { drawBase(b); drawCursor(b); readout(b); } else b.vals.forEach((v) => { v.textContent = ""; });
+      if (has) { drawBase(b); drawCursor(b); readout(b); } else b.vals.forEach((v, i) => setText(b, i, ""));
     }
+    drawnCursor = has ? cursor : -1;
   }
 
   function seekFromEvent(b, e) {
@@ -420,7 +560,11 @@ export function createTelemetry(host, { onSeek } = {}) {
     setFrames(f) { frames = f || []; cursor = 0; drawAll(); },
     setCursor(i) {
       cursor = Math.max(0, Math.min(frames.length - 1, i | 0));
-      for (const b of boxes) { if (frames.length >= 2) { drawCursor(b); readout(b); } }
+      if (frames.length < 2 || hidden()) return;   // hidden: remembered only; drawn when shown again (resize())
+      if (dirty) { drawAll(); return; }
+      if (cursor === drawnCursor) return;
+      drawnCursor = cursor;
+      for (const b of boxes) { drawCursor(b); readout(b); }
     },
     resize: drawAll,
     dispose() {
