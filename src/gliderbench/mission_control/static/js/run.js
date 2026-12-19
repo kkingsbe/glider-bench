@@ -223,7 +223,7 @@ export function mount(el, params, ctx) {
               <div class="rd-stage-note" hidden></div>
             </div>
             <div class="rd-play" hidden></div>
-            <div class="rd-fstrip" role="group" aria-label="Test flights"><span class="rd-fs-label"></span><div class="rd-fs-list" tabindex="-1"></div></div>
+            <div class="rd-fstrip" role="group" aria-label="Test flights"><span class="rd-fs-label"></span><div class="rd-fs-wrap"><div class="rd-fs-list" tabindex="-1"></div><span class="rd-fs-cue" data-side="start" aria-hidden="true" hidden></span><span class="rd-fs-cue" data-side="end" aria-hidden="true" hidden></span></div></div>
           </div>
           <div class="rd-split" role="separator" aria-orientation="horizontal" aria-label="Resize the 3D view against the charts" tabindex="0"></div>
           <div class="rd-dock">
@@ -247,6 +247,8 @@ export function mount(el, params, ctx) {
       let errSig = "";
       let numsSig = "";
       let whoSigLast = "";
+      let fitNow = false, fitSig = null, settled = false;
+      function settle() { if (!settled) { settled = true; fitWho(); } }
       let stripBuilt = false;
       let actEl, stripActions;
 
@@ -320,16 +322,95 @@ export function mount(el, params, ctx) {
         stripBuilt = true;
       }
 
+      // The who-line gives way whole, never as a stump, and always before the run id does. Decided from the header's own width,
+      // data-who = how many parts show, counting the model: the parts after it (.rd-wp) leave least needed first; 1 = the model alone
+      // (it may end in an ellipsis while 9 characters or more of it show); 0 = none. A part that goes is visually hidden with .rd-sr,
+      // so it stays in the accessibility tree, and the id's title carries the whole line.
+      const barEl = $(".rd-bar"), backEl = $(".rd-back"), actionsBox = $(".rd-actions");
+      const textW = (el) => { const r = document.createRange(); r.selectNodeContents(el); return r.getBoundingClientRect().width; };
+      // Two hidden probes live in the bar (aria-hidden, visibility hidden): 9ch in the who-line's own type, and the widest reference figure a lead has shown in the fixtures.
+      const probeMin = h("span", { class: "rd-fitprobe rd-who dim", "aria-hidden": "true" });
+      // Reserves room for a reference figure of typical length ("vs <13-character name> 00.00 m"), whatever the run.
+      const probeRef = h("span", { class: "rd-fitprobe rd-fitref", "aria-hidden": "true", text: "vs " + "z".repeat(13) + " 00.00 m" });
+      barEl.append(probeMin, probeRef);
+      function fitWho() {
+        const model = whoEl.querySelector(".rd-model");
+        if (!model) return;
+        // the parts after the model, most needed first (data-keep), whatever their order on screen
+        const byKeep = [...whoEl.querySelectorAll(".rd-wp")].sort((a, b) => a.dataset.keep - b.dataset.keep);
+        const bs = getComputedStyle(barEl);
+        let level = byKeep.length + 1;
+        if (bs.flexWrap === "nowrap") {
+          // Natural widths come from text ranges, so nothing is shown or hidden to measure and a refit that changes nothing writes nothing.
+          const gap = parseFloat(bs.columnGap) || 0;
+          const items = [backEl, statusEl, numsEl, ...(getComputedStyle(actionsBox).display === "none" ? [] : [actionsBox])];
+          const nGaps = items.length + 1;   // between the id and who included
+          let used = Math.ceil(textW(idEl)) + (parseFloat(getComputedStyle(backEl).marginLeft) || 0);
+          for (const it of items) used += it.getBoundingClientRect().width;
+          // The reference figure beside the lead arrives with the paths request, after the first paint: until then keep room for it
+          // (the probe is display:none where .rd-ref is, so it reserves nothing there). Once settled, the real figure is in the numbers.
+          const lead = numsEl.querySelector(".rd-lead");
+          if (!settled && lead && !lead.classList.contains("prov") && !lead.querySelector(".rd-ref")) {
+            used += Math.ceil(textW(probeRef)) + (parseFloat(getComputedStyle(lead).columnGap) || 0) * (textW(probeRef) ? 1 : 0);
+          }
+          // Fallback fonts are measured until the web fonts arrive (the figures and the id grow by about a tenth): widen every measured width by that
+          // much meanwhile, so the first state is never wider than the settled one and parts can only be added when the fonts land.
+          const k = document.fonts?.check('16px "Atkinson Hyperlegible Next"') && document.fonts?.check('16px "Atkinson Hyperlegible Mono"') ? 1 : 1.12;
+          const avail = barEl.clientWidth - parseFloat(bs.paddingLeft) - parseFloat(bs.paddingRight) - used * k - nGaps * gap - 3;
+          const wm = textW(model) * k, widths = byKeep.map((p) => textW(p) * k);
+          const min = probeMin.getBoundingClientRect().width;
+          // keep as many parts as fit, the least needed going first; then the model alone, ellipsised down to its minimum; then nothing
+          let n = byKeep.length, total = wm + widths.reduce((a, b) => a + b, 0);
+          while (n > 0 && total > avail) total -= widths[--n];
+          level = total <= avail ? n + 1 : avail >= Math.min(wm, min) ? 1 : 0;
+        }
+        // While the page is still loading, a part that is on screen is never taken away by a transient measurement: the level only rises until settle().
+        if (!settled && bs.flexWrap === "nowrap" && barEl.dataset.who != null && level < +barEl.dataset.who) level = +barEl.dataset.who;
+        const lv = String(level);
+        if (barEl.dataset.who !== lv) barEl.dataset.who = lv;
+        byKeep.forEach((p, i) => p.classList.toggle("rd-sr", level < i + 2));
+        whoEl.classList.toggle("rd-sr", level < 1);
+      }
+      const fitRO = new ResizeObserver(() => { cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(fitWho); });
+      let fitRaf = 0;
+      for (const el of [barEl, numsEl, statusEl, backEl, idEl]) fitRO.observe(el);
+      // web fonts change every width: measure again once they are in
+      let fitDead = false;
+      const refit = () => { if (fitDead) return; cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(fitWho); };
+      document.fonts?.ready.then(refit);
+      document.fonts?.addEventListener?.("loadingdone", refit);
+      onCleanup(() => { fitDead = true; fitRO.disconnect(); cancelAnimationFrame(fitRaf); document.fonts?.removeEventListener?.("loadingdone", refit); });
+
       function update() {
         const m = R.meta;
-        idEl.textContent = m.run_id || runId;
-        idEl.title = m.run_id || runId;
+        const idText = m.run_id || runId;
+        if (idEl.textContent !== idText) idEl.textContent = idText;
         statusEl.innerHTML = statusHTML(m.status);
+        const modelText = modelName(m.model) || "model not detected";
         const mcfg = m.params && m.params.model_config;
         const mcfgSum = modelConfigSummary(mcfg);
-        const who = [modelName(m.model) || "model not detected", mcfgSum ? `settings ${mcfgSum}` : "", modeLabel(m.mode), startingLabel(m.starting_design), m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || "")].filter(Boolean);
-        whoEl.textContent = who.join(" · ");
-        whoEl.title = [m.base_url || "", mcfgSum ? `Model settings\n${modelConfigLines(mcfg).join("\n")}` : ""].filter(Boolean).join("\n\n");
+        // The who-line after the model, in display order, each with how long it stays (keep: 0 stays longest). As the header runs out
+        // of room fitWho hides whole parts in this order: endpoint, model settings (also in the who-line's title), starting design, mode;
+        // the model goes after them and the id is the last to shorten.
+        const rest = [
+          mcfgSum ? ["rd-cfg", `settings ${mcfgSum}`, 2] : null,
+          ["rd-mode", modeLabel(m.mode), 0],
+          ["rd-start", startingLabel(m.starting_design), 1],
+          ["rd-ep", m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || ""), 3],
+        ].filter((p) => p && p[1]);
+        const whoSig = [modelText, ...rest.map((p) => p[1])].join("\u0001");
+        if (whoSig !== whoSigLast) {
+          whoSigLast = whoSig;
+          whoEl.replaceChildren(
+            h("span", { class: "rd-model", title: modelText, text: modelText }),
+            ...rest.map(([cls, text, keep]) => h("span", { class: `rd-wp ${cls}`, "data-keep": String(keep), text: ` · ${text}` })));
+          fitNow = true;
+        }
+        // The full line stays on the id (a part that is hidden is also still in the accessibility tree, see fitWho).
+        const idTitle = `${idText}\n${[modelText, ...rest.map((p) => p[1])].join(" · ")}`;
+        if (idEl.title !== idTitle) idEl.title = idTitle;
+        const whoTitle = [m.base_url || "", mcfgSum ? `Model settings\n${modelConfigLines(mcfg).join("\n")}` : ""].filter(Boolean).join("\n\n");
+        if (whoEl.title !== whoTitle) whoEl.title = whoTitle;
         const sc = R.scorecard && R.scorecard.valid ? R.scorecard.primary_score_m : null;
         const ref = R.paths && R.paths.reference && R.paths.reference.primary_score_m != null ? R.paths.reference : null;
         let best = null;
@@ -339,7 +420,7 @@ export function mount(el, params, ctx) {
           numsSig = sig;
           let lead = "";
           if (sc != null) {
-            lead = `<dl class="rd-lead"><dt>Primary score</dt><dd class="rd-fig">${fmtMetres(sc)}<span> m</span></dd>${ref ? `<dd class="rd-ref">${ref.name ? esc(ref.name) + " " : ""}${fmtMetres(ref.primary_score_m)} m</dd>` : ""}</dl>`;
+            lead = `<dl class="rd-lead"><dt>Primary score</dt><dd class="rd-fig">${fmtMetres(sc)}<span> m</span></dd>${ref ? `<dd class="rd-ref"><span class="rd-sr">, versus </span><span aria-hidden="true">vs </span>${ref.name ? esc(ref.name) + " " : ""}${fmtMetres(ref.primary_score_m)} m</dd>` : ""}</dl>`;
           } else if (best) {
             lead = `<dl class="rd-lead prov"><dt>Best test flight</dt><dd class="rd-fig">${best.x_land_m.toFixed(1)}<span> m</span></dd><dd class="rd-ref">#${best.index} ${esc(String(best.wind).replace(/_/g, " "))}</dd></dl>`;
           }
@@ -350,6 +431,8 @@ export function mount(el, params, ctx) {
               <div><dt>Elapsed</dt><dd class="rd-elapsed">${fmtDuration(elapsedNow())}</dd></div>
             </dl>${lead}`;
         }
+        // first paint and any change of the who-line or the numbers: decide what fits now, not a frame later
+        if (fitNow || sig !== fitSig) { fitNow = false; fitSig = sig; fitWho(); }
         // live strip
         const live = isLive();
         stripEl.hidden = !live;
@@ -390,7 +473,7 @@ export function mount(el, params, ctx) {
         const d = numsEl.querySelector(".rd-elapsed");
         if (d) d.textContent = fmtDuration(elapsedNow());
       }
-      return { update, tick, finalElapsed, statusText: () => statusEl.textContent.trim() };
+      return { update, tick, finalElapsed, settle, statusText: () => statusEl.textContent.trim() };
     })();
 
     // ------------------------------------------------------------ trace
@@ -780,6 +863,8 @@ export function mount(el, params, ctx) {
     const fstrip = $(".rd-fstrip");
     const fslabel = $(".rd-fs-label");
     const fscroll = $(".rd-fs-list");
+    const fswrap = $(".rd-fs-wrap");
+    const fscueS = $(".rd-fs-cue[data-side=start]"), fscueE = $(".rd-fs-cue[data-side=end]");
 
     // playback bar
     playBar.innerHTML = `
@@ -943,7 +1028,7 @@ export function mount(el, params, ctx) {
           ["Roll / pitch / yaw", `${f.roll_deg.toFixed(0)}° / ${f.pitch_deg.toFixed(0)}° / ${f.yaw_deg.toFixed(0)}°`],
           ["Load / stress", `${f.load_factor_g.toFixed(2)} g / ${(f.peak_stress_ratio * 100).toFixed(0)}%`, stress],
           // Flights logged before airframes were recorded can only be shown with the current design.
-          ["Airframe", rep.airframe_source === "flight_record" ? "as flown" : "current design (not recorded for this flight)", rep.airframe_source === "flight_record" ? "" : "note"],
+          ["Airframe", rep.airframe_source === "flight_record" ? "as flown" : "current design\n(not recorded for this flight)", rep.airframe_source === "flight_record" ? "" : "note"],
           ...(rep.termination && rep.termination !== "ground_contact" ? [["Ended", String(rep.termination).replace(/_/g, " "), "brk"]] : []),
         ];
       } else if (view === "exposure") {
@@ -994,11 +1079,14 @@ export function mount(el, params, ctx) {
       if (sig !== stripSig) {
         stripSig = sig;
         fscroll.replaceChildren();
+        chipM = null;
         if (!R.flights.length) {
           fslabel.textContent = "Test flights";
           fscroll.append(h("span", { class: "dim", text: "None yet. Each one appears here when it lands." }));
         } else {
-          fslabel.textContent = `Test flights ${R.flights.length}`;
+          // the break count sits in the pinned label (plain text; the comma is for screen readers)
+          const nb = R.flights.filter((f) => f.structural_failure).length;
+          fslabel.innerHTML = `Test flights ${R.flights.length}` + (nb ? `<span class="rd-sr">, </span><span class="rd-fs-brk">${breakMarkSVG(10)}<span><span class="num">${nb}</span> break${nb === 1 ? "" : "s"}</span></span>` : "");
           for (const f of R.flights) {
             const brk = f.structural_failure;
             fscroll.append(h("button", { type: "button", class: "rd-chip" + (brk ? " brk" : ""), "data-index": f.index, "aria-pressed": "false",
@@ -1006,43 +1094,130 @@ export function mount(el, params, ctx) {
               html: `${windMarkSVG(f.wind, 10)}<span class="num">${f.index}</span><span class="dim">${esc(String(f.wind).replace(/_/g, " "))}</span><b class="num">${f.x_land_m.toFixed(1)}</b>${brk ? breakMarkSVG(10) + `<span class="rd-sr">break</span>` : ""}`,
               onclick: () => selectFlight(f.index) }));
           }
+          measureFull();
+          applyDense(fullW > fscroll.clientWidth + 1);
         }
       }
       syncSelected();
+      paintStripEdges();
     }
-    // A 1px rule at whichever edge of the chip list has more chips beyond it; nothing when they all fit.
-    function paintStripEdges() {
-      const max = fscroll.scrollWidth - fscroll.clientWidth;
-      const more = max > 1 ? [fscroll.scrollLeft > 1 ? "start" : "", fscroll.scrollLeft < max - 1 ? "end" : ""].filter(Boolean).join(" ") : "";
-      if (fscroll.dataset.more !== more) fscroll.dataset.more = more;
+    // Dense chips: when the chips do not all fit at full size the wind word is visually hidden (still in the accessible name).
+    // The decision compares the chips' natural FULL-size width (measured with the word showing, cached) to the list's width, which does not
+    // depend on the chips, so it cannot flip back and forth. Re-decided on resize and whenever a flight is added.
+    let fullW = 0, dense = false, chipM = null;
+    function applyDense(on) {
+      if (on === dense && fscroll.classList.contains("dense") === on) return;
+      dense = on;
+      fscroll.classList.toggle("dense", on);
+      for (const w of fscroll.querySelectorAll(".rd-chip .dim")) w.classList.toggle("rd-sr", on);
+      chipM = null;
     }
-    fscroll.addEventListener("scroll", paintStripEdges, { passive: true });
-    // The strip rests on a whole chip: the left edge of the list is always the left edge of a chip (the right edge may cut one),
-    // and the selected chip is always completely visible. Chips are laid out from offset 0, so a chip's offsetLeft is the scrollLeft that aligns it.
-    // When the selected chip is the last one, no chip edge lies far enough right to show it whole inside the scroll range, so the list gets a tail of empty room.
-    function restStrip(force) {
-      const chips = fscroll.querySelectorAll(".rd-chip");
-      const cw = fscroll.clientWidth;
-      if (!chips.length || !cw) return;
-      const last = chips[chips.length - 1];
-      const contentW = last.offsetLeft + last.offsetWidth;
-      if (contentW <= cw + 1) { fscroll.style.paddingRight = ""; fscroll.scrollLeft = 0; return; }
-      const sel = fscroll.querySelector(`.rd-chip[aria-pressed="true"]`);
-      if (!sel) return;
-      const cur = fscroll.scrollLeft;
-      const aligned = [...chips].some((c) => Math.abs(c.offsetLeft - cur) <= 1);
-      if (sel && !force && aligned && sel.offsetLeft >= cur - 1 && sel.offsetLeft + sel.offsetWidth <= cur + cw + 1) return;   // already at rest on a whole chip with the selection in view
-      let target = 0;
-      if (sel) {
-        const need = sel.offsetLeft + sel.offsetWidth - cw;   // the smallest scrollLeft that shows the selected chip whole
-        const maxBase = contentW - cw;
-        const pick = [...chips].find((c) => c.offsetLeft >= need - 1 && c.offsetLeft <= sel.offsetLeft + 1);
-        target = pick ? pick.offsetLeft : Math.max(0, need);
-        fscroll.style.paddingRight = target > maxBase ? `${Math.ceil(target - maxBase)}px` : "";
+    function measureFull() {
+      const was = dense;
+      applyDense(false);
+      const last = fscroll.lastElementChild;
+      fullW = last && last.classList.contains("rd-chip") ? last.offsetLeft + last.offsetWidth : 0;
+      applyDense(was);
+    }
+    document.fonts && document.fonts.ready.then(() => { if (!disposed && fscroll.querySelector(".rd-chip")) { cueW1 = 0; measureFull(); applyDense(fullW > fscroll.clientWidth + 1); restStrip(false); paintStripEdges(); } });
+    // Cues for the chips scrolled out of sight: an opaque cell over each edge that has some, with the count (a count only; which one broke is for the chips and the chart).
+    // A cell is its content wide at least (cueNeed) and grows to the next chip edge, so a chip beside a cue is always whole. Chip geometry is cached; scrolling only reads scrollLeft.
+    // edges(s) is the one description of what the strip shows at scroll position s; the painter, the resting rule and the focus rule all read it.
+    // Fractional edges from the rects (offsetWidth rounds, which could leave a chip a fraction of a pixel under a cell); .w is the list's own width.
+    const metrics = () => {
+      if (chipM) return chipM;
+      const lr = fscroll.getBoundingClientRect(), s = fscroll.scrollLeft;
+      chipM = [...fscroll.querySelectorAll(".rd-chip")].map((c) => { const r = c.getBoundingClientRect(); return { l: r.left - lr.left + s, r: r.right - lr.left + s }; });
+      chipM.w = lr.width;
+      return chipM;
+    };
+    const CHEV = (d) => `<svg class="rd-fs-chev" width="6" height="10" viewBox="0 0 6 10" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    const cueHTML = (side, n) => side === "start" ? `${CHEV("M5 1L1 5l4 4")}<span class="num">${n}</span>` : `<span class="num">${n}</span>${CHEV("M1 1l4 4-4 4")}`;
+    // The natural width of a cell for a one- and a two-digit count, measured once (the font decides it; re-measured when fonts arrive).
+    let cueW1 = 0, cueW2 = 0, cueSig = "";
+    function measureCue() {
+      const was = [fscueS.hidden, fscueS.style.width, fscueS.innerHTML];
+      fscueS.hidden = false; fscueS.style.width = "auto";
+      fscueS.innerHTML = cueHTML("start", 1); cueW1 = Math.ceil(fscueS.offsetWidth);
+      fscueS.innerHTML = cueHTML("start", 10); cueW2 = Math.ceil(fscueS.offsetWidth);
+      fscueS.hidden = was[0]; fscueS.style.width = was[1]; fscueS.innerHTML = was[2];
+      cueSig = "";
+    }
+    const cueNeed = (n) => { if (!cueW1) measureCue(); return cueW1 + (String(n).length - 1) * (cueW2 - cueW1); };
+    const EPS = 0.05;   // sub-pixel slack in the geometry above
+    function edges(s) {
+      const m = metrics(), cw = m.w, n = m.length;
+      let L = 0, wl = 0, R = 0, wr = 0;
+      if (n && s > 1) {
+        let i = 0;
+        while (i < n && m[i].l < s + cueNeed(i) - EPS) i++;
+        L = i; wl = i < n ? Math.max(cueNeed(i), Math.ceil(m[i].l - s)) : cueNeed(i);
       }
-      fscroll.scrollLeft = target;
+      if (n && m[n - 1].r > s + cw + 1) {
+        let j = n - 1;
+        while (j >= 0 && m[j].r > s + cw - cueNeed(n - 1 - j) + EPS) j--;
+        R = n - 1 - j; wr = j >= 0 ? Math.max(cueNeed(R), Math.ceil(s + cw - m[j].r)) : cueNeed(R);
+      }
+      return { L, wl, R, wr, lo: s + (L ? wl : 0), hi: s + cw - (R ? wr : 0) };
     }
-    const stripRO = new ResizeObserver(() => { restStrip(false); paintStripEdges(); });
+    function paintStripEdges() {
+      const e = edges(fscroll.scrollLeft);
+      const sig = `${e.L}|${e.wl}|${e.R}|${e.wr}`;
+      if (sig === cueSig) return;
+      cueSig = sig;
+      const paint = (el, side, n, w) => {
+        el.hidden = !n;
+        if (!n) { el.innerHTML = ""; return; }
+        el.style.width = w + "px";
+        el.innerHTML = cueHTML(side, n);
+      };
+      paint(fscueS, "start", e.L, e.wl);
+      paint(fscueE, "end", e.R, e.wr);
+    }
+    let edgeRaf = 0;
+    fscroll.addEventListener("scroll", () => { if (!edgeRaf) edgeRaf = requestAnimationFrame(() => { edgeRaf = 0; paintStripEdges(); }); }, { passive: true });
+    onCleanup(() => { if (edgeRaf) cancelAnimationFrame(edgeRaf); });
+    // The cells overlay the list, so a wheel or trackpad scroll over one is forwarded to the list (they stay inert for clicks: a click must not reach a chip hidden under a cell).
+    const cueWheel = (e) => {
+      const d = (Math.abs(e.deltaX) >= Math.abs(e.deltaY) ? e.deltaX : e.deltaY) * (e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? fscroll.clientWidth : 1);
+      const before = fscroll.scrollLeft;
+      fscroll.scrollLeft = before + d;
+      if (fscroll.scrollLeft !== before) e.preventDefault();   // at either end the page keeps the gesture
+    };
+    for (const c of [fscueS, fscueE]) { c.addEventListener("wheel", cueWheel, { passive: false }); onCleanup(() => c.removeEventListener("wheel", cueWheel)); }
+    // Placing a chip: when the chips overflow, the chip is always completely visible between the cues. If it is not, the list scrolls so it is centred
+    // (clamped, so the last chip ends flush with the right edge: no blank tail). One rule for the selected chip (restStrip) and a chip that takes focus.
+    // Among the scroll positions that show it whole, prefer one that is near the centred one and leaves the least empty room in the cells: a chip edge
+    // sits exactly beside a cell's content, so any spare room falls in the cell at the other end (or nowhere, at the ends of the list).
+    function placeChip(c, force) {
+      const m = metrics(), cw = m.w;
+      if (!cw || !m.length) return;
+      if (m[m.length - 1].r <= cw + 1) { if (fscroll.scrollLeft) fscroll.scrollLeft = 0; return; }
+      if (!c) return;
+      const max = fscroll.scrollWidth - fscroll.clientWidth, s = fscroll.scrollLeft;
+      const cr = c.getBoundingClientRect(), lr = fscroll.getBoundingClientRect();
+      const l = cr.left - lr.left + s, r = cr.right - lr.left + s;
+      if (!force) { const e = edges(s); if (l >= e.lo - EPS && r <= e.hi + EPS) return; }
+      const mid = Math.max(0, Math.min(max, Math.round((l + r) / 2 - cw / 2)));
+      let best = mid, bestCost = Infinity;
+      const cands = [mid, 0, max];   // whole pixels, rounded away from the cell so a chip is never a fraction under it
+      m.forEach((k, i) => cands.push(Math.ceil(k.l - cueNeed(i)), Math.floor(k.r + cueNeed(m.length - 1 - i) - cw)));
+      for (let t of cands) {
+        t = Math.max(0, Math.min(max, t));
+        const e = edges(t);
+        if (l < e.lo - EPS || r > e.hi + EPS) continue;
+        const spare = (e.L ? e.wl - cueNeed(e.L) : 0) + (e.R ? e.wr - cueNeed(e.R) : 0);
+        const cost = Math.abs(t - mid) + spare;
+        if (cost < bestCost) { bestCost = cost; best = t; }
+      }
+      fscroll.scrollLeft = best;
+      paintStripEdges();
+    }
+    const restStrip = (force) => placeChip(fscroll.querySelector(`.rd-chip[aria-pressed="true"]`), force);
+    const stripFocus = (e) => { const c = e.target.closest && e.target.closest(".rd-chip"); if (c) placeChip(c, false); };
+    fscroll.addEventListener("focusin", stripFocus);
+    onCleanup(() => fscroll.removeEventListener("focusin", stripFocus));
+    const stripRO = new ResizeObserver(() => { chipM = null; if (fscroll.querySelector(".rd-chip")) applyDense(fullW > fscroll.clientWidth + 1); restStrip(false); paintStripEdges(); });
     stripRO.observe(fscroll);
     onCleanup(() => stripRO.disconnect());
     function syncSelected() {
@@ -1055,7 +1230,6 @@ export function mount(el, params, ctx) {
         else if (c._seen !== idx) { c._seen = idx; changed = true; }
       }
       if (changed) restStrip(false);
-      paintStripEdges();
       trace.setSelected(idx);
       progression.update({ selected: idx });
     }
@@ -1196,6 +1370,7 @@ export function mount(el, params, ctx) {
         if (plate && !disposed) plate.update({ flights: R.flights });
       } finally {
         pathsBusy = false;
+        if (!disposed) header.settle();
         if (pathsAgain && !disposed) { pathsAgain = false; refreshPaths(); }
       }
     }
