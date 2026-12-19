@@ -29,6 +29,7 @@ from typing import Any
 
 import numpy as np
 
+from gliderbench.ledger_paths import recorded_path
 from soarsim.schema import load_design
 from soarsim.structure import validate_design
 from soarsim.viewer import _extract_from_structural_model, _extract_mesh_from_sim_or_design
@@ -158,7 +159,7 @@ def _flight_record_dir(ws_dir: Path, run_entry: dict[str, Any]) -> Path | None:
     if not rel:
         return None
     ledger_dir = ws_dir.parent / "_ledger"
-    rec = (ledger_dir / str(rel)).resolve()
+    rec = (ledger_dir / recorded_path(rel)).resolve()
     try:
         rec.relative_to(ledger_dir.resolve())
     except ValueError:
@@ -172,7 +173,7 @@ def _flight_files(ws_dir: Path, run_entry: dict[str, Any]) -> tuple[Path, Path, 
     if rec is not None and (rec / "telemetry.csv").exists():
         design = rec / "design.yaml"
         return rec / "telemetry.csv", rec / "events.json", design if design.exists() else None
-    out_path = Path(str(run_entry.get("out_dir", "")))
+    out_path = recorded_path(run_entry.get("out_dir", ""))
     if not out_path.is_absolute():
         out_path = (ws_dir / out_path).resolve()
     return out_path / "telemetry.csv", out_path / "events.json", None
@@ -558,6 +559,7 @@ def _list_item(d: Path, now: float) -> dict[str, Any]:
     except (TypeError, ValueError, OSError):
         updated_at = 0.0
     unknown_model = None if status == "queued" else "unknown"
+    conditions = summary.get("conditions") if isinstance(summary.get("conditions"), dict) else None
     return {
         "run_id": d.name,
         "status": status,
@@ -566,6 +568,13 @@ def _list_item(d: Path, now: float) -> dict[str, Any]:
         "base_url": live.get("base_url") or summary.get("base_url") or params.get("base_url") or "",
         "endpoint": params.get("endpoint"),
         "mode": live.get("mode") or summary.get("mode") or params.get("mode") or ledger.get("mode") or "iterative",
+        "starting_design": (
+            live.get("starting_design")
+            or (conditions or {}).get("starting_design")
+            or params.get("starting_design")
+            or ledger.get("starting_design")
+            or "starter"
+        ),
         "source": run_json.get("source") or "cli",
         "batch_id": run_json.get("batch_id"),
         "turn": int(live.get("turn") or summary.get("turns_used") or 0),
@@ -575,7 +584,7 @@ def _list_item(d: Path, now: float) -> dict[str, Any]:
         "submitted": bool(ledger.get("submitted", summary.get("submitted", False))),
         # "explicit" (the agent ran submit), "recovered" (it never did; its last design was scored) or None.
         "submission_kind": (summary.get("submission") or {}).get("kind") if isinstance(summary.get("submission"), dict) else None,
-        "conditions": summary.get("conditions") if isinstance(summary.get("conditions"), dict) else None,
+        "conditions": conditions,
         "primary_score_m": sc.get("primary_score_m") if sc.get("valid") else None,
         "median_distance_m": sc.get("median_distance_m") if sc.get("valid") else None,
         "structural_failure_rate": sc.get("structural_failure_rate") if sc.get("valid") else None,
@@ -655,6 +664,7 @@ def build_meta(run_dir: Path, run_id: str, now: float | None = None) -> dict[str
     )
     n_messages = sum(1 for m in transcript if not (isinstance(m, dict) and m.get("role") == "system"))
     unknown_model = None if status == "queued" else "unknown"
+    conditions = summary.get("conditions") if isinstance(summary.get("conditions"), dict) else None
     return {
         "run_id": run_id,
         "status": status,
@@ -669,6 +679,13 @@ def build_meta(run_dir: Path, run_id: str, now: float | None = None) -> dict[str
         "model": live.get("model") or summary.get("model") or params.get("model") or unknown_model,
         "base_url": live.get("base_url") or summary.get("base_url") or params.get("base_url") or "",
         "mode": live.get("mode") or summary.get("mode") or params.get("mode") or ledger.get("mode") or "iterative",
+        "starting_design": (
+            live.get("starting_design")
+            or (conditions or {}).get("starting_design")
+            or params.get("starting_design")
+            or ledger.get("starting_design")
+            or "starter"
+        ),
         "phase": phase,
         "turn": turns_used,
         "max_turns": int(live.get("max_turns") or params.get("max_turns") or 100),
@@ -677,7 +694,7 @@ def build_meta(run_dir: Path, run_id: str, now: float | None = None) -> dict[str
         "submitted": bool(ledger.get("submitted", summary.get("submitted", False))),
         # "explicit" (the agent ran submit), "recovered" (it never did; its last design was scored) or None.
         "submission_kind": (summary.get("submission") or {}).get("kind") if isinstance(summary.get("submission"), dict) else None,
-        "conditions": summary.get("conditions") if isinstance(summary.get("conditions"), dict) else None,
+        "conditions": conditions,
         "elapsed_s": float(live.get("elapsed_s") or summary.get("elapsed_s") or 0.0),
         "active_tool": live.get("active_tool"),
         "active_tool_args": live.get("active_tool_args"),

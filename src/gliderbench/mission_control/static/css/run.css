@@ -40,7 +40,7 @@
 .rd-who { display: flex; flex: 0 1000 auto; min-width: 0; overflow: hidden; white-space: pre; }
 .rd-who > * { overflow: hidden; text-overflow: ellipsis; min-width: 0; }
 .rd-model { flex: 0 1 auto; min-width: 8ch; }
-.rd-mode, .rd-ep { flex: none; }   /* a shown mode or endpoint is whole, never ellipsised: fitWho hides it instead */
+.rd-wp { flex: none; }   /* a shown part after the model (settings, mode, starting design, endpoint) is whole, never ellipsised: fitWho hides it instead */
 /* numbers: the primary score leads on the right; turn, flights and elapsed are one quiet group */
 .rd-nums { display: flex; align-items: flex-end; gap: var(--s4); margin: 0 0 0 auto; flex: none; }
 .rd-nums dl { margin: 0; }

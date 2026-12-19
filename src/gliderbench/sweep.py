@@ -2,8 +2,8 @@
 
 A finished run is reused only when it answers the question the sweep is asking now: its
 configuration fingerprint (model, endpoint, mode, budget, track, split, sensors, class, tools,
-turn and token limits, temperature, and the prompts) and its simulator and seed-set
-fingerprint must both match. Anything else is a result for a different experiment.
+turn and token limits, temperature, starting design and the prompts) and its simulator and
+seed-set fingerprint must both match. Anything else is a result for a different experiment.
 
 `repeats: N` (in `defaults` or per model) runs a model N independent times, so the dashboard
 can report run-to-run variation. Five or more is the recommendation for a published ranking.
@@ -36,12 +36,27 @@ def _entry_config(merged: dict[str, Any]) -> RunConfig:
         construction_class=merged.get("construction_class"),
         allow_python=not bool(merged.get("no_python", False)),
         max_turns=int(merged.get("max_turns", 100)),
+        starting_design=str(merged.get("starting_design", "starter")),
     )
+
+
+def _model_config(merged: dict[str, Any]) -> dict[str, Any] | None:
+    """The roster entry's `model_config` (see gliderbench.model_config), validated; None when unset."""
+    from gliderbench.model_config import normalize_model_config
+
+    raw = merged.get("model_config")
+    return normalize_model_config(raw) if raw is not None else None
+
+
+def _temperature(merged: dict[str, Any]) -> float:
+    sampling = (_model_config(merged) or {}).get("sampling") or {}
+    return float(sampling.get("temperature", merged.get("temperature", 0.6)))
 
 
 def expected_fingerprints(merged: dict[str, Any], cfg: RunConfig) -> dict[str, str]:
     """The fingerprints a run of this roster entry would record, computed without running it."""
     from gliderbench.workspace import STARTER_DESIGN_YAML, _build_readme, generate_task_prompt
+    from soarsim.schema_docs import schema_markdown
 
     task_prompt = generate_task_prompt(
         "<workspace>",
@@ -49,19 +64,30 @@ def expected_fingerprints(merged: dict[str, Any], cfg: RunConfig) -> dict[str, s
         mode=cfg.mode,  # type: ignore[arg-type]
         track=cfg.track,  # type: ignore[arg-type]
         noisy_sensors=cfg.noisy_sensors,
+        starting_design=cfg.starting_design,
     )
-    readme = _build_readme(cfg.flight_budget, track=cfg.track, noisy_sensors=cfg.noisy_sensors)  # type: ignore[arg-type]
+    readme = _build_readme(
+        cfg.flight_budget,
+        track=cfg.track,  # type: ignore[arg-type]
+        noisy_sensors=cfg.noisy_sensors,
+        starting_design=cfg.starting_design,
+    )
     prompt_fp = prompt_fingerprint(
-        allow_python=cfg.allow_python, task_prompt=task_prompt, readme_text=readme, starter_text=STARTER_DESIGN_YAML
+        allow_python=cfg.allow_python,
+        task_prompt=task_prompt,
+        readme_text=readme,
+        schema_text=schema_markdown(),
+        starter_text=STARTER_DESIGN_YAML if cfg.starting_design == "starter" else "",
     )
     return {
         "run": run_fingerprint(
             cfg,
             model=merged.get("model"),
             base_url=_normalize_base_url(str(merged["base_url"])),
-            temperature=float(merged.get("temperature", 0.6)),
+            temperature=_temperature(merged),
             max_tokens=int(merged.get("max_tokens", 4096)),
             prompt_fingerprint=prompt_fp,
+            model_config=_model_config(merged),
         ),
         "simulator": simulator_fingerprint(),
         "evaluation": evaluation_fingerprint(cfg.track, cfg.split),
@@ -177,14 +203,16 @@ def run_model_sweep(
             split=cfg.split,  # type: ignore[arg-type]
             noisy_sensors=cfg.noisy_sensors,
             allowed_construction=cfg.allowed_construction,
+            starting_design=cfg.starting_design,
             max_turns=cfg.max_turns,
             temperature=float(merged.get("temperature", 0.6)),
             max_tokens=int(merged.get("max_tokens", 4096)),
             allow_python=cfg.allow_python,
             stream=not bool(merged.get("no_stream", False)),
             verbose=verbose,
-            python_sandbox=str(merged.get("python_sandbox", "auto")),
+            python_sandbox=str(merged.get("python_sandbox", os.environ.get("GLIDERBENCH_PYTHON_SANDBOX", "auto"))),
             efficiency=bool(merged.get("efficiency", True)),
+            model_config=_model_config(merged),
         )
 
     dash_path = generate_leaderboard_dashboard(root, root / "_dashboard", exclude=skipped_stale)

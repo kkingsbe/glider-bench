@@ -53,6 +53,8 @@ export function modelName(id) {
 
 export function modeLabel(mode) { return mode === "one_shot" ? "One-shot" : "Iterative"; }
 
+export function startingLabel(startingDesign) { return startingDesign === "blank" ? "Blank-slate" : "Starter"; }
+
 export function median(values) {
   const v = values.filter((x) => x != null && isFinite(x)).sort((a, b) => a - b);
   if (!v.length) return null;
@@ -72,4 +74,56 @@ export function toolPreview(name, rawArgs) {
   if (name === "read_file" || name === "write_file" || name === "list_files") return args.path || ".";
   if (name === "run_python") return (args.code || "").split("\n").find((l) => l.trim()) || "";
   return typeof rawArgs === "string" ? rawArgs : JSON.stringify(args);
+}
+
+/* ---- model config (see gliderbench/model_config.py) ---- */
+
+/** 49152 -> "48K", 20000 -> "20,000". */
+export function fmtTokens(n) {
+  return n % 1024 === 0 && n >= 1024 ? `${n / 1024}K` : Number(n).toLocaleString();
+}
+
+const MC_LABELS = {
+  context_length: "Context", lora_path: "LoRA adapter", kv_cache_dtype: "KV cache dtype", gpu_memory_mode: "GPU memory",
+  gpu_layers: "GPU layers", n_cpu_moe: "CPU MoE layers", vram_budget: "VRAM budget", disable_vision: "Vision",
+  speculative_type: "Speculative decoding", spec_draft_n_max: "Draft tokens", n_parallel: "Parallel slots",
+  n_batch: "Batch size", n_ubatch: "Micro-batch size", tensor_parallel: "Tensor parallelism",
+  reasoning_budget: "Reasoning budget", reasoning_budget_message: "Reasoning budget message",
+  chat_template_override: "Chat template", load_mode: "Mmap/Mlock", ctx_checkpoints: "Checkpoints", cache_ram: "Cache RAM",
+  llama_extra_args: "Extra arguments", temperature: "Temperature", top_p: "Top P", top_k: "Top K", min_p: "Min P",
+  repetition_penalty: "Repetition penalty", presence_penalty: "Presence penalty", seed: "Seed",
+};
+
+/** One "Label: value" line per setting, for a tooltip or a details list. */
+export function modelConfigLines(c) {
+  if (!c) return [];
+  const val = (k, v) => {
+    if (k === "context_length") return `${Number(v).toLocaleString()} tokens`;
+    if (k === "vram_budget") return `${Math.round(v * 100)}%`;
+    if (k === "disable_vision") return "off";
+    if (k === "tensor_parallel") return "on";
+    if (k === "chat_template_override") return "custom";
+    if (k === "cache_ram") return `${v} MiB`;
+    if (k === "llama_extra_args") return Array.isArray(v) ? v.join(" ") : String(v);
+    return String(v);
+  };
+  const out = [];
+  for (const [k, v] of Object.entries(c)) {
+    if (k === "sampling") { for (const [sk, sv] of Object.entries(v || {})) out.push(`${MC_LABELS[sk] || sk}: ${sv}`); }
+    else out.push(`${MC_LABELS[k] || k}: ${val(k, v)}`);
+  }
+  return out;
+}
+
+/** Short form for a chip: "48K ctx · kv q4_0 · +3". Empty string for no settings. */
+export function modelConfigSummary(c) {
+  const lines = modelConfigLines(c);
+  if (!lines.length) return "";
+  const parts = [];
+  let shown = 0;
+  if (c.context_length) { parts.push(`${fmtTokens(c.context_length)} ctx`); shown++; }
+  if (c.kv_cache_dtype) { parts.push(`kv ${c.kv_cache_dtype}`); shown++; }
+  const rest = lines.length - shown;
+  if (rest) parts.push(parts.length ? `+${rest}` : `${rest} setting${rest === 1 ? "" : "s"}`);
+  return parts.join(" · ");
 }

@@ -116,6 +116,32 @@ function breakEvents(replay) {
   return out.sort((a, b) => a.t - b.t);
 }
 
+// Where the airframe's body-frame points are drawn from. Telemetry is the centre of gravity's path,
+// so in flight the mesh hangs from its CG. A design may sit anywhere in its own body frame (a boom
+// at z = 1.8 m is legal), so the model inspector centres the airframe's bounds on the stage instead.
+const STAGE_CENTRE = [-0.1, 0, -0.05]; // FRD body point the inspector camera looks at
+function meshBoundsCentre(spec) {
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  const eat = (p) => {
+    if (!p || p.length < 3) return;
+    for (let k = 0; k < 3; k++) { const v = Number(p[k]); if (Number.isFinite(v)) { lo[k] = Math.min(lo[k], v); hi[k] = Math.max(hi[k], v); } }
+  };
+  for (const b of (spec && spec.booms) || []) { eat(b.start); eat(b.end); }
+  for (const p of (spec && spec.panels) || []) for (const q of p.quad || []) eat(q);
+  for (const pod of (spec && spec.pods) || []) eat(pod.centroid);
+  if (!lo.every(Number.isFinite) || !hi.every(Number.isFinite)) return null;
+  return [(lo[0] + hi[0]) / 2, (lo[1] + hi[1]) / 2, (lo[2] + hi[2]) / 2];
+}
+function meshOrigin(spec, mode) {
+  if (!spec) return [0, 0, 0];
+  if (mode === "stage") {
+    const c = meshBoundsCentre(spec);
+    return c ? [c[0] - STAGE_CENTRE[0], c[1] - STAGE_CENTRE[1], c[2] - STAGE_CENTRE[2]] : [0, 0, 0];
+  }
+  const cg = spec.cg_m;
+  return Array.isArray(cg) && cg.length === 3 && cg.every(Number.isFinite) ? cg : [0, 0, 0];
+}
+
 function meshSignature(spec) {
   if (!spec) return "none";
   try { return JSON.stringify(spec); } catch { return String(Math.random()); }
@@ -344,10 +370,17 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
     boom: fatMat("ink", 1.8),
   };
 
-  function buildGlider(spec, { ghost = false, cg = null, glyph = true } = {}) {
+  function buildGlider(spec, { ghost = false, cg = null, glyph = true, origin = "cg" } = {}) {
+    // root is what callers pose; g holds the body-frame geometry, shifted so the chosen origin
+    // (the CG in flight, the bounds centre on the inspector stage) lands on root's own origin.
+    const root = new THREE.Group();
     const g = new THREE.Group();
+    root.add(g);
     const comps = new Map();
     const src = spec || (glyph ? FALLBACK_SPEC : { booms: [], panels: [], pods: [] });
+    const o = meshOrigin(spec, origin);
+    const oT = b2t(o[0], o[1], o[2]);
+    g.position.set(-oT[0], -oT[1], -oT[2]);
     const boomRole = { balsa: "ink2", spruce: "ink", carbon: "ink3" };
 
     // booms: a fat centre line (reads at any scale) plus a cylinder (reads when close)
@@ -426,8 +459,8 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
       g.add(grp);
       cgMarker = grp;
     }
-    g.userData.comps = comps;
-    return g;
+    root.userData.comps = comps;
+    return root;
   }
 
   function currentSpec() {
@@ -437,12 +470,13 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
   function syncGlider() {
     const spec = currentSpec();
     const wantCg = S.view === "model" ? (S.design && S.design.cg_m) || null : null;
-    const sig = meshSignature(spec) + "|" + (wantCg ? wantCg.join(",") : "") + (spec ? "" : "|glyph");
+    const origin = S.view === "model" ? "stage" : "cg";
+    const sig = meshSignature(spec) + "|" + origin + "|" + (wantCg ? wantCg.join(",") : "") + (spec ? "" : "|glyph");
     if (glider && sig === gliderSig) return;
     if (glider) { gliderSlot.remove(glider); disposeTree(glider); }
     cgMarker = null;
     brokenSig = "";
-    glider = buildGlider(spec, { cg: wantCg, glyph: S.view !== "model" });
+    glider = buildGlider(spec, { cg: wantCg, glyph: S.view !== "model", origin });
     gliderComps = glider.userData.comps;
     gliderSig = sig;
     gliderSlot.add(glider);

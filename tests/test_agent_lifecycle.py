@@ -89,6 +89,28 @@ def test_submit_completes_and_writes_run_files(tmp_path: Path) -> None:
     assert SECRET not in out
 
 
+def test_blank_start_runs_without_a_design_and_scores_invalid(tmp_path: Path) -> None:
+    run_dir = tmp_path / "run"
+    with StubServer(script="slow", port=0, delay=0) as stub:
+        proc = _spawn(
+            run_dir, stub.base_url, "--starting-design", "blank", "--max-turns", "2", "--no-efficiency"
+        )
+        code, out = _finish(proc, 120)
+    assert code == 0, out
+    live = _live(run_dir)
+    assert live["status"] == "completed" and live["starting_design"] == "blank"
+    workspace = run_dir / "workspace"
+    assert (workspace / "DESIGN_SCHEMA.md").exists()
+    assert not (workspace / "design.yaml").exists()
+    summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
+    assert summary["conditions"]["starting_design"] == "blank"
+    assert summary["submission"]["kind"] == "none"
+    assert summary["scorecard"]["valid"] is False
+    assert summary["scorecard"]["primary_score_m"] == 0.0
+    params = json.loads((run_dir / "run.json").read_text(encoding="utf-8"))["params"]
+    assert params["starting_design"] == "blank"
+
+
 def test_existing_run_json_is_updated_not_replaced(tmp_path: Path) -> None:
     run_dir = tmp_path / "run"
     run_dir.mkdir()
