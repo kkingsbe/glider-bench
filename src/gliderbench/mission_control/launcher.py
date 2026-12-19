@@ -28,20 +28,26 @@ from .runs import (
 CommandFactory = Callable[[Path, dict[str, Any]], "list[str]"]
 
 
+_WRITE_RETRY_S = 5.0
+
+
 def _atomic_write_json(path: Path, data: Any) -> None:
     tmp = path.with_name(f"{path.name}.{uuid.uuid4().hex[:8]}.tmp")
     tmp.write_text(json.dumps(data, indent=2), encoding="utf-8")
-    last: Exception | None = None
-    for attempt in range(8):
+    # Windows refuses the replace while another process (a second Mission Control, a virus
+    # scanner) has the file open, so wait for it to let go rather than fail the write.
+    deadline = time.monotonic() + _WRITE_RETRY_S
+    delay = 0.015
+    while True:
         try:
             tmp.replace(path)
             return
-        except PermissionError as exc:
-            last = exc
-            time.sleep(0.015 * (attempt + 1))
-    tmp.unlink(missing_ok=True)
-    if last is not None:
-        raise last
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                tmp.unlink(missing_ok=True)
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.25)
 
 
 # Runs in a short-lived intermediate process: start the worker, print its pid, exit. The worker is then an

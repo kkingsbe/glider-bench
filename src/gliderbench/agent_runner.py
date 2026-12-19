@@ -243,20 +243,34 @@ def _normalize_base_url(base_url: str) -> str:
     return url
 
 
+# How long a write waits for other processes to let go of the file. Windows refuses to replace a
+# file that another process has open, and Mission Control (every instance watching the runs
+# directory) and virus scanners open transcript.json as soon as it changes. A required write
+# waits long enough to outlast them; a best-effort one (live state, rewritten constantly) does not.
+_WRITE_RETRY_S = 30.0
+_BEST_EFFORT_RETRY_S = 0.5
+
+
 def _atomic_write_json(path: Path, data: Any, *, best_effort: bool = False) -> None:
     tmp = path.with_suffix(path.suffix + ".tmp")
     payload = json.dumps(data, indent=2)
-    last_exc: Exception | None = None
-    for attempt in range(8):
+    deadline = time.monotonic() + (_BEST_EFFORT_RETRY_S if best_effort else _WRITE_RETRY_S)
+    written = False
+    delay = 0.015
+    while True:
         try:
-            tmp.write_text(payload, encoding="utf-8")
+            if not written:
+                tmp.write_text(payload, encoding="utf-8")
+                written = True
             tmp.replace(path)
             return
-        except PermissionError as exc:
-            last_exc = exc
-            time.sleep(0.015 * (attempt + 1))
-    if not best_effort and last_exc is not None:
-        raise last_exc
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                if best_effort:
+                    return
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.25)
 
 
 def _http_chat_completion_stream(

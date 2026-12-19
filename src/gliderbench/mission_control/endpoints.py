@@ -1,4 +1,4 @@
-"""Endpoint profiles (`$GLIDERBENCH_HOME/endpoints.json`) and model listing."""
+"""Endpoint profiles (`$GLIDERBENCH_HOME/endpoints.json`, default `./.gliderbench`) and model listing."""
 
 from __future__ import annotations
 
@@ -31,9 +31,14 @@ class ApiError(Exception):
 
 
 def default_endpoints_path() -> Path:
+    """`$GLIDERBENCH_HOME/endpoints.json`, or `./.gliderbench/endpoints.json` when it is unset.
+
+    The default sits in the working directory, next to the runs, rather than in the user's
+    home folder: a process that is confined to its workspace can still save there.
+    """
     home = os.environ.get("GLIDERBENCH_HOME")
-    base = Path(home) if home else Path.home() / ".gliderbench"
-    return base / "endpoints.json"
+    base = Path(home) if home else Path.cwd() / ".gliderbench"
+    return base.resolve() / "endpoints.json"
 
 
 def _opt_str(value: Any, field: str) -> str | None:

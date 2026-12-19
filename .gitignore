@@ -9,6 +9,7 @@ dist/
 build/
 
 # Local runs, replays & generated dashboards
+.gliderbench/
 agent_runs/
 sweep_runs/
 eval_out/

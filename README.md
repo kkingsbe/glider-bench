@@ -141,7 +141,7 @@ The starting condition is part of `conditions` and of the run and prompt fingerp
 
 A run can say how its model is loaded and sampled. The settings are the ones in the Run settings panel of Unsloth Studio: context length, LoRA adapter, KV cache dtype, GPU memory (default or manual layers), VRAM budget, vision, speculative decoding, parallel slots, batch and micro-batch size, tensor parallelism, reasoning budget and message, chat template, mmap/mlock, checkpoints, cache RAM, extra `llama-server` arguments, plus sampling (temperature, top-p, top-k, min-p, repetition and presence penalty, seed).
 
-- **Mission Control:** each model in the New run dialog has a Settings button. "Start from" lists presets saved in Mission Control and, on an Unsloth Studio endpoint, the settings Studio saved for that model, Studio's own presets, and the settings saved for other models. "Save as preset" keeps a config in `$GLIDERBENCH_HOME/model_presets.json`.
+- **Mission Control:** each model in the New run dialog has a Settings button. "Start from" lists presets saved in Mission Control and, on an Unsloth Studio endpoint, the settings Studio saved for that model, Studio's own presets, and the settings saved for other models. "Save as preset" keeps a config in `$GLIDERBENCH_HOME/model_presets.json`. Endpoints and their API keys are kept beside it in `endpoints.json`. `GLIDERBENCH_HOME` defaults to `.gliderbench/` in the directory `gliderbench ui` is started from (git-ignored here).
 - **CLI:** `gliderbench run-agent --model-config cfg.json` (the file is the config object; see `gliderbench/model_config.py` for the keys).
 - **Sweeps:** a `model_config:` mapping under `defaults` or one model in the roster.
 
