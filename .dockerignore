@@ -31,3 +31,4 @@ results
 sweep_runs
 ws_*
 .soarsim_ledgers
+.docker_smoke

@@ -15,7 +15,11 @@ services:
       # has no login: use "127.0.0.1:${GLIDERBENCH_PORT:-8770}:8770" to keep it on this machine.
       - "${GLIDERBENCH_PORT:-8770}:8770"
     volumes:
-      - ./data:/data
+      - type: bind
+        source: ${GLIDERBENCH_DATA:-./data}
+        target: /data
+        bind:
+          create_host_path: true
       # Lets the app start the run_python sandbox containers next to itself. Access to this socket
       # is equivalent to root on the host; see SECURITY.md.
       - /var/run/docker.sock:/var/run/docker.sock

@@ -35,6 +35,8 @@ ENV GLIDERBENCH_HOME=/data/home \
     GLIDERBENCH_EVALUATOR_DIR=/data/evaluator
 WORKDIR /data
 EXPOSE 8770
+HEALTHCHECK --interval=10s --timeout=5s --start-period=20s --retries=3 \
+    CMD ["python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8770/api/runs', timeout=4)"]
 
 # Starts as root only to hand /data and the Docker socket to the unprivileged user (PUID/PGID).
 ENTRYPOINT ["gliderbench-entrypoint"]
