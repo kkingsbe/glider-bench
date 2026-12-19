@@ -21,16 +21,6 @@
       "port": 8772
     },
     {
-      "name": "run-page-design-loop",
-      "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:/Users/Kyle/AppData/Local/Temp/claude/s/645644726607/scratchpad/runs", "--port", "8782"],
-      "env": {
-        "GLIDERBENCH_HOME": "C:/Users/Kyle/AppData/Local/Temp/claude/s/645644726607/scratchpad/home",
-        "PYTHONPATH": "C:/Users/Kyle/Documents/code/glider-bench/.claude/worktrees/run-page-design-loop/src"
-      },
-      "port": 8782
-    },
-    {
       "name": "mission-control-integrity",
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./.pytest_tmp_claude/mc_runs", "--port", "8791"],
@@ -52,6 +42,25 @@
         "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\home-design-loop\\src"
       },
       "port": 8781
+    },
+    {
+      "name": "mission-control-modelcfg",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./.pytest_tmp_claude/modelcfg/runs", "--port", "8794"],
+      "env": {"GLIDERBENCH_HOME": "./.pytest_tmp_claude/modelcfg/home"},
+      "port": 8794
+    },
+    {
+      "name": "stub-studio",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["tests/stub_openai_server.py", "--port", "8795", "--script", "fly", "--delay", "2", "--studio"],
+      "port": 8795
+    },
+    {
+      "name": "stub-plain",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["tests/stub_openai_server.py", "--port", "8796", "--script", "submit"],
+      "port": 8796
     }
   ]
 }

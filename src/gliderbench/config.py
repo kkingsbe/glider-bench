@@ -17,6 +17,7 @@ from typing import Any, get_args
 from gliderbench.seeds import SplitType, TrackType
 
 MODES: tuple[str, ...] = ("iterative", "sample_efficient", "one_shot")
+STARTING_DESIGNS: tuple[str, ...] = ("starter", "blank")
 TRACKS: tuple[str, ...] = get_args(TrackType)
 SPLITS: tuple[str, ...] = get_args(SplitType)
 CONSTRUCTION_CLASSES: tuple[str, ...] = ("open", "balsa_rib", "foamboard", "printed_pla")
@@ -50,6 +51,7 @@ class RunConfig:
     construction_class: str
     allow_python: bool
     max_turns: int
+    starting_design: str = "starter"
 
     @property
     def flights_enabled(self) -> bool:
@@ -90,6 +92,8 @@ def condition_label(conditions: dict[str, Any]) -> str:
         parts.append("no Python tool")
     if c.get("max_turns") is not None:
         parts.append(f"{c['max_turns']} turns max")
+    if c.get("starting_design") == "blank":
+        parts.append("blank-slate start")
     return " · ".join(parts)
 
 
@@ -109,6 +113,7 @@ def resolve_run_config(
     construction_class: str | None = "open",
     allow_python: bool = True,
     max_turns: int = 100,
+    starting_design: str = "starter",
 ) -> RunConfig:
     """Resolve defaults and refuse contradictory settings.
 
@@ -119,6 +124,8 @@ def resolve_run_config(
       an iterative or sample-efficient run gets, never whether there are any.
     * The private ``test`` split exists for the ``standard`` track only.
     * ``construction_class`` None is the open class.
+    * ``starting_design`` is independent of ``mode``: ``starter`` provisions the reference
+      starter glider, ``blank`` provisions no ``design.yaml`` at all.
     """
     if mode not in MODES:
         raise ConfigError(f"mode must be one of {', '.join(MODES)}; got {mode!r}")
@@ -128,6 +135,10 @@ def resolve_run_config(
         raise ConfigError(f"split must be one of {', '.join(SPLITS)}; got {split!r}")
     if split == "test" and track != "standard":
         raise ConfigError(f"The {track!r} track has no private test split; use split='val'.")
+    if starting_design not in STARTING_DESIGNS:
+        raise ConfigError(
+            f"starting_design must be one of {', '.join(STARTING_DESIGNS)}; got {starting_design!r}"
+        )
 
     cls = "open" if construction_class in (None, "") else str(construction_class)
     if cls not in CONSTRUCTION_CLASSES:
@@ -166,6 +177,7 @@ def resolve_run_config(
         construction_class=cls,
         allow_python=allow_python,
         max_turns=turns,
+        starting_design=starting_design,
     )
 
 
@@ -212,6 +224,7 @@ def run_fingerprint(
     temperature: float,
     max_tokens: int,
     prompt_fingerprint: str,
+    model_config: dict[str, Any] | None = None,
 ) -> str:
     """Hash of everything that defines a run besides the simulator: used to decide whether a
     saved result answers the question a sweep is asking."""
@@ -224,6 +237,8 @@ def run_fingerprint(
         "max_tokens": int(max_tokens),
         "prompt": prompt_fingerprint,
     }
+    if model_config:  # absent when unset, so runs saved before model configs keep their fingerprint
+        payload["model_config"] = model_config
     return hashlib.sha256(json.dumps(payload, sort_keys=True).encode("utf-8")).hexdigest()[:16]
 
 
@@ -255,5 +270,6 @@ def infer_conditions(summary: dict[str, Any], scorecard: dict[str, Any] | None =
         "construction_class": None,
         "allow_python": None,
         "max_turns": None,
+        "starting_design": "starter",
         "_legacy": True,
     }
