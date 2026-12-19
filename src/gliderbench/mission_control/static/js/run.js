@@ -1008,7 +1008,8 @@ export function mount(el, params, ctx) {
       const host = scPanel.querySelector(".rd-lr");
       const sc = R.scorecard;
       if (!host || !sc || !sc.seed_results) return;
-      const w = Math.max(320, Math.floor(host.clientWidth));
+      const w = Math.max(200, Math.floor(host.clientWidth));
+      if (!host.clientWidth) return;   // panel hidden: the dock's onSelect redraws when the tab is shown
       host.innerHTML = landingRuleSVG(sc.seed_results, { score: sc.valid ? sc.primary_score_m : null, reference: R.paths && R.paths.reference ? R.paths.reference.primary_score_m : null, width: w, height: 54 });
     }
     let scSig = "";
@@ -1030,21 +1031,27 @@ export function mount(el, params, ctx) {
       }
       const rows = (sc.seed_results || []).map((r, i) => `<tr${r.structural_failure ? ' class="brk"' : ""}>
           <td class="n">${i + 1}</td><td class="mono">${esc(r.name)}</td><td>${esc(String(r.regime).replace(/_/g, " "))}</td>
-          <td class="n">${fmtMetres(r.x_land_m)}</td><td class="n">${fmtMetres(r.y_land_m)}</td><td class="n">${Number(r.flight_time_s).toFixed(2)} s</td>
+          <td class="n">${fmtMetres(r.x_land_m)}</td><td class="n c-drift">${fmtMetres(r.y_land_m)}</td><td class="n">${Number(r.flight_time_s).toFixed(2)} s</td>
           <td class="n">${(Number(r.peak_stress_ratio) * 100).toFixed(0)}%</td>
           <td>${r.structural_failure ? `${breakMarkSVG(10)}<span class="brk"> break${r.break_component ? ", " + esc(String(r.break_component).replace(/^surface:/, "").replace(/:/g, " ")) : ""}</span>` : ""}</td></tr>`).join("");
       const lk = links.map((r) => `<a class="rd-link" href="${esc(r.url)}" target="_blank" rel="noopener">${ICONS.link}<span>${esc(r.name.replace(/\.html$/, "").replace(/_/g, " "))}</span></a>`).join("");
+      // The table is the subject; the summary is its caption. Wide panel: summary column left, table right.
+      // Narrow panel: summary on top, table below (the panel scrolls). The switch is a container query on #rd-p-scorecard.
       scPanel.innerHTML = `
-        <div class="rd-sc-sum">
-          <div class="rd-bignum"><small>Primary score</small><b>${fmtMetres(sc.primary_score_m)}<span> m</span></b></div>
-          <div class="rd-bignum"><small>Median</small><b>${fmtMetres(sc.median_distance_m)}<span> m</span></b></div>
-          <div class="rd-bignum"><small>Min</small><b>${fmtMetres(sc.min_distance_m)}<span> m</span></b></div>
-          <div class="rd-bignum"><small>Max</small><b>${fmtMetres(sc.max_distance_m)}<span> m</span></b></div>
-          <div class="rd-bignum"><small>Break rate</small><b${sc.structural_failure_rate > 0 ? ' class="brk"' : ""}>${fmtPercent(sc.structural_failure_rate)}</b></div>
-          <div class="rd-sc-links"><small>Replays of the best, median and worst seeds</small><div>${lk || '<span class="dim">None saved</span>'}</div></div>
-        </div>
-        <div class="rd-lr" aria-hidden="false"></div>
-        <table class="data rd-sc-table"><thead><tr><th class="n">#</th><th>Seed</th><th>Regime</th><th class="n">Landing, m</th><th class="n">Drift y, m</th><th class="n">Flight time</th><th class="n">Peak stress</th><th>Break</th></tr></thead><tbody>${rows}</tbody></table>`;
+        <div class="rd-sc">
+          <div class="rd-sc-sum">
+            <div class="rd-sc-figs">
+              <div class="rd-fig lead"><small>Primary score</small><b>${fmtMetres(sc.primary_score_m)}<span> m</span></b></div>
+              <div class="rd-fig"><small>Median</small><b>${fmtMetres(sc.median_distance_m)}<span> m</span></b></div>
+              <div class="rd-fig"><small>Min</small><b>${fmtMetres(sc.min_distance_m)}<span> m</span></b></div>
+              <div class="rd-fig"><small>Max</small><b>${fmtMetres(sc.max_distance_m)}<span> m</span></b></div>
+              <div class="rd-fig"><small>Break rate</small><b${sc.structural_failure_rate > 0 ? ' class="brk"' : ""}>${fmtPercent(sc.structural_failure_rate)}</b></div>
+            </div>
+            <div class="rd-lr" aria-hidden="false"></div>
+            <div class="rd-sc-links"><small>Replays of the best, median and worst seeds</small><div>${lk || '<span class="dim">None saved</span>'}</div></div>
+          </div>
+          <div class="rd-sc-tw"><table class="data rd-sc-table"><thead><tr><th class="n">#</th><th>Seed</th><th>Regime</th><th class="n">Landing, m</th><th class="n c-drift">Drift y, m</th><th class="n">Flight time</th><th class="n">Peak stress</th><th>Break</th></tr></thead><tbody>${rows}</tbody></table></div>
+        </div>`;
       drawLandingRule();
       const lr = scPanel.querySelector(".rd-lr");
       lrObserver = new ResizeObserver(() => drawLandingRule());
