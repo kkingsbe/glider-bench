@@ -25,6 +25,7 @@ const CSS = `
 .plate3d .pl-label.brk { color: var(--break-text); }
 .plate3d .pl-label.dim { color: var(--ink-3); }
 .plate3d .pl-label.idx { color: var(--ink-2); font-size: 10.5px; line-height: 12px; }
+.plate3d .pl-label.big { font: 500 13px/16px var(--font-mono); }
 .plate3d .pl-note { position: absolute; inset: 0; display: none; place-items: center; text-align: center;
   padding: var(--s4); color: var(--ink-2); font: 400 var(--fs-s)/var(--lh) var(--font-ui); pointer-events: none; }
 .plate3d .pl-note.on { display: grid; }
@@ -198,6 +199,8 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
   function readPalette() {
     const cs = getComputedStyle(document.documentElement);
     for (const [k, v] of Object.entries(ROLE_VARS)) pal[k] = cs.getPropertyValue(v).trim() || FALLBACK[k];
+    const pc = new THREE.Color(pal.plate);
+    pal.light = pc.r + pc.g + pc.b > 1.5;   // light plate, dark ink: the home exposure needs a different opacity
   }
   readPalette();
 
@@ -474,7 +477,9 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
 
   // ---- ground, rule and reference plane ------------------------------------------------------
   const geo = { xMin: 0, xMax: 35, maxAlt: 5, ref: null };
-  let gridNear = null, gridFar = null, ruleG = null, refPlane = null;
+  let gridNear = null, gridFar = null, ruleG = null, refPlane = null, refMat = null;
+  const HOME_VERTICALS = false;   // faint verticals every 10 m on the home plate
+  const HOME_REF_OVER = 0.8;      // m: how far the reference line runs above the tallest flight
   const altG = new THREE.Group();
   groundG.add(altG);
   let groundSig = "";
@@ -512,6 +517,27 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
     return g;
   }
 
+  // home: a quiet field, not a rule. A 1 px ground line, a short tick every 5 m, and a faint vertical every 10 m.
+  function buildHomeGround(x0, x1, top) {
+    const tick = 0.22;
+    const g = new THREE.Group();
+    const ground = [x0, 0, 0, x1, 0, 0];
+    const ticks = [];
+    const verts = [];
+    for (let x = Math.ceil(x0 / 5) * 5; x <= x1 + 1e-6; x += 5) {
+      ticks.push(x, 0, 0, x, -tick, 0);
+      if (x % 10 === 0 && x > x0 + 1e-6) verts.push(x, 0, 0, x, top, 0);
+    }
+    const seg = (pts, role) => {
+      const bg = new THREE.BufferGeometry();
+      bg.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pts), 3));
+      return new THREE.LineSegments(bg, lineMat(role));
+    };
+    if (HOME_VERTICALS && verts.length) g.add(seg(verts, "line"));
+    g.add(seg(ground.concat(ticks), "ink3"));
+    return g;
+  }
+
   function buildGround() {
     const sig = [geo.xMin, geo.xMax, geo.ref, Math.round(geo.maxAlt * 2)].join("|");
     if (sig === groundSig) return;
@@ -519,11 +545,16 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
     clearGroup(groundG); clearGroup(refG); clearLabels("world-ground"); clearLabels("world-alt");
     groundG.add(altG); clearGroup(altG); refPlane = null;
     const { xMin, xMax } = geo;
-    gridNear = makeGrid(xMin, xMax, 3, 5, "line");
-    gridFar = makeGrid(Math.min(xMin, -5) - 5, xMax + 10, 30, 5, "line");
-    groundG.add(gridNear, gridFar);
-    ruleG = buildRule(xMin, xMax, 1, 0.14, 0.4, 0.05);
-    groundG.add(ruleG);
+    refMat = null;
+    if (detail) {
+      gridNear = makeGrid(xMin, xMax, 3, 5, "line");
+      gridFar = makeGrid(Math.min(xMin, -5) - 5, xMax + 10, 30, 5, "line");
+      groundG.add(gridNear, gridFar);
+      ruleG = buildRule(xMin, xMax, 1, 0.14, 0.4, 0.05);
+      groundG.add(ruleG);
+    } else {
+      groundG.add(buildHomeGround(xMin, xMax, Math.max(4, Math.ceil(geo.maxAlt / 2) * 2)));
+    }
     labelsDirtyGround();
     // altitude scale: a tick every 2 m at the left end of the ground
     {
@@ -539,6 +570,21 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
       ag.setAttribute("position", new THREE.BufferAttribute(new Float32Array(pts), 3));
       altG.add(new THREE.LineSegments(ag, lineMat("ink3")));
     }
+    // home: the reference is one dashed vertical, the line to beat, with its label at the top
+    if (!detail) {
+      if (geo.ref != null) {
+        const H = geo.maxAlt + HOME_REF_OVER;
+        const lg = new LineGeometry();
+        lg.setPositions([geo.ref, 0, 0, geo.ref, H, 0]);
+        refMat = fatMat("ink3", 1.2, { dashed: true, dashSize: 0.1, gapSize: 0.14, transparent: true, depthTest: false, depthWrite: false });
+        const line = new Line2(lg, refMat);
+        line.computeLineDistances();
+        line.renderOrder = 1;
+        refG.add(line);
+        const name = (S.paths && S.paths.reference && S.paths.reference.name) || "reference";
+        addLabel(`${name} ${geo.ref.toFixed(2)} m`, new THREE.Vector3(geo.ref, H, 0), { group: "world-ground", anchor: "c", dy: -19, cls: "dim", prio: 2 });
+      }
+    } else
     // reference plane
     if (geo.ref != null) {
       const H = Math.max(6, geo.maxAlt * 1.35);
@@ -564,7 +610,7 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
     labelGroups["world-ground"] = labelGroups.world;
     for (let x = Math.ceil(geo.xMin / 5) * 5; x <= geo.xMax + 1e-6; x += 5) {
       const last = x + 5 > geo.xMax + 1e-6;
-      addLabel(last ? `${x} m` : String(x), new THREE.Vector3(x, 0, 0.5), { group: "world-ground", anchor: "c", dy: 5, cls: "dim" });
+      addLabel(last ? `${x} m` : String(x), new THREE.Vector3(x, 0, detail ? 0.5 : 0), { group: "world-ground", anchor: "c", dy: detail ? 5 : 8, cls: "dim" });
     }
   }
 
@@ -677,7 +723,8 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
       const mk = (pos, dashed) => {
         const lg = new LineGeometry();
         lg.setPositions(pos);
-        const m = fatMat(broke ? "brk" : "old", 1.2, dashed ? { dashed: true, dashSize: 0.22, gapSize: 0.26 } : {});
+        const m = fatMat(broke ? "brk" : detail ? "old" : "ink", detail ? 1.2 : 1.4,
+          { ...(dashed ? { dashed: true, dashSize: 0.22, gapSize: 0.26 } : {}), ...(detail ? {} : { transparent: true, depthTest: false, depthWrite: false }) });
         const l = new Line2(lg, m);
         if (dashed) l.computeLineDistances();
         trailsG.add(l);
@@ -695,7 +742,8 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
         for (const [dx, dz] of [[1, 1], [1, -1]]) {
           const lg = new LineGeometry();
           lg.setPositions([x - dx * s, z - dz * s, 0, x + dx * s, z + dz * s, 0]);
-          const l = new Line2(lg, fatMat("brk", 2));
+          const l = new Line2(lg, fatMat("brk", 2, detail ? {} : { transparent: true, depthTest: false, depthWrite: false }));
+          if (!detail) l.renderOrder = 5;
           trailsG.add(l);
           obj.cross.push(l);
         }
@@ -712,16 +760,16 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
     const lat = trailData[trailData.length - 1];
     for (const t of trailData) {
       if (t === lat || t === best || !(t.points && t.points.length > 1)) continue;
-      addLabel(`#${t.index}`, new THREE.Vector3(t.x_land_m, 0, 0.5), { group: "world-trails", anchor: "c", dy: 22, cls: "dim idx", prio: 1, declutter: true });
+      addLabel(`#${t.index}`, new THREE.Vector3(t.x_land_m, 0, detail ? 0.5 : 0), { group: "world-trails", anchor: "c", dy: detail ? 22 : 27, cls: "dim idx", prio: 1, declutter: true });
     }
-    const lab = (t, text, cls, prio, dy) => addLabel(text, new THREE.Vector3(t.x_land_m, 0, 0.5),
+    const lab = (t, text, cls, prio, dy) => addLabel(text, new THREE.Vector3(t.x_land_m, 0, detail ? 0.5 : 0),
       { group: "world-trails", anchor: "c", dy, cls, prio, declutter: true });
     if (best && best !== lat && best.x_land_m > 0) {
       // second row when it sits close to the latest label, so "best" always survives
       const near = lat && Math.abs(best.x_land_m - lat.x_land_m) < 14;
-      lab(best, `#${best.index} ${best.wind} · best ${best.x_land_m.toFixed(1)} m`, "", 3.5, near ? 38 : 22);
+      lab(best, `#${best.index} ${best.wind} · best ${best.x_land_m.toFixed(1)} m`, "", 3.5, detail ? (near ? 38 : 22) : (near ? 47 : 26));
     }
-    if (lat) lab(lat, `#${lat.index} ${lat.wind} · ${lat.x_land_m.toFixed(1)} m`, "ink", 4, 22);
+    if (lat) lab(lat, `#${lat.index} ${lat.wind} · ${lat.x_land_m.toFixed(1)} m`, detail ? "ink" : "ink big", 4, detail ? 22 : 26);
     restyleTrails();
   }
   function nearestPoint(points, x, z) {
@@ -732,8 +780,33 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
     }
     return bi;
   }
+  // home: a long exposure. Flights are bone ink at low opacity so overlaps build up; the best flight and the
+  // latest are full strength, breaks stay red. Draw order: latest, best, breaks, the rest.
+  const HOME_OLD_A = { dark: 0.48, light: 0.42 };
+  function restyleHomeTrails() {
+    const latest = trailData[trailData.length - 1].index;
+    const best = trailData.reduce((m, t) => (t.x_land_m > (m ? m.x_land_m : -Infinity) ? t : m), null);
+    for (const o of trailObjs) {
+      const t = trailData.find((q) => q.index === o.index);
+      const broke = t && t.structural_failure;
+      const isLatest = o.index === latest;
+      const isBest = !!best && o.index === best.index;
+      let role = "ink", w = 1.5, a = pal.light ? HOME_OLD_A.light : HOME_OLD_A.dark, order = 1;
+      if (isLatest) { w = 2.4; a = 1; order = 4; }
+      else if (isBest) { w = 2; a = 1; order = 3; }
+      if (broke) { role = "brk"; a = 1; if (!isLatest) { w = Math.max(w, 1.6); order = Math.max(order, 2); } }
+      for (const l of [...o.solid, o.post].filter(Boolean)) {
+        l.material.userData.role = role;
+        l.material.linewidth = w;
+        l.material.opacity = a;
+        l.material.color.set(pal[role]);
+        l.renderOrder = order;
+      }
+    }
+  }
   function restyleTrails() {
     if (!trailData.length) return;
+    if (!detail) { restyleHomeTrails(); return; }
     const latest = trailData[trailData.length - 1].index;
     for (const o of trailObjs) {
       const t = trailData.find((q) => q.index === o.index);
@@ -932,6 +1005,7 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
   const desiredLook = new THREE.Vector3();
   const lookNow = new THREE.Vector3();
   let homeFit = null;
+  const HOME_EL = 7;   // degrees of camera elevation on the home plate
 
   function orbitPos(o, target, out) {
     return out.set(
@@ -951,16 +1025,29 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
   }
   function layoutCamera() {
     if (!detail) {
-      // fixed side-on: ground sits near the bottom fifth, trails fill the plate
-      const dist = fitDistance();
+      // fixed side-on frame that fills the plate: 0 m near the left edge (room for the altitude numerals), the last
+      // metre near the right edge, the ground line high enough to leave the landing labels below it, and the tallest
+      // flight (plus the reference label) under the top edge. Whichever of width and height binds sets the scale.
+      const W = size.w, H = size.h;
+      const reserve = H < 260 ? 62 : 74;                         // px under the ground line: tick numerals, landing labels
+      const groundY0 = Math.min(H * 0.84, H - reserve);
+      const mL = 44, mR = 22, topPad = 46;
+      const xr = Math.max(1, geo.xMax - geo.xMin);
+      const pxW = (W - mL - mR) / xr;
+      const pxH = Math.max(1, groundY0 - topPad) / Math.max(4, geo.maxAlt);
+      const px = Math.max(1, Math.min(pxW, pxH));
+      // a tall plate (width binds): lift the ground so the spare height is not all above the flights
+      const groundY = groundY0 - Math.max(0, groundY0 - topPad - Math.max(4, geo.maxAlt) * px - 30) * 0.5;
+      const left0 = mL + Math.max(0, (W - mL - mR - xr * px) / 2);   // centre the field when height binds
       const vf = THREE.MathUtils.degToRad(camera.fov);
-      const visH = 2 * dist * Math.tan(vf / 2);
-      const cx = (geo.xMin + geo.xMax) / 2;
-      const cy = visH * 0.3 - 0.05 * visH * 0.0;
-      const el = THREE.MathUtils.degToRad(11);
+      const dist = (H / px) / 2 / Math.tan(vf / 2);
+      const cx = geo.xMin + (W / 2 - left0) / px;
+      const cy = (groundY - H / 2) / px;
+      const el = THREE.MathUtils.degToRad(HOME_EL);
       camera.position.set(cx, cy + Math.sin(el) * dist, Math.cos(el) * dist);
       camera.lookAt(cx, cy, 0);
       camera.updateMatrixWorld();
+      if (refMat) { refMat.dashSize = 2 / px; refMat.gapSize = 3 / px; }   // the table's reference dash: 2 px on, 3 px off
       return;
     }
     if (S.view === "exposure" && orbit.exposure.fit) orbit.exposure.dist = fitDistance(exposureInset());
@@ -1075,6 +1162,7 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
   }
   function onTheme() {
     readPalette();
+    if (!detail) restyleTrails();
     applyPalette();
     requestRender();
   }

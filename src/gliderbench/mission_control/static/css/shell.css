@@ -81,6 +81,15 @@ details.adv[open] > summary { margin-bottom: var(--s2); }
 .test-result { min-height: var(--lh); }
 .test-result.ok { color: var(--ok); }
 .test-result.bad { color: var(--break-text); }
+/* 761-913px: the bar no longer fits at its natural width (914px). Tighten the gaps and let
+   the endpoint text give way (ellipsis; the full text stays in its title). Below 761px the
+   arrangement that follows takes over. */
+@media (min-width: 761px) and (max-width: 913px) {
+  .appbar { gap: var(--s4); }
+  .ep-status { min-width: 0; flex: 0 1 auto; max-width: none; }
+  .appbar > * { flex-shrink: 0; }
+  .appbar > .ep-status { flex-shrink: 1; }
+}
 @media (max-width: 760px) {
   .appbar { flex-wrap: wrap; height: auto; min-height: var(--bar-h); row-gap: 0; column-gap: var(--s4); padding: 0 var(--s3); }
   .wordmark span { display: none; }

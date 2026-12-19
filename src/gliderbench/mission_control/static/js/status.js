@@ -24,8 +24,9 @@ const MARKS = {
   failed: `<path d="M1,1l8,8M9,1l-8,8" stroke="var(--break)" stroke-width="1.8"/>`,
   // bar: stopped on request
   stopped: `<rect y="3.5" width="10" height="3" fill="var(--ink)"/>`,
-  // half-filled red square: the worker vanished without a final status
-  interrupted: `<rect x=".5" y=".5" width="9" height="9" fill="none" stroke="var(--break)"/><rect x="1" y="5" width="8" height="4" fill="var(--break)"/>`,
+  // half-filled neutral square: the worker vanished without a final status. No verdict, not a
+  // failure, so it is drawn in --ink-2 like a stopped run; red is kept for failed.
+  interrupted: `<rect x=".5" y=".5" width="9" height="9" fill="none" stroke="var(--ink-2)"/><rect x="1" y="5" width="8" height="4" fill="var(--ink-2)"/>`,
 };
 
 export function statusMark(status) {

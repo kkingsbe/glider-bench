@@ -3,12 +3,13 @@
 import { statusHTML, statusMark, LIVE_STATUSES } from "./status.js";
 import { esc, fmtDuration, fmtMetres, fmtPercent, fmtMass, fmtMm, fmtUpdated, modelName, modeLabel, toolPreview } from "./format.js";
 
-const SIG_H = 38, SIG_PAD = 22;                // cell padding either side of the plot (regular tier: 14 left, so the Turns sort arrow hanging in the gutter clears the ruler; 8 right)
+const SIG_H = 49, SIG_PAD = 22;               // cell padding either side of the plot (regular tier: 14 left, so the Turns sort arrow hanging in the gutter clears the ruler; 8 right)
 const SIG_PAD_C = 12, SIG_MIN_C = 224;         // compact tier (wrapper narrower than the regular minimum sum): tighter cell padding, 4.48 px/m plot
-const SIG_MIN = 308, SIG_MAX = 600;            // plot width: 6.16 px/m at the narrowest, 12 px/m at the widest
+const SIG_MIN = 308, SIG_MID = 600, SIG_MAX = 900;            // plot width: 6.16 px/m at the narrowest, 18 px/m at the widest
 let SIG_W = SIG_MIN, PX_PER_M = SIG_W / 50;    // 0-50 m spans the whole plot, shared by every row
-const GROUND_Y = 29, Z_SCALE = 4;
+const GROUND_Y = 45.5, Z_SCALE = 4;           // the ground line is the plot's bottom pixel row but three (a 3 px floor under it); one altitude scale for every row, so the fixture's 9 m flights reach ~82% of the row
 const POLL_MS = 3000;
+const RETRY_MS = [10000, 30000, 60000];   // a failed paths request is tried again after 10 s, then 30 s, then every 60 s (on the poll that follows)
 const SLOT_MAX = 30;
 const REF_M = 29.33;
 const SCORE_NOTE = "Primary score is the mean landing distance over 20 held-out wind seeds, counting a backwards landing as 0 m.";   // the table footer's sentence, also the first-run plate's caption
@@ -54,59 +55,62 @@ function plateFallbackSVG(note) {
 const sx = (m) => Math.max(0, Math.min(SIG_W, m * PX_PER_M));
 const sy = (z) => GROUND_Y - z * Z_SCALE;
 
-function ruleSVG() {
-  let d = "";
-  const b = 5 * PX_PER_M;
-  for (let i = 0; i < 10; i += 2) d += `M${(i * b).toFixed(1)},30h${b.toFixed(1)}v3h-${b.toFixed(1)}z`;
-  return `<path d="M0,${GROUND_Y}H${SIG_W}" class="s-axis"/><path d="${d}" class="s-rule"/>`;
+// the field every plot shares: grid verticals at 10-40 m (under the header numerals), the dashed 29.33 m reference, the ground line.
+// All three run the full height of the row, so the rows stack into one field; the reference's dash period (5) divides the 50 px row pitch, so its dashes tile across rows
+const px = (x) => (Math.floor(x) + 0.5).toFixed(1);   // the pixel column the metre falls in, so a 1 px line is one crisp column (at most half a pixel from the header numeral)
+function fieldSVG(dashedGround) {
+  let g = "";
+  for (let m = 10; m <= 40; m += 10) g += `M${px(m * PX_PER_M)},0V${SIG_H}`;
+  return `<path d="${g}" class="s-grid"/><path d="M${px(REF_M * PX_PER_M)},0V${SIG_H}" class="s-ref"/><path d="M0,${GROUND_Y}H${SIG_W}" class="s-axis${dashedGround ? " dashed" : ""}"/>`;
 }
 
-function pathD(points) {
-  return points.map((p, i) => `${i ? "L" : "M"}${(p[0] * PX_PER_M).toFixed(1)},${sy(p[1]).toFixed(1)}`).join("");
+function pathD(points, mx = (m) => m * PX_PER_M, my = sy) {   // the mappers default to the table plot's scale; the idle panel's plate passes its own
+  return points.map((p, i) => `${i ? "L" : "M"}${mx(p[0]).toFixed(1)},${my(p[1]).toFixed(1)}`).join("");
 }
 
-const TICK_Y = 14, MARK_H = 10;   // landings run TICK_Y to the axis; the mean's triangle stands on top of that band
+// a flight as drawn, in segments [points, broken, tail]: a structural failure draws its flight normally up to the break and the rest from the break on in --break; one that has no usable break index is broken whole
+function flightSegs(f) {
+  const pts = f.points || [];
+  if (pts.length < 2) return [];
+  const bi = f.structural_failure && f.break_index != null ? f.break_index : null;
+  if (bi != null && bi > 0) return [[pts.slice(0, bi + 1), false, false], [pts.slice(bi), true, true]];
+  return [[pts, !!f.structural_failure, false]];
+}
+
+const TICK_H = 16, MARK_H = 10;   // landings rise TICK_H from the ground line; the mean is a line the full height of the row with its triangle hanging from the top edge
 const WIDE_PX_M = 8;   // 2 px ticks and a 12 px mean from 8 px/m up; 1.5 px and 10 px below
 
-function sigSVG(r, data) {
+function sigSVG(r, data, failed) {
   const WIDE = PX_PER_M >= WIDE_PX_M;
   // one clipPath per plot, so the document has no duplicate ids; stable for a run, so unchanged cells still diff equal
   const clip = "sig-clip-" + String(r.run_id).replace(/[^A-Za-z0-9_-]/g, (c) => "_" + c.charCodeAt(0).toString(16) + "_");
-  let body = `<path d="M${(REF_M * PX_PER_M).toFixed(1)},2V36" class="s-ref"/>`;
+  let body = "";
   if (data) {
     const flights = data.flights || [];
     const live = LIVE_STATUSES.has(r.status);
     let paths = "";
     flights.forEach((f, i) => {
-      const pts = f.points || [];
-      if (pts.length < 2) return;
       const latest = live && i === flights.length - 1;
-      const bi = f.structural_failure && f.break_index != null ? f.break_index : null;
-      if (bi != null && bi > 0) {
-        paths += `<path d="${pathD(pts.slice(0, bi + 1))}" class="s-path${latest ? " latest" : ""}"/>`;
-        paths += `<path d="${pathD(pts.slice(bi))}" class="s-path brk"/>`;
-      } else {
-        paths += `<path d="${pathD(pts)}" class="s-path${latest ? " latest" : ""}${f.structural_failure ? " brk" : ""}"/>`;
-      }
+      for (const [seg, brk, tail] of flightSegs(f)) paths += `<path d="${pathD(seg)}" class="s-path${latest && !tail ? " latest" : ""}${brk ? " brk" : ""}"/>`;
     });
     let ticks = "";
     const hw = WIDE ? 1 : 0.75;   // half a tick's stroke: edge landings stay whole inside the plot
     for (const s of data.seeds || []) {
       const x = Math.min(SIG_W - hw, Math.max(hw, s.x_land_m * PX_PER_M));
-      ticks += `<path d="M${x.toFixed(1)},${TICK_Y}V${GROUND_Y}" class="s-tick${s.structural_failure ? " brk" : ""}"/>`;
+      ticks += `<path d="M${x.toFixed(1)},${GROUND_Y - TICK_H}V${GROUND_Y}" class="s-tick${s.structural_failure ? " brk" : ""}"/>`;
     }
     let mark = "";
     if (data.primary_score_m != null) {
-      const mx = sx(data.primary_score_m).toFixed(1), hwm = WIDE ? 6 : 5;   // the mean: a stem through the landings, a triangle whose tip rests on the top of the tick band
-      mark = `<path d="M${mx},${TICK_Y}V${GROUND_Y}" class="s-stem"/><path d="M${mx},${TICK_Y}l-${hwm},-${MARK_H}h${hwm * 2}z" class="s-mark"/>`;
+      const mx = sx(data.primary_score_m).toFixed(1), hwm = WIDE ? 6 : 5;   // the mean: a solid line the full height of the row, a triangle (tip down) hanging from the top edge on it
+      mark = `<path d="M${mx},0V${SIG_H}" class="s-stem"/><path d="M${mx},${MARK_H}l-${hwm},-${MARK_H}h${hwm * 2}z" class="s-mark"/>`;
     }
     body += `<g clip-path="url(#${clip})">${paths}</g>${ticks}${mark}`;
   }
   const nF = data ? (data.flights || []).length : 0, nS = data ? (data.seeds || []).length : 0;
   const label = data
     ? `${nF} test flight${nF === 1 ? "" : "s"}${nS ? `, ${nS} held-out landing${nS === 1 ? "" : "s"}` : ""}`
-    : "Flight paths";
-  return `<svg class="sig${WIDE ? " wide" : ""}" width="${SIG_W}" height="${SIG_H}" viewBox="0 0 ${SIG_W} ${SIG_H}" role="img" aria-label="${esc(label)}"><defs><clipPath id="${clip}"><rect x="0" y="0" width="${SIG_W}" height="${SIG_H}"/></clipPath></defs>${ruleSVG()}${body}</svg>`;
+    : failed ? "Flight paths did not load" : "Flight paths";
+  return `<svg class="sig${WIDE ? " wide" : ""}" width="${SIG_W}" height="${SIG_H}" viewBox="0 0 ${SIG_W} ${SIG_H}" role="img" aria-label="${esc(label)}"><defs><clipPath id="${clip}"><rect x="0" y="0" width="${SIG_W}" height="${SIG_H}"/></clipPath></defs>${fieldSVG()}${body}</svg>`;
 }
 
 const firstLine = (s) => (s ? String(s).split("\n").filter(Boolean).pop() : "");
@@ -124,16 +128,117 @@ function axisSVG() {
 
 /* ---------------- first-run plate: the empty 0-50 m range a first run will fill ---------------- */
 
-// drawn with the table plot's vocabulary (ground line, 5 m rule, dashed reference, header numerals) but in percentages of its own width, so it needs no measuring
+// drawn with the table plot's vocabulary (ground line, 10 m grid verticals, dashed reference, header numerals; the grid starts under the reference label) but in percentages of its own width, so it needs no measuring
 function firstPlateSVG() {
   const p = (m) => `${(m * 2).toFixed(2)}%`;
   let rule = "", ticks = "";
-  for (let i = 0; i < 10; i += 2) rule += `<rect x="${i * 10}%" y="81" width="10%" height="3" class="s-rule"/>`;
+  for (let m = 10; m <= 40; m += 10) rule += `<line x1="${p(m)}" x2="${p(m)}" y1="16" y2="80" class="s-grid"/>`;
   for (let m = 0; m <= 50; m += 10) {
     const edge = m === 0 ? " lo" : m === 50 ? " hi" : "";
     ticks += `<line x1="${p(m)}" x2="${p(m)}" y1="0" y2="4" class="a-tick${edge}"/><text x="${p(m)}" y="14" text-anchor="${m === 0 ? "start" : m === 50 ? "end" : "middle"}">${m === 50 ? "50 m" : m}</text>`;
   }
-  return `<svg class="sig first-sig" aria-hidden="true" focusable="false"><line x1="0" x2="100%" y1="80.5" y2="80.5" class="s-axis"/>${rule}<line x1="${p(REF_M)}" x2="${p(REF_M)}" y1="2" y2="84" class="s-ref"/><g class="sig-axis" transform="translate(0,90)">${ticks}</g></svg>`;
+  return `<svg class="sig first-sig" aria-hidden="true" focusable="false">${rule}<line x1="${p(REF_M)}" x2="${p(REF_M)}" y1="0" y2="80" class="s-ref"/><line x1="0" x2="100%" y1="80.5" y2="80.5" class="s-axis"/><g class="sig-axis" transform="translate(0,90)">${ticks}</g></svg>`;
+}
+
+/* ---------------- the field so far: every test flight of every run on one plate (the idle panel) ---------------- */
+
+// the best run: the highest primary score; a tie goes to the most recently updated
+function bestRun(runs) {
+  let best = null;
+  for (const r of runs) {
+    if (r.primary_score_m == null) continue;
+    if (!best || r.primary_score_m > best.primary_score_m || (r.primary_score_m === best.primary_score_m && (r.updated_at || 0) > (best.updated_at || 0))) best = r;
+  }
+  return best;
+}
+
+const FP_PAD = 16, FP_AXIS = 22, FP_GRID_TOP = 20;   // plate: side margins, the ruler band under the ground line, where the grid verticals start (under the labels)
+const FP_TICK_H = 18, FP_Z10 = 0.85, FP_LABEL_BASE = 10;   // best run's landings rise 18 px; 10 m of altitude reaches 85% of the height above the ground; label baseline beside the mean's triangle
+
+// Pixel-space SVG sized to the plate's box (the caller measures it), so every 1 px line sits on whole pixels at any width; rebuilt when the box or the data changes.
+// snap = {runs, data: Map(runId -> paths)}. Returns {svg, flights} (flights = how many paths are on the plate).
+function fieldPlateSVG(W, H, snap) {
+  if (W < 40 || H < 40) return { svg: "", flights: 0 };
+  const gy = H - FP_AXIS;                                // the ground line's pixel row
+  const gyc = gy + 0.5;
+  const inner = W - 2 * FP_PAD;
+  const xm = (m) => FP_PAD + (m * inner) / 50;
+  const zpx = (FP_Z10 * gy) / 10;
+  const col = (x) => Math.floor(x) + 0.5;                // the pixel column a 1 px vertical falls in
+  const yz = (z) => gyc - z * zpx;
+  const best = bestRun(snap.runs);
+  const ref = col(xm(REF_M));
+  let grid = "", ruler = "";
+  for (let m = 10; m <= 40; m += 10) grid += `M${col(xm(m))},${FP_GRID_TOP}V${gy}`;
+  for (let m = 0; m <= 50; m += 10) {
+    const x = m === 0 ? FP_PAD : m === 50 ? W - FP_PAD : xm(m);
+    ruler += `<path d="M${col(x)},${gy}v4" class="a-tick"/><text x="${x.toFixed(1)}" y="${H - 6}" text-anchor="middle" class="fp-n">${m === 50 ? "50 m" : m}</text>`;
+  }
+  const flightD = (f) => flightSegs(f).map(([seg, brk]) => [pathD(seg, xm, yz), brk]);
+  let paths = "", top = "", n = 0;
+  for (const r of snap.runs) {
+    const data = snap.data.get(r.run_id);
+    if (!data) continue;
+    for (const f of data.flights || []) {
+      const segs = flightD(f);
+      if (!segs.length) continue;
+      n++;
+      for (const [d, brk] of segs) {
+        paths += `<path d="${d}" class="s-path${brk ? " brk" : ""}"/>`;
+        if (best && r.run_id === best.run_id) top += `<path d="${d}" class="s-path best${brk ? " brk" : ""}"/>`;
+      }
+    }
+  }
+  let ticks = "", marks = "", labels = "";
+  const bestData = best ? snap.data.get(best.run_id) : null;
+  if (bestData) {
+    for (const s of bestData.seeds || []) {
+      const x = Math.min(W - FP_PAD - 1, Math.max(FP_PAD + 1, xm(s.x_land_m)));
+      ticks += `<path d="M${x.toFixed(1)},${gy - FP_TICK_H}V${gy}" class="s-tick${s.structural_failure ? " brk" : ""}"/>`;
+    }
+  }
+  // the other scored runs' means: a short stem and a small triangle hanging from the top edge, no label (one per distinct column)
+  const taken = new Set(best ? [col(xm(best.primary_score_m))] : []);
+  const others = [];
+  for (const r of snap.runs) {
+    if (r.primary_score_m == null || r === best) continue;
+    const x = col(xm(r.primary_score_m));
+    if (taken.has(x)) continue;
+    taken.add(x);
+    others.push(x);
+    marks += `<path d="M${x},0V16" class="fp-stem"/><path d="M${x},6l-3,-6h6z" class="fp-tri"/>`;
+  }
+  // the best run's mean: a solid line the full height of the plate, its triangle hanging from the top edge, the score beside the triangle
+  const bx = best ? col(xm(best.primary_score_m)) : null;
+  if (best) marks += `<path d="M${bx},0V${gy}" class="s-stem"/><path d="M${bx},10l-6,-10h12z" class="s-mark"/>`;
+  // labels at the top: the score beside its triangle, the reference beside its dashed line; each goes to the side with room, and the two never meet
+  const CW = 7.3, UW = 6.3;                              // mono and UI 12 px advance, rounded up
+  const refText = `classic_balsa ${REF_M.toFixed(2)} m`;
+  const bestText = best ? `${fmtMetres(best.primary_score_m)} m` : "";
+  const wr = refText.length * UW, wb = (bestText.length - 2) * CW + 2 * UW;   // the unit and its space are set in the UI face
+  const obstacles = [ref, ...(best ? [bx] : []), ...others];
+  // each label tries (side, row) slots, the cheapest valid pair wins: same row beats a second row, the right of its line beats the left; a slot is valid if it stays on the plate and no line or marker runs through it
+  const slot = (side, row, x, w, gap) => ({ side, row, a: side === "r" ? x + gap : x - gap - w, w });
+  const ok = (t, own) => t.a >= 3 && t.a + t.w <= W - 3 && obstacles.every((o) => o === own || o < t.a - 2 || o > t.a + t.w + 2);
+  const slots = (x, w, gap, own) => [["r", 0], ["l", 0], ["r", 1], ["l", 1]].map(([sd, rw]) => slot(sd, rw, x, w, gap)).filter((t) => ok(t, own));
+  const rs = slots(ref, wr, 6, ref), bs = best ? slots(bx, wb, 9, bx) : [null];
+  let pick = null, cost = Infinity;
+  for (const r of rs) for (const b of bs) {
+    if (b && b.row === r.row && b.a < r.a + r.w + 8 && r.a < b.a + b.w + 8) continue;   // two labels on one row keep 8 px apart
+    const c = (b ? b.row * 4 + (b.side === "l") : 0) + r.row * 4 + (r.side === "l");
+    if (c < cost) { cost = c; pick = { b, r }; }
+  }
+  if (!pick) pick = { b: best ? slot("l", 1, bx, wb, 9) : null, r: slot("r", 0, ref, wr, 6) };   // nothing fits (a very narrow plate): still drawn, never silently dropped
+  const lab = (t, cls, text) => `<text x="${(t.side === "r" ? t.a : t.a + t.w).toFixed(1)}" y="${FP_LABEL_BASE + t.row * 14}" text-anchor="${t.side === "r" ? "start" : "end"}" class="${cls}">${text}</text>`;
+  if (pick.b) labels += lab(pick.b, "fp-best", `${esc(fmtMetres(best.primary_score_m))}<tspan class="fp-u"> m</tspan>`);
+  labels += lab(pick.r, "fp-ref", esc(refText));
+  if (pick.r.row || (pick.b && pick.b.row)) grid = grid.replace(new RegExp(`,${FP_GRID_TOP}V`, "g"), `,${FP_GRID_TOP + 12}V`);   // a label on a second row: the grid starts below it
+  const nRuns = snap.runs.length;
+  const nFail = snap.failed ? snap.failed.size : 0;   // runs whose paths did not load: said plainly, never counted as runs without flights
+  const lead = !nFail ? `All test flights from ${nRuns} run${nRuns === 1 ? "" : "s"}.` : snap.data.size === 0 ? "Flight paths could not be loaded." : `Test flights from ${nRuns - nFail} of ${nRuns} runs.`;
+  const aria = `${lead} ${best ? `Best primary score ${fmtMetres(best.primary_score_m)} m, ${best.run_id}.` : "No run has been scored yet."} Reference ${refText}.`;
+  const svg = `<svg class="sig fld-sig wide" width="${W}" height="${H}" viewBox="0 0 ${W} ${H}" role="img" aria-label="${esc(aria)}"><g aria-hidden="true"><path d="${grid}" class="s-grid"/><path d="M${ref},0V${gy}" class="s-ref"/><path d="M0,${gyc}H${W}" class="s-axis"/>${ruler}${paths}${top}${ticks}${marks}${labels}</g></svg>`;
+  return { svg, flights: n };
 }
 
 /* ---------------- page ---------------- */
@@ -144,10 +249,10 @@ export function mount(el, params, ctx) {
     runs: null, queue: { active: null, queued: [] }, error: null,
     selected: new Set(), sort: null, filter: "",
     cache: new Map(),         // runId -> {key, data}
-    visible: new Set(), pending: new Set(), inflight: 0,
+    visible: new Set(), pending: new Set(), fetching: new Set(), inflight: 0,
     rows: new Map(),          // runId -> {tr, cells, html}
     fresh: new Set(),
-    live: null,
+    live: null, snap: null, fw: { w: 0, h: 0 },   // snap: what the idle plate draws from; fw: the plate's measured box
     stopArmed: false, stopping: false,
   };
   let disposed = false;
@@ -163,11 +268,11 @@ export function mount(el, params, ctx) {
           <h2 id="runs-heading">All runs <span class="dim" id="run-count"></span></h2>
           <input id="filter" class="input" type="search" placeholder="Filter runs" aria-label="Filter runs" autocomplete="off">
           <button id="compare" class="btn" type="button" disabled title="Comparing runs arrives in Phase 2">Compare</button>
-          <div class="lg" aria-label="Legend">
-            <span><svg width="14" height="10" aria-hidden="true"><path d="M1,8C5,1 9,1 13,8" fill="none" stroke="var(--ink-3)"/></svg>test-flight paths</span>
+          <div class="lg" role="group" aria-label="Legend">
+            <span><svg width="14" height="10" aria-hidden="true"><path d="M1,8C5,1 9,1 13,8" fill="none" stroke="var(--ink)" stroke-opacity=".4"/><path d="M1,8C4,3 9,2 13,8" fill="none" stroke="var(--ink)" stroke-opacity=".4"/></svg>test-flight paths</span>
             <span><svg width="8" height="12" aria-hidden="true"><path d="M4,0v12" stroke="var(--ink)" stroke-width="2"/></svg>held-out seed landing</span>
             <span><svg width="8" height="12" aria-hidden="true"><path d="M4,0v12" stroke="var(--break)" stroke-width="2"/></svg>break</span>
-            <span><svg width="12" height="14" aria-hidden="true"><path d="M6,14V8" stroke="var(--ink)"/><path d="M6,9L0,0h12z" fill="var(--ink)"/></svg>primary score (mean of 20)</span>
+            <span><svg width="12" height="14" aria-hidden="true"><path d="M6,0V14" stroke="var(--ink)"/><path d="M6,9L0,0h12z" fill="var(--ink)"/></svg>primary score (mean of 20)</span>
             <span><svg width="8" height="10" aria-hidden="true"><path d="M4,0v10" stroke="var(--ink-3)" stroke-dasharray="2 2"/></svg>classic_balsa 29.33 m</span>
           </div>
         </div>
@@ -222,13 +327,16 @@ export function mount(el, params, ctx) {
       w[COL.run] += Math.round(first * 36 / 64);
       w[COL.model] += first - Math.round(first * 36 / 64);
       extra -= first;
-      const toSig = Math.min(extra, SIG_MAX - SIG_MIN);
-      w[COL.sig] += toSig;
-      extra -= toSig;
+      const toSig1 = Math.min(extra, SIG_MID - SIG_MIN);   // the plot grows to its first stop (as before)
+      w[COL.sig] += toSig1;
+      extra -= toSig1;
       const numCols = [COL.flights, COL.turns, COL.score, COL.median, COL.breaks, COL.elapsed, COL.updated];
-      const toNum = Math.min(14, Math.floor(extra / numCols.length));   // plot at its cap: the numeric columns each take up to 14 px (the same for all) before Run/Model/Status
+      const toNum = Math.min(14, Math.floor(extra / numCols.length));   // then the numeric columns each take up to 14 px (the same for all)
       numCols.forEach((i) => { w[i] += toNum; });
       extra -= toNum * numCols.length;
+      const toSig2 = Math.min(extra, SIG_MAX - SIG_MID);   // then all of the rest goes to the plot, up to its cap, before Run/Model/Status
+      w[COL.sig] += toSig2;
+      extra -= toSig2;
       const run = Math.floor(extra * 0.45), model = Math.floor(extra * 0.35), status = Math.floor(extra * 0.2);
       w[COL.run] += run + (extra - run - model - status);   // rounding remainder goes to Run
       w[COL.model] += model;
@@ -334,8 +442,8 @@ export function mount(el, params, ctx) {
   const runById = (id) => (S.runs || []).find((r) => r.run_id === id);
 
   function renderAll() {
-    errBox.hidden = !S.error;
-    if (S.error) errBox.textContent = `${S.error} Retrying every few seconds; what is shown may be out of date.`;
+    if (errBox.hidden !== !S.error) errBox.hidden = !S.error;
+    if (S.error) setText(errBox,  `${S.error} Retrying every few seconds; what is shown may be out of date.`);
     renderPanel();
     renderTable();
   }
@@ -404,12 +512,51 @@ export function mount(el, params, ctx) {
     }
     teardownLive();
     const queued = S.queue.queued.map(runById).filter(Boolean);
-    setPanel("idle", `<section class="compact idle" aria-label="No run in flight">
-      ${queued.length
-        ? `<div><h2>Next run starts within a second or two</h2><p class="dim">Nothing is running right now. Runs go one at a time.</p></div>`
-        : `<div><h2>Nothing running</h2><p class="dim">Queue a run, or a batch of models, to watch its flights land here.</p></div><button class="btn" type="button" data-new>New run</button>`}
-      ${queued.length ? queueHTML(queued) : ""}</section>`);
+    // the plate draws from a snapshot of the runs and their fetched paths, taken while no fetch is pending or in flight: a table still loading its rows does not redraw the plate on every arrival
+    if (!S.snap || (S.pending.size === 0 && S.inflight === 0)) {
+      const data = new Map();
+      for (const r of S.runs) { const d = S.cache.get(r.run_id)?.data; if (d) data.set(r.run_id, d); }
+      const failed = new Set();
+      for (const r of S.runs) { const c = S.cache.get(r.run_id); if (c && c.failed && r.status !== "queued") failed.add(r.run_id); }
+      S.snap = { runs: S.runs, data, failed };
+    }
+    for (const r of S.runs) ensureSig(r);   // the plate is every run's flights: fetch the paths of rows below the fold too (same endpoint, cache and 3-at-a-time pump as the table; once per sigKey)
+    const plate = fieldPlateSVG(S.fw.w, S.fw.h, S.snap);
+    const best = bestRun(S.runs);
+    const nFail = S.snap.failed.size;
+    const nRuns = S.runs.length, nScored = S.runs.filter((r) => r.primary_score_m != null).length;
+    let standing;
+    if (best) {
+      const diff = REF_M - best.primary_score_m, who = best.model ? modelName(best.model) : "Auto-detect";
+      const gap = Math.abs(diff) < 0.005 ? `Level with classic_balsa (<span class="mono">${fmtMetres(REF_M)}</span> m)` : `<span class="mono">${fmtMetres(Math.abs(diff))}</span> m ${diff > 0 ? "short of" : "past"} classic_balsa (<span class="mono">${fmtMetres(REF_M)}</span> m)`;
+      standing = `<b class="fld-num" role="group" aria-labelledby="fld-best-l">${fmtMetres(best.primary_score_m)}<span class="u"> m</span></b>
+        <p class="fld-who"><a class="mono rid" href="#/run/${encodeURIComponent(best.run_id)}" title="${esc(best.run_id)}">${esc(best.run_id)}</a><span class="dim"> · </span><span class="fld-m" title="${esc(best.model || "Auto-detect the loaded model")}">${esc(who)}</span></p>
+        <p class="fld-gap">${gap}</p>`;
+    } else standing = `<b class="fld-num none" role="group" aria-labelledby="fld-best-l"><span class="dim">—</span></b><p class="fld-gap">No run has been scored yet.</p>`;
+    const say = queued.length
+      ? `<div class="fld-say"><h2>Next run starts within a second or two</h2><p class="dim">Nothing is running right now. Runs go one at a time.</p></div>`
+      : `<div class="fld-say"><h2>Nothing running</h2><p class="dim">Queue a run, or a batch of models, to watch its flights land here.</p></div><button class="btn" type="button" data-new>New run</button>`;
+    setPanel("idle", `<section class="fld idle${queued.length ? " q-on" : ""}" aria-label="Field so far">
+      <div class="fld-plate">${plate.svg}</div>
+      <div class="fld-side">
+        <small id="fld-best-l">Best primary score</small>
+        ${standing}
+        <div class="nums fld-facts"><div><small>Runs scored</small><b>${nScored}<span> of ${nRuns}</span></b></div><div><small>Test flights on the plate</small><b>${plate.flights}${nFail ? `<span class="miss"> · paths for ${nFail} run${nFail === 1 ? "" : "s"} did not load</span>` : ""}</b></div></div>
+        <div class="fld-act${queued.length ? " has-q" : ""}">${say}${queued.length ? `<div class="q-slot fld-q">${queueHTML(queued)}</div>` : ""}</div>
+      </div></section>`);
+    panel.querySelectorAll(".fld-q").forEach((qs) => {   // the list is as tall as its heading plus three whole rows: up to three queued runs show in full, more scroll under the fade
+      const li = qs.querySelector("li"), ul = qs.querySelector("ul");
+      if (li && ul) { const mh = `${Math.round((ul.getBoundingClientRect().top - qs.getBoundingClientRect().top + 3 * li.getBoundingClientRect().height) * 10) / 10}px`; if (qs.style.maxHeight !== mh) qs.style.maxHeight = mh; }
+      paintQueueCue(qs);
+    });
+    const pl = panel.querySelector(".fld-plate");   // the plate is sized to its box: measure it, and draw again at that size (once; an unchanged size draws nothing new)
+    if (pl && (pl.clientWidth !== S.fw.w || pl.clientHeight !== S.fw.h)) { S.fw = { w: pl.clientWidth, h: pl.clientHeight }; renderPanel(); }
   }
+
+  // the plate is drawn at the size of its box: a width change (or the breakpoint tiers) draws it again; the queue under the standing fades while it scrolls
+  const panelRO = new ResizeObserver(() => { if (!disposed && panelKind === "idle") renderPanel(); });
+  panelRO.observe(panel);
+  panel.addEventListener("scroll", (e) => { if (e.target.classList?.contains("fld-q")) paintQueueCue(e.target); }, true);
 
   panel.addEventListener("click", async (e) => {
     const t = e.target.closest("button");
@@ -464,10 +611,10 @@ export function mount(el, params, ctx) {
         <div class="plate"><div class="plate-host"></div></div>
         <div class="side">
           <div class="nums">
-            <div><small>Turn</small><b class="v-turn"></b></div>
-            <div><small>Test flights</small><b class="v-flights"></b><div class="slots" aria-hidden="true"></div></div>
             <div class="hl"><small>Best test flight</small><b class="v-best"></b></div>
             <div class="hl"><small>Latest test flight</small><b class="v-latest"></b></div>
+            <div class="pg"><small>Turn</small><b class="v-turn"></b><i class="tmeter" aria-hidden="true" hidden></i></div>
+            <div class="pg"><small>Test flights</small><b class="v-flights"></b><div class="slots" aria-hidden="true"></div></div>
           </div>
           <div class="des"><small>Current design</small><span class="mono v-design"></span><span class="v-check"></span></div>
         </div>
@@ -543,7 +690,10 @@ export function mount(el, params, ctx) {
     const m = liveMeta();
     if (!m) return;
     setText(L.q(".rid"), L.id);
-    setText(L.q(".who"), `${m.model ? modelName(m.model) : "Auto-detect model"} · ${modeLabel(m.mode)}`);
+    if (L.q(".rid").title !== L.id) L.q(".rid").title = L.id;
+    const who = `${m.model ? modelName(m.model) : "Auto-detect model"} · ${modeLabel(m.mode)}`;
+    setText(L.q(".who"), who);
+    if (L.q(".who").title !== who) L.q(".who").title = who;
     const act = L.q(".activity");
     const text = activityText(m);
     if (act.textContent !== text) { act.textContent = text; act.title = text; }
@@ -588,6 +738,9 @@ export function mount(el, params, ctx) {
     if (!L) return;
     const m = liveMeta() || {};
     setHTML(L.q(".v-turn"), `${m.turn ?? 0}<span> / ${m.max_turns ?? "—"}</span>`);
+    const tm = L.q(".tmeter"), tp = m.max_turns > 0 ? Math.min(100, Math.max(0, (m.turn ?? 0) / m.max_turns * 100)).toFixed(1) : "";   // decorative meter: guarded writes, nothing on an unchanged tick
+    if (tm.hidden !== (tp === "")) tm.hidden = tp === "";
+    if (tp !== "" && tm.style.getPropertyValue("--p") !== tp) tm.style.setProperty("--p", tp);
     const budget = m.flight_budget ?? 0, used = m.flights_used ?? 0;
     setHTML(L.q(".v-flights"), budget ? `${used}<span> / ${budget}</span>` : `${used}<span> · one-shot</span>`);
     const fl = (L.paths && L.paths.flights) || [];
@@ -614,7 +767,7 @@ export function mount(el, params, ctx) {
     if (d && d.exists) {
       setText(dEl, `${d.name} · ${fmtMass(d.mass_kg)} · span ${d.span_m != null ? d.span_m.toFixed(2) + " m" : "—"} · CG ${d.cg_m ? fmtMm(d.cg_m[0]) : "—"}`);
       if (dEl.title !== dEl.textContent) dEl.title = dEl.textContent;
-      dEl.classList.remove("dim");
+      if (dEl.classList.contains("dim")) dEl.classList.remove("dim");
       setText(cEl, d.valid ? "Static check passed" : "Static check failed");
       const cls = `v-check ${d.valid ? "ok" : "bad"}`;
       if (cEl.className !== cls) cEl.className = cls;
@@ -622,7 +775,7 @@ export function mount(el, params, ctx) {
       if (cEl.title !== tip) cEl.title = tip;
     } else {
       setText(dEl, "No design yet");
-      dEl.classList.add("dim");
+      if (!dEl.classList.contains("dim")) dEl.classList.add("dim");
       setText(cEl, "");
     }
   }
@@ -656,7 +809,7 @@ export function mount(el, params, ctx) {
 
   function cellHTML(r) {
     const next = S.queue.queued[0] === r.run_id ? " · next" : "";
-    const data = S.cache.get(r.run_id)?.data;
+    const ce = S.cache.get(r.run_id), data = ce?.data;
     const hasScore = r.primary_score_m != null;
     const live = LIVE_STATUSES.has(r.status);
     const queued = r.status === "queued";
@@ -672,8 +825,8 @@ export function mount(el, params, ctx) {
       flights: `${r.flights_used}/${r.flight_budget}`,
       turns: queued ? dash : String(r.turn),
       sig: failedEmpty
-        ? `<span class="err mono" title="${esc(r.error || "")}">No flights · ${softBreaks(esc(firstLine(r.error) || "failed before the first flight"))}</span>`
-        : queued ? `<div class="sig-empty" role="img" aria-label="Not started" style="width:${SIG_W}px"></div>` : sigSVG(r, data),
+        ? `<div class="sig-fail" style="width:${SIG_W}px"><svg class="sig" width="${SIG_W}" height="${SIG_H}" viewBox="0 0 ${SIG_W} ${SIG_H}" aria-hidden="true">${fieldSVG(true)}</svg><span class="err mono" title="${esc(r.error || "")}"><span class="knock">No flights · ${softBreaks(esc(firstLine(r.error) || "failed before the first flight"))}</span></span></div>`
+        : queued ? `<div class="sig-empty" role="img" aria-label="Not started" style="width:${SIG_W}px"><svg class="sig" width="${SIG_W}" height="${SIG_H}" viewBox="0 0 ${SIG_W} ${SIG_H}" aria-hidden="true">${fieldSVG(true)}</svg></div>` : sigSVG(r, data, !!(ce && ce.failed)),
       score: hasScore ? fmtMetres(r.primary_score_m) : dash,
       median: hasScore ? fmtMetres(r.median_distance_m) : dash,
       breaks: hasScore ? fmtPercent(r.structural_failure_rate) : dash,
@@ -705,8 +858,8 @@ export function mount(el, params, ctx) {
     if (!all.length) return;
     fitCols(false);
     const rows = shownRuns();
-    $("#run-count").textContent = S.filter ? `· ${rows.length} of ${all.length}` : `· ${all.length}`;
-    $("#no-match").hidden = rows.length > 0;
+    setText($("#run-count"), S.filter ? `· ${rows.length} of ${all.length}` : `· ${all.length}`);
+    if ($("#no-match").hidden !== rows.length > 0) $("#no-match").hidden = rows.length > 0;
     const keep = new Set(all.map((r) => r.run_id));
     for (const [id, rec] of S.rows) {
       if (!keep.has(id)) { io.unobserve(rec.tr); rec.tr.remove(); S.rows.delete(id); S.visible.delete(id); S.selected.delete(id); }
@@ -717,10 +870,16 @@ export function mount(el, params, ctx) {
       const h = cellHTML(r);
       COLUMNS.forEach((c, i) => {
         if (c.key === "pick") return;
+        if (c.key === "elapsed") {   // a running row's elapsed cell keeps its span between polls: only the text moves
+          const live = LIVE_STATUSES.has(r.status), tk = live ? `${r.started_at || ""}|${r.elapsed_s}` : null, sp = rec.cells[i].firstElementChild;
+          if (live && rec.tk === tk && sp && sp.hasAttribute("data-tick")) { setText(sp, fmtDuration(elapsedFor(r))); rec.html.elapsed = h.elapsed; return; }
+          rec.tk = tk;
+        }
         if (rec.html[c.key] !== h[c.key]) { rec.cells[i].innerHTML = h[c.key]; rec.html[c.key] = h[c.key]; }
       });
       rec.tr.classList.toggle("live", LIVE_STATUSES.has(r.status));
       rec.tr.classList.toggle("fresh", S.fresh.has(r.run_id)); rec.tr.classList.toggle("queued", r.status === "queued");
+      rec.tr.classList.toggle("noscore", r.status !== "queued" && !LIVE_STATUSES.has(r.status) && r.primary_score_m == null);
       order.push(rec.tr);
       if (S.visible.has(r.run_id)) ensureSig(r);
     }
@@ -737,7 +896,7 @@ export function mount(el, params, ctx) {
     const n = shown.filter((r) => S.selected.has(r.run_id)).length;
     all.checked = shown.length > 0 && n === shown.length;
     all.indeterminate = n > 0 && n < shown.length;
-    $("#compare").textContent = S.selected.size ? `Compare ${S.selected.size}` : "Compare";
+    setText($("#compare"), S.selected.size ? `Compare ${S.selected.size}` : "Compare");
   }
 
   /* ---- lazy path fetching ---- */
@@ -751,8 +910,8 @@ export function mount(el, params, ctx) {
   function ensureSig(r) {
     if (r.status === "queued") return;
     const c = S.cache.get(r.run_id);
-    if (c && c.key === sigKey(r)) return;
-    if (S.pending.has(r.run_id)) return;
+    if (c && c.key === sigKey(r) && !(c.failed && Date.now() - c.at >= RETRY_MS[Math.min(c.tries, RETRY_MS.length) - 1])) return;   // cached; a failure is tried again once its backoff has passed
+    if (S.pending.has(r.run_id) || S.fetching.has(r.run_id)) return;   // queued, or on its way: one request per run and sigKey
     S.pending.add(r.run_id);
     pump();
   }
@@ -763,12 +922,12 @@ export function mount(el, params, ctx) {
       const r = runById(id);
       if (!r) continue;
       const key = sigKey(r);
-      S.inflight++;
+      S.inflight++; S.fetching.add(id);
       api.paths(id)
         .then((data) => S.cache.set(id, { key, data }))
-        .catch(() => S.cache.set(id, { key, data: null }))
+        .catch(() => { const p = S.cache.get(id); S.cache.set(id, { key, data: null, failed: true, tries: (p && p.failed && p.key === key ? p.tries : 0) + 1, at: Date.now() }); })
         .finally(() => {
-          S.inflight--;
+          S.inflight--; S.fetching.delete(id);
           if (disposed) return;
           const cur = runById(id), rec = S.rows.get(id);
           if (cur && rec) {
@@ -776,6 +935,7 @@ export function mount(el, params, ctx) {
             if (rec.html.sig !== h.sig) { rec.cells[COL.sig].innerHTML = h.sig; rec.html.sig = h.sig; }
           }
           pump();
+          if (panelKind === "idle" && !S.pending.size && !S.inflight) renderPanel();   // the set of paths has settled: draw the plate
         });
     }
   }
@@ -785,10 +945,10 @@ export function mount(el, params, ctx) {
     const now = Date.now() / 1000;
     for (const n of el.querySelectorAll("[data-tick]")) {
       const start = parseFloat(n.dataset.tick);
-      n.textContent = fmtDuration(start ? now - start : parseFloat(n.dataset.base));
+      setText(n, fmtDuration(start ? now - start : parseFloat(n.dataset.base)));
     }
     const m = liveMeta();
-    if (m) S.live.q(".elapsed").textContent = `elapsed ${fmtDuration(elapsedFor(m))}`;
+    if (m && S.live) setText(S.live.q(".elapsed"), `elapsed ${fmtDuration(elapsedFor(m))}`);
   }, 1000);
 
   /* ---- new runs: refresh + highlight ---- */
@@ -808,6 +968,7 @@ export function mount(el, params, ctx) {
     window.removeEventListener("mc:runs-created", onCreated);
     io.disconnect();
     ro.disconnect();
+    panelRO.disconnect();
     teardownLive();
   };
 }
