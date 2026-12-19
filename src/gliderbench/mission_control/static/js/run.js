@@ -223,7 +223,7 @@ export function mount(el, params, ctx) {
               <div class="rd-stage-note" hidden></div>
             </div>
             <div class="rd-play" hidden></div>
-            <div class="rd-fstrip" role="group" aria-label="Test flights"><span class="rd-fs-label"></span><div class="rd-fs-list" tabindex="-1"></div></div>
+            <div class="rd-fstrip" role="group" aria-label="Test flights"><span class="rd-fs-label"></span><div class="rd-fs-wrap"><div class="rd-fs-list" tabindex="-1"></div><span class="rd-fs-cue" data-side="start" aria-hidden="true" hidden></span><span class="rd-fs-cue" data-side="end" aria-hidden="true" hidden></span></div></div>
           </div>
           <div class="rd-split" role="separator" aria-orientation="horizontal" aria-label="Resize the 3D view against the charts" tabindex="0"></div>
           <div class="rd-dock">
@@ -786,6 +786,8 @@ export function mount(el, params, ctx) {
     const fstrip = $(".rd-fstrip");
     const fslabel = $(".rd-fs-label");
     const fscroll = $(".rd-fs-list");
+    const fswrap = $(".rd-fs-wrap");
+    const fscueS = $(".rd-fs-cue[data-side=start]"), fscueE = $(".rd-fs-cue[data-side=end]");
 
     // playback bar
     playBar.innerHTML = `
@@ -1000,11 +1002,14 @@ export function mount(el, params, ctx) {
       if (sig !== stripSig) {
         stripSig = sig;
         fscroll.replaceChildren();
+        chipM = null;
         if (!R.flights.length) {
           fslabel.textContent = "Test flights";
           fscroll.append(h("span", { class: "dim", text: "None yet. Each one appears here when it lands." }));
         } else {
-          fslabel.textContent = `Test flights ${R.flights.length}`;
+          // the break count sits in the pinned label (plain text; the comma is for screen readers)
+          const nb = R.flights.filter((f) => f.structural_failure).length;
+          fslabel.innerHTML = `Test flights ${R.flights.length}` + (nb ? `<span class="rd-sr">, </span><span class="rd-fs-brk">${breakMarkSVG(10)}<span><span class="num">${nb}</span> break${nb === 1 ? "" : "s"}</span></span>` : "");
           for (const f of R.flights) {
             const brk = f.structural_failure;
             fscroll.append(h("button", { type: "button", class: "rd-chip" + (brk ? " brk" : ""), "data-index": f.index, "aria-pressed": "false",
@@ -1012,43 +1017,97 @@ export function mount(el, params, ctx) {
               html: `${windMarkSVG(f.wind, 10)}<span class="num">${f.index}</span><span class="dim">${esc(String(f.wind).replace(/_/g, " "))}</span><b class="num">${f.x_land_m.toFixed(1)}</b>${brk ? breakMarkSVG(10) + `<span class="rd-sr">break</span>` : ""}`,
               onclick: () => selectFlight(f.index) }));
           }
+          measureFull();
+          applyDense(fullW > fscroll.clientWidth + 1);
         }
       }
       syncSelected();
+      paintStripEdges();
     }
-    // A 1px rule at whichever edge of the chip list has more chips beyond it; nothing when they all fit.
+    // Dense chips: when the chips do not all fit at full size the wind word is visually hidden (still in the accessible name).
+    // The decision compares the chips' natural FULL-size width (measured with the word showing, cached) to the list's width, which does not
+    // depend on the chips, so it cannot flip back and forth. Re-decided on resize and whenever a flight is added.
+    let fullW = 0, dense = false, chipM = null;
+    function applyDense(on) {
+      if (on === dense && fscroll.classList.contains("dense") === on) return;
+      dense = on;
+      fscroll.classList.toggle("dense", on);
+      for (const w of fscroll.querySelectorAll(".rd-chip .dim")) w.classList.toggle("rd-sr", on);
+      chipM = null;
+    }
+    function measureFull() {
+      const was = dense;
+      applyDense(false);
+      const last = fscroll.lastElementChild;
+      fullW = last && last.classList.contains("rd-chip") ? last.offsetLeft + last.offsetWidth : 0;
+      applyDense(was);
+    }
+    document.fonts && document.fonts.ready.then(() => { if (!disposed && fscroll.querySelector(".rd-chip")) { measureFull(); applyDense(fullW > fscroll.clientWidth + 1); restStrip(false); paintStripEdges(); } });
+    // Cues for the chips scrolled out of sight: an opaque cell over each edge that has some, with the count (a count only; which one broke is for the chips and the chart).
+    // Each cell is CUE_W wide at least and grows to the next chip edge, so a chip beside a cue is always whole. Chip geometry is cached; scrolling only reads scrollLeft.
+    const CUE_W = 46;
+    fswrap.style.setProperty("--cue-w", CUE_W + "px");
+    const metrics = () => chipM || (chipM = [...fscroll.querySelectorAll(".rd-chip")].map((c) => ({ l: c.offsetLeft, r: c.offsetLeft + c.offsetWidth })));
+    const CHEV = (d) => `<svg class="rd-fs-chev" width="6" height="10" viewBox="0 0 6 10" aria-hidden="true"><path d="${d}" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round" stroke-linejoin="round"/></svg>`;
+    let cueSig = "";
     function paintStripEdges() {
-      const max = fscroll.scrollWidth - fscroll.clientWidth;
-      const more = max > 1 ? [fscroll.scrollLeft > 1 ? "start" : "", fscroll.scrollLeft < max - 1 ? "end" : ""].filter(Boolean).join(" ") : "";
-      if (fscroll.dataset.more !== more) fscroll.dataset.more = more;
+      const m = metrics();
+      const cw = fscroll.clientWidth, s = fscroll.scrollLeft;
+      let sig = "";
+      let L = 0, wl = 0, R = 0, wr = 0;
+      if (m.length && s > 1) {
+        let i = 0;
+        while (i < m.length && m[i].l < s + CUE_W - 1) i++;
+        L = i; wl = i < m.length ? Math.max(CUE_W, Math.ceil(m[i].l - s)) : CUE_W;
+      }
+      if (m.length && m[m.length - 1].r > s + cw + 1) {
+        let j = m.length - 1;
+        while (j >= 0 && m[j].r > s + cw - CUE_W + 1) j--;
+        R = m.length - 1 - j; wr = j >= 0 ? Math.max(CUE_W, Math.ceil(s + cw - m[j].r)) : CUE_W;
+      }
+      sig = `${L}|${wl}|${R}|${wr}`;
+      if (sig === cueSig) return;
+      cueSig = sig;
+      const paint = (el, n, w, html) => {
+        el.hidden = !n;
+        if (!n) { el.innerHTML = ""; return; }
+        el.style.width = w + "px";
+        el.innerHTML = html;
+      };
+      paint(fscueS, L, wl, `${CHEV("M5 1L1 5l4 4")}<span class="num">${L}</span>`);
+      paint(fscueE, R, wr, `<span class="num">${R}</span>${CHEV("M1 1l4 4-4 4")}`);
     }
-    fscroll.addEventListener("scroll", paintStripEdges, { passive: true });
-    // The strip rests on a whole chip: the left edge of the list is always the left edge of a chip (the right edge may cut one),
-    // and the selected chip is always completely visible. Chips are laid out from offset 0, so a chip's offsetLeft is the scrollLeft that aligns it.
-    // When the selected chip is the last one, no chip edge lies far enough right to show it whole inside the scroll range, so the list gets a tail of empty room.
+    let edgeRaf = 0;
+    fscroll.addEventListener("scroll", () => { if (!edgeRaf) edgeRaf = requestAnimationFrame(() => { edgeRaf = 0; paintStripEdges(); }); }, { passive: true });
+    onCleanup(() => { if (edgeRaf) cancelAnimationFrame(edgeRaf); });
+    // Resting: when the chips overflow, the selected chip is always completely visible beside the cues (a cue takes CUE_W at an edge that has hidden chips).
+    // If it is not, the list scrolls so it is centred (clamped, so the last chip ends flush with the right edge: no blank tail).
     function restStrip(force) {
       const chips = fscroll.querySelectorAll(".rd-chip");
       const cw = fscroll.clientWidth;
       if (!chips.length || !cw) return;
-      const last = chips[chips.length - 1];
-      const contentW = last.offsetLeft + last.offsetWidth;
-      if (contentW <= cw + 1) { fscroll.style.paddingRight = ""; fscroll.scrollLeft = 0; return; }
+      const m = metrics();
+      if (m[m.length - 1].r <= cw + 1) { if (fscroll.scrollLeft) fscroll.scrollLeft = 0; return; }
       const sel = fscroll.querySelector(`.rd-chip[aria-pressed="true"]`);
       if (!sel) return;
-      const cur = fscroll.scrollLeft;
-      const aligned = [...chips].some((c) => Math.abs(c.offsetLeft - cur) <= 1);
-      if (sel && !force && aligned && sel.offsetLeft >= cur - 1 && sel.offsetLeft + sel.offsetWidth <= cur + cw + 1) return;   // already at rest on a whole chip with the selection in view
-      let target = 0;
-      if (sel) {
-        const need = sel.offsetLeft + sel.offsetWidth - cw;   // the smallest scrollLeft that shows the selected chip whole
-        const maxBase = contentW - cw;
-        const pick = [...chips].find((c) => c.offsetLeft >= need - 1 && c.offsetLeft <= sel.offsetLeft + 1);
-        target = pick ? pick.offsetLeft : Math.max(0, need);
-        fscroll.style.paddingRight = target > maxBase ? `${Math.ceil(target - maxBase)}px` : "";
+      const max = fscroll.scrollWidth - cw, s = fscroll.scrollLeft;
+      const l = sel.offsetLeft, r = l + sel.offsetWidth;
+      const lo = s + (s > 1 ? CUE_W : 0), hi = s + cw - (s < max - 1 ? CUE_W : 0);
+      if (!force && l >= lo - 1 && r <= hi + 1) return;
+      const mid = Math.max(0, Math.min(max, Math.round((l + r) / 2 - cw / 2)));
+      // Prefer the scroll position that puts a chip edge exactly beside the left cue (no empty room in the cue), nearest the centred one, with the selection whole.
+      let best = mid;
+      if (mid > 1 && mid < max - 1) {
+        let d = Infinity;
+        for (const c of m) {
+          const t = c.l - CUE_W;
+          if (t <= 1 || t >= max - 1 || l < t + CUE_W - 1 || r > t + cw - CUE_W + 1) continue;
+          if (Math.abs(t - mid) < d) { d = Math.abs(t - mid); best = t; }
+        }
       }
-      fscroll.scrollLeft = target;
+      fscroll.scrollLeft = best;
     }
-    const stripRO = new ResizeObserver(() => { restStrip(false); paintStripEdges(); });
+    const stripRO = new ResizeObserver(() => { chipM = null; if (fscroll.querySelector(".rd-chip")) applyDense(fullW > fscroll.clientWidth + 1); restStrip(false); paintStripEdges(); });
     stripRO.observe(fscroll);
     onCleanup(() => stripRO.disconnect());
     function syncSelected() {
@@ -1061,7 +1120,6 @@ export function mount(el, params, ctx) {
         else if (c._seen !== idx) { c._seen = idx; changed = true; }
       }
       if (changed) restStrip(false);
-      paintStripEdges();
       trace.setSelected(idx);
       progression.update({ selected: idx });
     }
