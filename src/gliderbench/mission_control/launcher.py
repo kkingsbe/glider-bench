@@ -128,6 +128,8 @@ def default_command(run_dir: Path, run_json: dict[str, Any]) -> list[str]:
     if p.get("model"):
         cmd += ["--model", str(p["model"])]
     cmd += ["--mode", str(p["mode"])]
+    if p.get("starting_design", "starter") != "starter":
+        cmd += ["--starting-design", str(p["starting_design"])]
     if p.get("budget") is not None:
         cmd += ["--budget", str(p["budget"])]
     cmd += ["--max-turns", str(p["max_turns"]), "--temperature", str(p["temperature"]), "--max-tokens", str(p["max_tokens"])]
@@ -135,6 +137,9 @@ def default_command(run_dir: Path, run_json: dict[str, Any]) -> list[str]:
         cmd.append("--no-python")
     if not p.get("stream", True):
         cmd.append("--no-stream")
+    if p.get("model_config"):
+        # Read from run.json rather than passed inline: a chat template does not fit a command line.
+        cmd += ["--model-config", str((run_dir / "run.json").resolve())]
     return cmd
 
 
@@ -188,6 +193,9 @@ class RunLauncher:
         mode = body.get("mode", "iterative")
         if mode not in ("iterative", "one_shot"):
             raise ApiError(400, "'mode' must be 'iterative' or 'one_shot'")
+        starting_design = body.get("starting_design", "starter")
+        if starting_design not in ("starter", "blank"):
+            raise ApiError(400, "'starting_design' must be 'starter' or 'blank'")
         budget = body.get("budget")
         if budget is not None:
             budget = _num(body, "budget", None, 0, 200, integer=True)
@@ -196,7 +204,7 @@ class RunLauncher:
         from gliderbench.config import ConfigError, resolve_run_config
 
         try:
-            resolve_run_config(mode=mode, flight_budget=budget)
+            resolve_run_config(mode=mode, flight_budget=budget, starting_design=starting_design)
         except ConfigError as exc:
             raise ApiError(400, str(exc)) from None
         max_turns = _num(body, "max_turns", 100, 1, 500, integer=True)
@@ -223,6 +231,24 @@ class RunLauncher:
         if not isinstance(models_in, list) or not all(isinstance(m, str) and m.strip() for m in models_in):
             raise ApiError(400, "'models' must be a list of non-empty strings")
         models: list[str | None] = [m.strip() for m in models_in] or [None]
+
+        # How each model is loaded and sampled: `model_config` for every run of this request,
+        # `model_configs` ({model id: config}) for one model, which wins over it.
+        from gliderbench.model_config import ModelConfigError, normalize_model_config
+
+        try:
+            shared_config = normalize_model_config(body.get("model_config"))
+            per_model_in = body.get("model_configs")
+            if per_model_in is None:
+                per_model_in = {}
+            if not isinstance(per_model_in, dict):
+                raise ApiError(400, "'model_configs' must be an object keyed by model id")
+            per_model = {str(k).strip(): normalize_model_config(v) for k, v in per_model_in.items()}
+        except ModelConfigError as exc:
+            raise ApiError(400, str(exc)) from None
+        unknown = sorted(k for k in per_model if k not in models)
+        if unknown:
+            raise ApiError(400, f"'model_configs' names a model that is not in 'models': {unknown[0]}")
 
         name = body.get("name")
         total = len(models) * repeats
@@ -259,6 +285,8 @@ class RunLauncher:
                         except FileExistsError:
                             raise ApiError(409, f"Run '{rid}' already exists") from None
                         created.append(rid)
+                        model_config = per_model.get(model, shared_config) if model is not None else shared_config
+                        run_temperature = (model_config.get("sampling") or {}).get("temperature", temperature)
                         run_json = {
                             "run_id": rid,
                             "source": "ui",
@@ -271,12 +299,14 @@ class RunLauncher:
                                 "base_url": base_url,
                                 "model": model,
                                 "mode": mode,
+                                "starting_design": starting_design,
                                 "budget": budget,
                                 "max_turns": max_turns,
-                                "temperature": temperature,
+                                "temperature": run_temperature,
                                 "max_tokens": max_tokens,
                                 "allow_python": flags["allow_python"],
                                 "stream": flags["stream"],
+                                **({"model_config": model_config} if model_config else {}),
                             },
                         }
                         _atomic_write_json(run_dir / "run.json", run_json)

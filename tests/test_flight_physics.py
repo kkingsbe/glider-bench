@@ -112,7 +112,12 @@ def test_dihedral_resists_crosswind_roll_upset() -> None:
     for sec in flat.surfaces[0].sections:
         sec.dihedral_deg = 0.0
 
-    wf = WindField(seed=303, mean_speed_mps=4.5, heading_deg=90.0, turbulence_intensity=0.22)
+    # Full-strength vertical gusts right down to the ground: the roll upset here comes from
+    # gusts that differ across the span, which the default field keeps weak at flight height.
+    wf = WindField(
+        seed=303, mean_speed_mps=4.5, heading_deg=90.0, turbulence_intensity=0.22,
+        vertical_gust_ratio=1.0, ground_blocking_height_m=0.5,
+    )
 
     val_poly = validate_design(poly, airfoil_validator=validate_airfoil)
     val_flat = validate_design(flat, airfoil_validator=validate_airfoil)
@@ -287,3 +292,46 @@ def test_phase2_construction_rules_and_pod_drag() -> None:
     lw_thin = copy.deepcopy(lw)
     lw_thin.surfaces[0].structure.shell_wall_thickness_m = 0.0002  # below 0.4 mm nozzle min
     assert not validate_design(lw_thin, airfoil_validator=validate_airfoil).valid
+
+
+@pytest.mark.parametrize("wind", ["calm", "gusty"])
+def test_launch_is_from_cg_wherever_airframe_sits_in_body_frame(wind: str) -> None:
+    """The CG is what leaves the hand at the release height, not the body-frame origin.
+
+    An airframe drawn 1.8 m "down" its own body frame (a design that mistakes the release height
+    for a boom coordinate) must fly exactly like the same airframe drawn at the origin, and the
+    mesh snapshot must say where the CG is so a viewer can hang the mesh on the flight path.
+    """
+    base = load_design(Path("examples/classic_balsa.yaml"))
+    offset = np.array([0.4, 0.0, 1.8])
+    moved = base.model_copy(
+        update={
+            "booms": [
+                b.model_copy(
+                    update={
+                        "start": tuple(float(v) for v in np.asarray(b.start) + offset),
+                        "end": tuple(float(v) for v in np.asarray(b.end) + offset),
+                    }
+                )
+                for b in base.booms
+            ]
+        }
+    )
+
+    results = []
+    for design in (base, moved):
+        val = validate_design(design, airfoil_validator=validate_airfoil)
+        assert val.valid, val.errors
+        sim = simulate_flight(design, get_wind_profile(wind), validation=val)
+        results.append((val, sim))
+    (val_a, sim_a), (val_b, sim_b) = results
+
+    np.testing.assert_allclose(np.asarray(val_b.cg_m), np.asarray(val_a.cg_m) + offset, atol=1e-9)
+    assert sim_b.geometry_mesh["cg_m"] == pytest.approx(list(val_b.cg_m))
+    for sim in (sim_a, sim_b):
+        first = sim.telemetry[0]
+        assert (first["x"], first["y"], first["z"]) == pytest.approx((0.0, 0.0, RELEASE_HEIGHT_M))
+    assert sim_b.termination == sim_a.termination
+    assert sim_b.flight_time_s == pytest.approx(sim_a.flight_time_s, abs=1e-3)
+    assert sim_b.x_land_m == pytest.approx(sim_a.x_land_m, abs=1e-3)
+    assert sim_b.y_land_m == pytest.approx(sim_a.y_land_m, abs=1e-3)

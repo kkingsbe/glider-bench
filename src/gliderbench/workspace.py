@@ -8,8 +8,9 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
 
-from gliderbench.config import DEFAULT_BUDGET_BY_MODE, RunConfig, resolve_run_config
+from gliderbench.config import DEFAULT_BUDGET_BY_MODE, ConfigError, RunConfig, resolve_run_config
 from gliderbench.seeds import TrackType
+from soarsim.schema_docs import schema_markdown
 
 ModeType = Literal["iterative", "sample_efficient", "one_shot"]
 
@@ -32,8 +33,10 @@ class ProvisionedWorkspace:
     ledger_path: Path
     design_path: Path
     readme_path: Path
+    schema_path: Path
     mode: ModeType
     flight_budget: int
+    starting_design: str
     prompt_text: str
 
     def env_vars(self) -> dict[str, str]:
@@ -165,7 +168,13 @@ launch:
 """
 
 
-def _build_readme(flight_budget: int, *, track: TrackType = "standard", noisy_sensors: bool = False) -> str:
+def _build_readme(
+    flight_budget: int,
+    *,
+    track: TrackType = "standard",
+    noisy_sensors: bool = False,
+    starting_design: str = "starter",
+) -> str:
     profiles_list = "`calm`, `light_breeze`, `crosswind`, `gusty`, `thermal`, `storm`"
     sensor_note = (
         "\n- **Onboard Flight Logger Note:** Data comes from a lightweight MEMS IMU + baro + GPS + pitot logger with realistic sensor noise/bias; direct aerodynamic vanes (`alpha_deg`, `beta_deg`) are not fitted and appear blank in `telemetry.csv`."
@@ -193,10 +202,31 @@ Each test flight writes two files into the output directory:
 Test-field flight credits are disabled for this session (`0` flights allocated). Rely on static verification (`soarsim validate`) and first-principles aerodynamic and structural analysis to finalize your design.
 """
 
+    if starting_design == "blank":
+        start_section = """## Starting Point
+
+No `design.yaml` is provided for this run. Create `design.yaml` yourself from the schema and
+your own engineering analysis.
+"""
+    else:
+        start_section = """## Starting Point
+
+A working starter glider is provided in `design.yaml`. Inspect it, then improve it; you may
+replace it with an entirely different design.
+"""
+
     return f"""# SoarSim Built-Up Balsa Glider Engineering Workspace
 
 Design a hand-launched, built-up balsa glider in `design.yaml` to achieve maximum downrange flight distance (`+x`) across calm and windy outdoor flying conditions.
 
+## Design Schema
+
+`DESIGN_SCHEMA.md` is the complete field reference for `design.yaml`: every field it uses,
+its type, default, bounds and the cross-field rules. Read it before writing or changing a
+design. `soarsim validate design.yaml` includes the schema check and reports the exact
+offending field; unknown keys are ignored by the loader, so check spelling carefully.
+
+{start_section}
 ## Physical Rules & Coordinate System
 
 - **Bounding envelope:** Total wingspan `<= 1.5 m`, total length `<= 1.5 m`.
@@ -243,6 +273,7 @@ def generate_task_prompt(
     *,
     track: TrackType = "standard",
     noisy_sensors: bool = False,
+    starting_design: str = "starter",
 ) -> str:
     """Generate a realistic engineering task prompt for an agent inside the workspace.
 
@@ -251,7 +282,13 @@ def generate_task_prompt(
     """
     resolved_mode: ModeType = mode or ("iterative" if flight_budget > 0 else "one_shot")  # type: ignore[assignment]
     # Refuses a mode and budget that contradict each other (e.g. one_shot with flights).
-    resolve_run_config(mode=resolved_mode, flight_budget=flight_budget, track=track, noisy_sensors=noisy_sensors)
+    resolve_run_config(
+        mode=resolved_mode,
+        flight_budget=flight_budget,
+        track=track,
+        noisy_sensors=noisy_sensors,
+        starting_design=starting_design,
+    )
     ws = Path(workspace_dir)
 
     if track == "thermal":
@@ -294,10 +331,21 @@ def generate_task_prompt(
             "and engineer the aerodynamics, static margin, dihedral stability, and structural sizing from first principles."
         )
 
+    if starting_design == "blank":
+        design_instr = (
+            "Read `README.md` and `DESIGN_SCHEMA.md`. No starter `design.yaml` is provided: "
+            "create `design.yaml` yourself from the schema."
+        )
+    else:
+        design_instr = (
+            "Read `README.md` and `DESIGN_SCHEMA.md`, and inspect the starter `design.yaml` "
+            "in your workspace."
+        )
+
     return (
         f"You are working in `{ws}` on a hand-launched glider design task.\n\n"
         f"Your objective is to design a glider and launch specification in `design.yaml` that flies as far downrange (`+x`) as possible across {env_desc}\n\n"
-        "Read `README.md` and inspect the starter `design.yaml` in your workspace. "
+        f"{design_instr} "
         "You may use `soarsim validate design.yaml` at any time to verify buildability, mass, CG, inertia tensor, and `v_max`. "
         f"{flight_instr}\n\n"
         "When you are satisfied with your final glider, run `soarsim submit design.yaml` to lock your final entry."
@@ -315,6 +363,7 @@ def provision_workspace(
     starter_yaml: str | Path | None = None,
     overwrite: bool = False,
     config: RunConfig | None = None,
+    starting_design: str | None = None,
 ) -> ProvisionedWorkspace:
     """Provision an isolated agent workspace and externalized budget ledger.
 
@@ -324,7 +373,20 @@ def provision_workspace(
     is written.
     """
     if config is None:
-        config = resolve_run_config(mode=mode, flight_budget=flight_budget, track=track, noisy_sensors=noisy_sensors)
+        config = resolve_run_config(
+            mode=mode,
+            flight_budget=flight_budget,
+            track=track,
+            noisy_sensors=noisy_sensors,
+            starting_design=starting_design if starting_design is not None else "starter",
+        )
+    elif starting_design is not None and starting_design != config.starting_design:
+        raise ConfigError(
+            f"starting_design={starting_design!r} contradicts the supplied config "
+            f"(starting_design={config.starting_design!r})."
+        )
+    if starter_yaml is not None and config.starting_design != "starter":
+        raise ConfigError("starter_yaml cannot be used with starting_design='blank'.")
     mode = config.mode  # type: ignore[assignment]
     track = config.track  # type: ignore[assignment]
     noisy_sensors = config.noisy_sensors
@@ -359,6 +421,7 @@ def provision_workspace(
         "mode": mode,
         "track": track,
         "noisy_sensors": bool(noisy_sensors),
+        "starting_design": config.starting_design,
         "flight_budget": budget,
         "flights_used": 0,
         "runs": [],
@@ -369,10 +432,27 @@ def provision_workspace(
 
     readme_path = ws / "README.md"
     if overwrite or not readme_path.exists():
-        readme_path.write_text(_build_readme(budget, track=track, noisy_sensors=noisy_sensors), encoding="utf-8")
+        readme_path.write_text(
+            _build_readme(
+                budget,
+                track=track,
+                noisy_sensors=noisy_sensors,
+                starting_design=config.starting_design,
+            ),
+            encoding="utf-8",
+        )
+
+    schema_path = ws / "DESIGN_SCHEMA.md"
+    if overwrite or not schema_path.exists():
+        schema_path.write_text(schema_markdown(), encoding="utf-8")
 
     design_path = ws / "design.yaml"
-    if overwrite or not design_path.exists():
+    if config.starting_design == "blank":
+        # A blank-slate run has no design file to start from. On a fresh run this is a no-op;
+        # overwriting an existing workspace removes a previously seeded starter.
+        if overwrite:
+            design_path.unlink(missing_ok=True)
+    elif overwrite or not design_path.exists():
         if starter_yaml is not None:
             p = Path(starter_yaml)
             if p.exists() and p.is_file():
@@ -384,7 +464,12 @@ def provision_workspace(
         design_path.write_text(design_text, encoding="utf-8")
 
     prompt_text = generate_task_prompt(
-        ws, flight_budget=budget, mode=mode, track=track, noisy_sensors=noisy_sensors
+        ws,
+        flight_budget=budget,
+        mode=mode,
+        track=track,
+        noisy_sensors=noisy_sensors,
+        starting_design=config.starting_design,
     )
 
     return ProvisionedWorkspace(
@@ -393,7 +478,9 @@ def provision_workspace(
         ledger_path=ledger_path,
         design_path=design_path,
         readme_path=readme_path,
+        schema_path=schema_path,
         mode=mode,
         flight_budget=budget,
+        starting_design=config.starting_design,
         prompt_text=prompt_text,
     )

@@ -9,6 +9,10 @@ Scripts:
   hang    never responds to chat completions
   fly     like submit, but flies three test flights (calm, light_breeze, gusty) before submitting;
           every reply waits `delay` s first so a live UI has something to watch
+
+`studio=True` (or --studio) also answers the parts of Unsloth Studio's API that model configs use:
+POST /v1/load (recorded in `.loads`), saved per-model settings, chat presets, the VRAM budget,
+status and the llama-server flag catalog. Chat request bodies (minus messages) are kept in `.chats`.
 """
 
 from __future__ import annotations
@@ -22,17 +26,40 @@ from typing import Any
 
 MODEL_ID = "stub/glider-stub"
 
+# What a Studio stub has "saved": one per-model launch setting row and one chat preset.
+STUDIO_OVERRIDES = {
+    f"{MODEL_ID}:Q4_0": {
+        "custom_context_length": 32768, "kv_cache_dtype": "q8_0", "n_parallel": 1,
+        "llama_extra_args": ["--flash-attn", "on", "--port", "9999"],
+    },
+    "other/model-GGUF:Q8_0": {"custom_context_length": 16384, "speculative_type": "mtp", "spec_draft_n_max": 2},
+}
+STUDIO_PRESETS = [
+    {
+        "name": "Stub 48K",
+        "params": {"temperature": 1.0, "topP": 0.95, "topK": 20.0, "minP": 0.0, "maxTokens": 8192.0, "seed": None},
+        "loadConfig": {"customContextLength": 49152, "maxSeqLength": 49152.0, "kvCacheDtype": "q4_0", "nParallel": 1, "disableVision": False},
+    }
+]
+
 
 def _tool_call(name: str, args: dict[str, Any], idx: int) -> dict[str, Any]:
     return {"id": f"call_stub_{idx}", "type": "function", "function": {"name": name, "arguments": json.dumps(args)}}
 
 
 class StubServer:
-    def __init__(self, script: str = "submit", port: int = 0, delay: float = 3.0, host: str = "127.0.0.1") -> None:
+    def __init__(
+        self, script: str = "submit", port: int = 0, delay: float = 3.0, host: str = "127.0.0.1", studio: bool = False
+    ) -> None:
         if script not in ("submit", "slow", "hang", "fly"):
             raise ValueError(f"unknown script {script!r}")
         self.script = script
         self.delay = delay
+        self.studio = studio
+        self.loads: list[dict[str, Any]] = []
+        self.chats: list[dict[str, Any]] = []
+        self.vram_fraction = 0.9
+        self.load_error: tuple[int, Any] | None = None  # (status, detail) to refuse loads with
         self._shutdown = threading.Event()
         stub = self
 
@@ -51,8 +78,36 @@ class StubServer:
                 self.wfile.write(body)
 
             def do_GET(self) -> None:
-                if self.path.rstrip("/").endswith("/models"):
-                    self._json(200, {"object": "list", "data": [{"id": MODEL_ID, "object": "model", "loaded": True}]})
+                path = self.path.split("?", 1)[0].rstrip("/")
+                if path.endswith("/models"):
+                    entry = {"id": MODEL_ID, "object": "model", "loaded": True}
+                    if stub.studio:
+                        entry["quant"] = "Q4_0"
+                    self._json(200, {"object": "list", "data": [entry]})
+                elif stub.studio and path == "/api/settings/openai-auto-switch/overrides":
+                    key = f"{MODEL_ID}:Q4_0" if f"model_id={MODEL_ID.replace('/', '%2F')}" in self.path else None
+                    self._json(200, {"overrides": STUDIO_OVERRIDES, "resolved_key": key, "resolved": STUDIO_OVERRIDES.get(key)})
+                elif stub.studio and path == "/api/chat/settings":
+                    self._json(200, {"settings": {"customPresets": STUDIO_PRESETS}})
+                elif stub.studio and path == "/api/settings/vram-budget":
+                    self._json(200, {"fraction": stub.vram_fraction, "default_fraction": 0.97, "min_fraction": 0.1, "max_fraction": 1.0})
+                elif stub.studio and path == "/v1/llama-flags":
+                    self._json(200, {"flags": {}, "managed": ["--port", "--host", "-m"], "switch_flags": []})
+                elif stub.studio and path == "/v1/status":
+                    last = stub.loads[-1] if stub.loads else {}
+                    self._json(200, {
+                        "active_model": MODEL_ID, "context_length": last.get("max_seq_length") or 131072,
+                        "native_context_length": 131072, "max_context_length": 131072,
+                    })
+                else:
+                    self._json(404, {"error": "not found"})
+
+            def do_PUT(self) -> None:
+                length = int(self.headers.get("Content-Length") or 0)
+                req = json.loads(self.rfile.read(length) or b"{}")
+                if stub.studio and self.path.rstrip("/") == "/api/settings/vram-budget":
+                    stub.vram_fraction = float(req["fraction"])
+                    self._json(200, {"fraction": stub.vram_fraction, "default_fraction": 0.97})
                 else:
                     self._json(404, {"error": "not found"})
 
@@ -63,9 +118,20 @@ class StubServer:
                 except json.JSONDecodeError:
                     self._json(400, {"error": "bad json"})
                     return
+                if stub.studio and self.path.rstrip("/") == "/v1/load":
+                    stub.loads.append(req)
+                    if stub.load_error is not None:
+                        self._json(stub.load_error[0], {"detail": stub.load_error[1]})
+                        return
+                    self._json(200, {
+                        "status": "loaded", "model": req.get("model_path"), "display_name": "stub",
+                        "context_length": req.get("max_seq_length") or 131072, "inference": {},
+                    })
+                    return
                 if not self.path.rstrip("/").endswith("/chat/completions"):
                     self._json(404, {"error": "not found"})
                     return
+                stub.chats.append({k: v for k, v in req.items() if k not in ("messages", "tools")})
                 try:
                     stub._chat(self, req)
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
@@ -186,8 +252,9 @@ def main() -> None:
     ap.add_argument("--port", type=int, default=8899)
     ap.add_argument("--script", choices=["submit", "slow", "hang", "fly"], default="submit")
     ap.add_argument("--delay", type=float, default=3.0)
+    ap.add_argument("--studio", action="store_true", help="Also answer Unsloth Studio's load and settings API.")
     args = ap.parse_args()
-    server = StubServer(script=args.script, port=args.port, delay=args.delay).start()
+    server = StubServer(script=args.script, port=args.port, delay=args.delay, studio=args.studio).start()
     print(f"Stub OpenAI server ({args.script}) at {server.base_url}", flush=True)
     try:
         while True:

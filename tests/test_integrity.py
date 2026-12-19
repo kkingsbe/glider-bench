@@ -13,7 +13,7 @@ import pytest
 from typer.testing import CliRunner
 
 from gliderbench import agent_runner as ar
-from gliderbench.config import ConfigError, infer_conditions, resolve_run_config
+from gliderbench.config import ConfigError, condition_label, infer_conditions, resolve_run_config
 from gliderbench.sandbox import DENIAL_MARKER, docker_image_available, run_agent_python
 from gliderbench.workspace import STARTER_DESIGN_YAML, provision_workspace
 from soarsim.cli import app as soarsim_app
@@ -57,6 +57,91 @@ def test_contradictory_configurations_are_refused(tmp_path: Path) -> None:
     assert resolve_run_config(mode="iterative", flight_budget=7).flight_budget == 7
 
 
+def test_starting_design_is_an_independent_condition() -> None:
+    starter = resolve_run_config(mode="iterative")
+    blank = resolve_run_config(mode="iterative", starting_design="blank")
+    assert starter.starting_design == "starter" and blank.starting_design == "blank"
+    assert starter.condition_key() != blank.condition_key()
+    assert "blank-slate start" in condition_label(blank.conditions())
+    assert "blank-slate start" not in condition_label(starter.conditions())
+    with pytest.raises(ConfigError, match="starting_design"):
+        resolve_run_config(starting_design="none")
+
+
+def test_schema_reference_is_provisioned_for_both_starting_points(tmp_path: Path) -> None:
+    from soarsim.schema import GliderDesign
+    from soarsim.schema_docs import schema_markdown
+
+    schema = GliderDesign.model_json_schema()
+    models = {"GliderDesign": schema, **(schema.get("$defs") or {})}
+    for starting in ("starter", "blank"):
+        ws = provision_workspace(
+            tmp_path / starting / "workspace",
+            starting_design=starting,
+            ledger_dir=tmp_path / starting / "ledger",
+        )
+        assert ws.schema_path.exists() and ws.schema_path.name == "DESIGN_SCHEMA.md"
+        text = ws.schema_path.read_text(encoding="utf-8")
+        assert text == schema_markdown()
+        for model_name, model in models.items():
+            assert f"## `{model_name}`" in text, model_name
+            for field_name in (model.get("properties") or {}):
+                assert f"`{field_name}`" in text, (model_name, field_name)
+        assert "DESIGN_SCHEMA.md" in ws.prompt_text
+        assert "DESIGN_SCHEMA.md" in ws.readme_path.read_text(encoding="utf-8")
+        assert json.loads(ws.ledger_path.read_text(encoding="utf-8"))["starting_design"] == starting
+
+    assert (tmp_path / "starter" / "workspace" / "design.yaml").exists()
+    blank_ws = tmp_path / "blank" / "workspace"
+    assert not (blank_ws / "design.yaml").exists()
+    assert "No starter `design.yaml` is provided" in provision_workspace(
+        blank_ws, starting_design="blank", ledger_dir=tmp_path / "blank" / "ledger2", overwrite=True
+    ).prompt_text
+
+
+def test_blank_start_removes_a_previous_starter_on_overwrite(tmp_path: Path) -> None:
+    root = tmp_path / "run"
+    ws = provision_workspace(root / "workspace", starting_design="starter", ledger_dir=root / "ledger")
+    assert ws.design_path.exists()
+    ws = provision_workspace(
+        root / "workspace",
+        starting_design="blank",
+        ledger_dir=root / "ledger",
+        overwrite=True,
+    )
+    assert not ws.design_path.exists() and ws.schema_path.exists()
+    with pytest.raises(ConfigError, match="starter_yaml"):
+        provision_workspace(
+            tmp_path / "bad" / "workspace",
+            starting_design="blank",
+            starter_yaml=STARTER_DESIGN_YAML,
+            ledger_dir=tmp_path / "bad" / "ledger",
+        )
+
+
+def test_prompt_hash_includes_schema_and_handles_no_starter(tmp_path: Path) -> None:
+    ws = provision_workspace(
+        tmp_path / "workspace", starting_design="blank", ledger_dir=tmp_path / "ledger"
+    )
+    kwargs = {
+        "allow_python": True,
+        "task_prompt": ws.prompt_text.replace(str(ws.workspace_dir), "<workspace>"),
+        "readme_text": ws.readme_path.read_text(encoding="utf-8"),
+    }
+    no_starter = ar.prompt_fingerprint(
+        **kwargs, schema_text=ws.schema_path.read_text(encoding="utf-8"), starter_text=""
+    )
+    assert no_starter == ar.prompt_fingerprint(
+        **kwargs, schema_text=ws.schema_path.read_text(encoding="utf-8"), starter_text=""
+    )
+    assert no_starter != ar.prompt_fingerprint(**kwargs, schema_text="", starter_text="")
+    assert no_starter != ar.prompt_fingerprint(
+        **kwargs,
+        schema_text=ws.schema_path.read_text(encoding="utf-8"),
+        starter_text=STARTER_DESIGN_YAML,
+    )
+
+
 def test_prompt_readme_and_ledger_agree_on_flights(tmp_path: Path) -> None:
     for mode, budget, flying in (("iterative", 3, True), ("one_shot", None, False)):
         ws = provision_workspace(tmp_path / mode / "workspace", mode=mode, flight_budget=budget, ledger_dir=tmp_path / mode / "led")
@@ -70,6 +155,7 @@ def test_prompt_readme_and_ledger_agree_on_flights(tmp_path: Path) -> None:
 def test_legacy_conditions_are_reconstructed() -> None:
     cond = infer_conditions({"mode": "iterative", "flight_budget": 20}, {"seed_results": [{"seed_id": 1}, {"seed_id": 20}]})
     assert cond["track"] == "standard" and cond["split"] == "val" and cond["_legacy"] is True
+    assert cond["starting_design"] == "starter"
     assert infer_conditions({"mode": "iterative"}, {"seed_results": [{"seed_id": 301}]})["track"] == "storm"
     recorded = resolve_run_config(mode="one_shot").conditions()
     assert infer_conditions({"conditions": recorded}) == recorded
@@ -516,7 +602,8 @@ def test_sweep_resume_requires_matching_fingerprints() -> None:
     assert "no configuration fingerprint" in resume_mismatch({"model": "m"}, fps)
 
     for change in ({"budget": 5}, {"mode": "one_shot", "budget": None}, {"model": "other"}, {"temperature": 0.0},
-                   {"no_python": True}, {"track": "storm"}, {"max_turns": 40}, {"noisy_sensors": True}):
+                   {"no_python": True}, {"track": "storm"}, {"max_turns": 40}, {"noisy_sensors": True},
+                   {"starting_design": "blank"}):
         other = {**entry, **change}
         changed = expected_fingerprints(other, _entry_config(other))
         assert "run configuration differs" in resume_mismatch({"fingerprints": dict(fps)}, changed), change
@@ -527,16 +614,26 @@ def test_sweep_resume_requires_matching_fingerprints() -> None:
 def test_sweep_fingerprint_matches_what_a_run_records(tmp_path: Path) -> None:
     from gliderbench.sweep import _entry_config, expected_fingerprints
 
-    entry = {"base_url": "http://localhost:8888", "model": "m", "mode": "sample_efficient", "noisy_sensors": True}
-    cfg = _entry_config(entry)
-    ws = provision_workspace(tmp_path / "workspace", config=cfg, ledger_dir=tmp_path / "led")
-    recorded = ar.prompt_fingerprint(
-        allow_python=cfg.allow_python,
-        task_prompt=ws.prompt_text.replace(str(ws.workspace_dir), "<workspace>"),
-        readme_text=ws.readme_path.read_text(encoding="utf-8"),
-        starter_text=ws.design_path.read_text(encoding="utf-8"),
-    )
-    assert expected_fingerprints(entry, cfg)["prompt"] == recorded
+    for starting in ("starter", "blank"):
+        entry = {
+            "base_url": "http://localhost:8888",
+            "model": "m",
+            "mode": "sample_efficient",
+            "noisy_sensors": True,
+            "starting_design": starting,
+        }
+        cfg = _entry_config(entry)
+        ws = provision_workspace(
+            tmp_path / starting / "workspace", config=cfg, ledger_dir=tmp_path / starting / "led"
+        )
+        recorded = ar.prompt_fingerprint(
+            allow_python=cfg.allow_python,
+            task_prompt=ws.prompt_text.replace(str(ws.workspace_dir), "<workspace>"),
+            readme_text=ws.readme_path.read_text(encoding="utf-8"),
+            schema_text=ws.schema_path.read_text(encoding="utf-8"),
+            starter_text=ws.design_path.read_text(encoding="utf-8") if ws.design_path.exists() else "",
+        )
+        assert expected_fingerprints(entry, cfg)["prompt"] == recorded
 
 
 def test_dashboard_ranks_only_within_matching_conditions(tmp_path: Path) -> None:

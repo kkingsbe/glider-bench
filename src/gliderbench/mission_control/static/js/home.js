@@ -1,7 +1,7 @@
 // Runs home: the in-flight panel (amber strip, 3D plate, side column), the queue, and the runs table
 // whose signature column draws each run's flights and held-out landings on one shared 0-50 m rule.
 import { statusHTML, statusMark, LIVE_STATUSES } from "./status.js";
-import { esc, fmtDuration, fmtMetres, fmtPercent, fmtMass, fmtMm, fmtUpdated, modelName, modeLabel, toolPreview } from "./format.js";
+import { esc, fmtDuration, fmtMetres, fmtPercent, fmtMass, fmtMm, fmtUpdated, modelName, modeLabel, startingLabel, toolPreview } from "./format.js";
 
 const SIG_H = 38, SIG_PAD = 22;                // cell padding either side of the plot (regular tier: 14 left, so the Turns sort arrow hanging in the gutter clears the ruler; 8 right)
 const SIG_PAD_C = 12, SIG_MIN_C = 224;         // compact tier (wrapper narrower than the regular minimum sum): tighter cell padding, 4.48 px/m plot
@@ -435,12 +435,9 @@ export function mount(el, params, ctx) {
 
   function queueHTML(queued) {
     return `<div class="q"><h2>Up next <span class="dim">· ${queued.length} queued, one run at a time</span></h2>
-      <ul>${queued.map((r) => {
-        const desc = `${r.model ? modelName(r.model) : "Auto-detect model"} · ${modeLabel(r.mode)} · ${r.flight_budget} flight${r.flight_budget === 1 ? "" : "s"}`;
-        return `<li><b class="mono" title="${esc(r.run_id)}">${esc(r.run_id)}</b>
-        <span class="dim q-desc" title="${esc(desc)}">${esc(desc)}</span>
-        <button class="btn small quiet" type="button" data-remove="${esc(r.run_id)}" aria-label="Remove ${esc(r.run_id)} from the queue">Remove</button></li>`;
-      }).join("")}</ul></div>`;
+      <ul>${queued.map((r) => `<li><b class="mono" title="${esc(r.run_id)}">${esc(r.run_id)}</b>
+        <span class="dim q-desc">${esc(r.model ? modelName(r.model) : "Auto-detect model")} · ${modeLabel(r.mode)} · ${startingLabel(r.starting_design)} · ${r.flight_budget} flight${r.flight_budget === 1 ? "" : "s"}</span>
+        <button class="btn small quiet" type="button" data-remove="${esc(r.run_id)}" aria-label="Remove ${esc(r.run_id)} from the queue">Remove</button></li>`).join("")}</ul></div>`;
   }
 
   /* ---- live panel ---- */
@@ -530,6 +527,7 @@ export function mount(el, params, ctx) {
       case "tool_running": return m.active_tool ? `${m.active_tool} ${m.active_tool_args ? toolPreview(m.active_tool, m.active_tool_args) : ""}`.trim() : "Running a tool";
       case "evaluating": return "20-seed eval";
       case "idle": return "Between turns";
+      case "loading_model": return "Loading the model";
       default: return m.status === "starting" || m.phase === "starting" ? "Starting" : (m.phase || "");
     }
   }
@@ -542,8 +540,8 @@ export function mount(el, params, ctx) {
     if (!L) return;
     const m = liveMeta();
     if (!m) return;
-    setText(L.q(".rid"), L.id);
-    setText(L.q(".who"), `${m.model ? modelName(m.model) : "Auto-detect model"} · ${modeLabel(m.mode)}`);
+    L.q(".rid").textContent = L.id;
+    L.q(".who").textContent = `${m.model ? modelName(m.model) : "Auto-detect model"} · ${modeLabel(m.mode)} · ${startingLabel(m.starting_design)}`;
     const act = L.q(".activity");
     const text = activityText(m);
     if (act.textContent !== text) { act.textContent = text; act.title = text; }
@@ -667,7 +665,7 @@ export function mount(el, params, ctx) {
       : (queued || !r.elapsed_s ? dash : fmtDuration(r.elapsed_s));
     return {
       run: `<a class="mono rid" href="#/run/${encodeURIComponent(r.run_id)}" title="${esc(r.run_id)}">${esc(r.run_id)}</a>`,
-      model: `<span class="m2" title="${esc(r.model || "Auto-detect the loaded model")}">${esc(r.model ? modelName(r.model) : "Auto-detect")}<small>${modeLabel(r.mode)}</small></span>`,
+      model: `<span class="m2" title="${esc(r.model || "Auto-detect the loaded model")}">${esc(r.model ? modelName(r.model) : "Auto-detect")}<small>${modeLabel(r.mode)}${r.starting_design === "blank" ? " · blank-slate" : ""}</small></span>`,
       status: statusHTML(r.status, next),
       flights: `${r.flights_used}/${r.flight_budget}`,
       turns: queued ? dash : String(r.turn),
