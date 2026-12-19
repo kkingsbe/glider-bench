@@ -274,8 +274,9 @@ export function landingRuleSVG(seeds, { score = null, reference = null, referenc
   const padL = 14, padR = 14;
   const sx = (v) => padL + ((v - min) / (max - min)) * (width - padL - padR);
   const base = 34;
+  const breaks = seeds.filter((s) => s.structural_failure).length;
   const o = [];
-  o.push(`<svg class="lr-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Held-out landings from ${min} to ${max} metres">`);
+  o.push(`<svg class="lr-svg" viewBox="0 0 ${width} ${height}" width="${width}" height="${height}" role="img" aria-label="Held-out landings from ${min} to ${max} metres${breaks ? `. Break rate ${Math.round((breaks / seeds.length) * 100)}%` : ""}">`);
   // alternating metre rule: 5 m blocks
   for (let v = min, i = 0; v < max; v += 5, i++) {
     o.push(`<rect class="${i % 2 === 0 ? "pg-rule-a" : "pg-rule-b"}" x="${sx(v).toFixed(1)}" y="${base + 1}" width="${(sx(v + 5) - sx(v)).toFixed(1)}" height="4"/>`);
@@ -290,6 +291,8 @@ export function landingRuleSVG(seeds, { score = null, reference = null, referenc
   for (const s of seeds) {
     const x = sx(s.x_land_m).toFixed(1);
     o.push(`<line class="${s.structural_failure ? "lr-tick brk" : "lr-tick"}" x1="${x}" y1="${base - 16}" x2="${x}" y2="${base - 1}"><title>${esc(s.name)} ${s.x_land_m.toFixed(2)} m${s.structural_failure ? ", break" : ""}</title></line>`);
+    // a break is also told by a cross cap on its tick, so it does not rest on red alone
+    if (s.structural_failure) o.push(`<path class="lr-cap" d="M${(sx(s.x_land_m) - 2.5).toFixed(1)},${base - 22}l5,5m0,-5l-5,5"/>`);
   }
   if (score != null) {
     const x = sx(score);

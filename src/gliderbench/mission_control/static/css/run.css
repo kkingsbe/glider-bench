@@ -6,6 +6,13 @@
 .rd [hidden] { display: none !important; }
 .rd .brk { color: var(--break-text); }
 .rd .ok { color: var(--ok); }
+/* Skip links: out of sight until one has keyboard focus, then one small bar over the header. */
+.rd-skip { position: fixed; top: calc(var(--bar-h) + 6px); left: 8px; z-index: 100; display: flex; background: var(--ground); border: 1px solid var(--ink); border-radius: var(--r); font-size: var(--fs-xs); line-height: 16px; }
+.rd-skip:not(:focus-within) { left: -9999px; }
+.rd-skip a { padding: 4px 10px; color: var(--ink); text-decoration: none; white-space: nowrap; }
+.rd-skip a + a { border-left: 1px solid var(--line-strong); }
+.rd-skip a:hover { background: var(--raised); }
+.rd-skip a:focus-visible { outline-offset: -2px; }
 .rd-sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 .rd .ico { flex: none; }
 
@@ -89,6 +96,8 @@
    survive only on the live turn, opened content wells and buttons. */
 .rd-feed { --gut: 44px; --hang: 18px; flex: 1; min-height: 0; overflow-y: auto; padding: 0; display: flex; flex-direction: column; gap: 0; }
 .rd-feed:focus-visible { outline-offset: -2px; }
+.rd-panel:focus-visible { outline-offset: -2px; }
+.rd-dock-bar .tabs > :focus-visible { outline-offset: -2px; }   /* the tab strip scrolls, so an outer ring would be clipped */
 .rd-feed-note { color: var(--ink-2); padding: var(--s5) var(--s3); max-width: 56ch; }
 .rd-feed-note:empty { display: none; }
 
@@ -393,6 +402,7 @@ table.data.rd-sc-table th.n { font-family: var(--font-ui); }
 .lr-svg text { font-family: var(--font-mono); }
 .lr-tick { stroke: var(--ink); stroke-width: 1.5; }
 .lr-tick.brk { stroke: var(--break); }
+.lr-cap { stroke: var(--break); stroke-width: 1; fill: none; }
 .lr-score { fill: var(--ink); }
 
 .tele { display: grid; grid-template-columns: 1fr 1fr; grid-template-rows: 1fr 1fr; gap: var(--s2) var(--s4); position: relative; }
