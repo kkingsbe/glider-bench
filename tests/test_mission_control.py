@@ -930,25 +930,84 @@ def test_paths_real_legacy_shape_events_dict(env):
 # static
 # ---------------------------------------------------------------------------
 
-def test_static_index_and_files(env):
+STUB_INDEX = b"<!DOCTYPE html><title>stub</title><script type=module src=/static/assets/app-abc123.js></script>"
+STUB_JS = b"console.log('stub');"
+
+
+@pytest.fixture
+def static_dir(tmp_path, monkeypatch):
+    """A stand-in for the built UI, so these tests need neither Node nor a real build."""
+    from gliderbench.mission_control import server as mc_server
+
+    root = tmp_path / "static"
+    (root / "assets").mkdir(parents=True)
+    (root / "index.html").write_bytes(STUB_INDEX)
+    (root / "assets" / "app-abc123.js").write_bytes(STUB_JS)
+    monkeypatch.setattr(mc_server, "STATIC_DIR", root)
+    return root
+
+
+def _get_with_headers(env, path):
+    conn = http.client.HTTPConnection("127.0.0.1", env.port, timeout=15)
+    try:
+        conn.request("GET", path)
+        resp = conn.getresponse()
+        return resp.status, resp.read(), resp
+    finally:
+        conn.close()
+
+
+def test_static_index_and_files(env, static_dir):
     env.start()
     st, body = env.get("/")
-    assert st == 200 and b"<!DOCTYPE html" in body
+    assert st == 200 and body == STUB_INDEX
     st, body2 = env.get("/static/index.html")
     assert st == 200 and body2 == body
+    st, js = env.get("/static/assets/app-abc123.js")
+    assert st == 200 and js == STUB_JS
     assert env.get("/static/nope.js")[0] == 404
+    assert env.get("/static/assets/missing-0000.js")[0] == 404
+
+
+def test_static_cache_headers(env, static_dir):
+    env.start()
+    _, _, resp = _get_with_headers(env, "/static/assets/app-abc123.js")
+    assert resp.getheader("Cache-Control") == "public, max-age=31536000, immutable"
+    assert resp.getheader("Content-Type").startswith("text/javascript")
+    for path in ("/", "/static/index.html"):
+        _, _, resp = _get_with_headers(env, path)
+        assert resp.getheader("Cache-Control") == "no-store"
+    _, _, resp = _get_with_headers(env, "/api/runs")
+    assert resp.getheader("Cache-Control") == "no-store"
+
+
+def test_ui_not_built_serves_503_page_and_api_still_works(env, static_dir):
+    (static_dir / "index.html").unlink()
+    env.start()
+    for path in ("/", "/index.html"):
+        st, body, resp = _get_with_headers(env, path)
+        assert st == 503
+        assert resp.getheader("Content-Type").startswith("text/html")
+        text = body.decode("utf-8")
+        assert "Mission Control's UI is not built" in text
+        assert "npm ci" in text and "npm run build" in text
+    assert env.get("/static/nope.js")[0] == 404
+    assert env.get("/api/runs")[0] == 200
 
 
 @pytest.mark.parametrize(
     "path",
     ["/static/../server.py", "/static/%2e%2e/server.py", "/static/..%5cserver.py", "/static/..%2fserver.py",
-     "/static/../../runs.py", "/static/C:/Windows/win.ini"],
+     "/static/../../runs.py", "/static/C:/Windows/win.ini", "/static/%2e%2e/secret.txt",
+     "/static/assets/../../secret.txt"],
 )
-def test_static_path_traversal_refused(env, path):
+def test_static_path_traversal_refused(env, static_dir, path):
+    (static_dir.parent / "secret.txt").write_text("TOP-SECRET", encoding="utf-8")
     env.start()
     st, body = env.get(path)
     assert st in (403, 404)
-    assert b"_make_handler" not in (body if isinstance(body, bytes) else json.dumps(body).encode())
+    raw = body if isinstance(body, bytes) else json.dumps(body).encode()
+    assert b"_make_handler" not in raw and b"TOP-SECRET" not in raw
 
 
 # ---------------------------------------------------------------------------

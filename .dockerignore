@@ -1,4 +1,5 @@
-# Only pyproject.toml, uv.lock, README.md, src/, examples/ and docker/ go into the image.
+# Only pyproject.toml, uv.lock, README.md, src/, examples/, docker/ and frontend/ go into the image.
+# The UI is built inside the image, so a local build never enters the context.
 .git
 .github
 .venv
@@ -9,6 +10,8 @@ __pycache__
 .env
 data
 tests
+frontend/node_modules
+src/gliderbench/mission_control/static
 
 # Local state and tooling
 .agents
