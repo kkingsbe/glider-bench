@@ -145,7 +145,8 @@ Named above but left out, with the reason:
 - **EPP:** no elastic modulus in the 20-45 kg/m³ range used for models, and no shear strength.
 - **Depron:** no manufacturer datasheet could be opened. It is extruded polystyrene, so `xps` stands for it.
 - **Balsa above 220 kg/m³:** outside the tested density range of the source.
-- **Balsa sheeting** as a covering is left to the build-method work (sheeted D-box).
+- **Balsa sheeting** is a structural skin on a `foam_core` and in a `balsa_rib` D-box (done 2026-12-20).
+  Films, tissue, tape and paper never are: by rule they add mass only.
 
 Still assumptions: `foamboard`'s four mechanical values (v1 values, awaiting a bend test)
 and `packing_tape`'s mass (from assumed film and adhesive densities).
@@ -156,13 +157,13 @@ A build method is how a surface is made. Each needs its own mass, stiffness and
 failure model.
 
 - **Solid sheet balsa.** Sanded sheet wings and tails with no ribs or covering.
-- **Hot-wire foam core.** A foam core cut to an airfoil, optionally skinned with tape,
-  film or balsa sheeting.
+- **Hot-wire foam core (done 2026-12-20).** A foam core cut to an airfoil, optionally
+  skinned with tape, film or balsa sheeting.
 - **Flat and cambered plate.** Depron or foamboard sheet. Needs a new polar model
   built from published low-Reynolds plate data, because the current airfoil model is
   trained on smooth airfoils.
-- **Sheeted D-box.** A balsa-sheeted leading edge on a rib wing, forming a torsion box.
-  Depends on the torsion check below.
+- **Sheeted D-box (done 2026-12-20).** A balsa-sheeted leading edge on a rib wing, forming a
+  torsion box. Depends on the torsion check below.
 - **KFm stepped sections.** Added only if a credible measured dataset is found.
   Otherwise left out, with the reason stated.
 
@@ -188,12 +189,37 @@ arc-length factor 1 + 8/3 camber². The plate polar is described in
 (Lumsdaine et al., NASA CR-141282, 1974, Re 60,000 to 135,000) gives scanned plots
 without tables and finds lift-to-drag below a flat plate. The favourable claims come
 from CFD. A model built on it would be a digitised guess, so a KFm is not a distinct
-section. Hot-wire foam core and sheeted D-box are still to do.
+section.
+
+**Done 2026-12-20 (design v2): hot-wire foam core and sheeted D-box.** Method `foam_core`: an
+`xps` core (the only foam with sourced properties) hot-wire cut to the station airfoils, with
+optional balsa sheeting (`core_sheeting_thickness_m` 0.4 to 2 mm) and any covering (none by
+default, which is bare foam). Section area and second moments come from the airfoil outline,
+the core torsion constant is the approximation 4 I_f I_c / (I_f + I_c), the sheeting is a
+closed Bredt shell, the roughness factor is 1.12 (an assumption), and every station must be at
+least 4 mm thick. `dbox_sheet_thickness_m` (0.6 to 3 mm) on a `balsa_rib` surface with a spar
+adds balsa sheeting from the leading edge to the spar line plus a shear web at the spar, as one
+closed `dbox` cell. Rule: only balsa sheeting is a structural skin, and films, tissue, tape and
+paper add mass only. Local buckling of sheeting and web is not modelled. Examples:
+`examples/foam_core_v2.yaml` and `examples/dbox_v2.yaml`.
 
 ### Design space
 
-- **Pod ballast volume.** Ballast must physically fit inside a pod or boom.
-- **Fixed trim tabs.** A bent trailing edge or small fixed tab on a surface.
+- **Ballast must fit (done 2026-12-20, design v2).** Lead takes `mass_kg / 11340` m3, and all masses at a
+  point share its space. A pod centred there offers half its internal volume; otherwise the members through
+  the point offer the bore of hollow stock, or half the section of solid stock, over `min(0.10 m, the member's
+  length)`; a spar-less surface offers nothing; a point with both takes the larger. Assumptions: the half
+  volume (the member passes through, the ends taper), the 0.10 m ballast length, the half section of solid
+  stock (lead let into holes or a slot), and that the strength lost to the holes is not modelled. Every
+  shipped v2 design passes unchanged.
+- **Fixed trim tabs (done 2026-12-20, design v2).** `tabs: [{between: [p, q], chord_frac 0.05 to 0.35,
+  deflection_deg -15 to 15}]` on a surface: a trailing-edge bend over the segments between two path points.
+  Positive bends the trailing edge toward the lower face, adding lift toward the upper normal. Plain-flap
+  thin-airfoil theory (Glauert): the polar is read at an angle raised by `eta * delta * (1 - (theta_f - sin
+  theta_f) / pi)`, the quarter-chord moment changes by `-eta * delta * sin theta_f * (1 - cos theta_f) / 2`
+  and profile drag rises by `1.7 * cf^1.38 * sin(delta)^2`. Assumptions: the effectiveness `eta = 0.8` for
+  low Reynolds number, and the drag correlation, quoted from memory and not verified against its source.
+  Lift and moment fade out with the stall blend and the drag does not. Tabs add no mass or structure.
 
 ### Hardening
 
@@ -201,14 +227,15 @@ section. Hot-wire foam core and sheeted D-box are still to do.
   method can fail structurally. Done in v2 for the three constructions that exist: the
   balsa strips, the foamboard sheet and the printed shell are layers of the beam
   section, share its strain and are checked against their own material. Still missing:
-  local buckling and crippling of a thin sheet, and the strength of a covering skin or
-  D-box sheeting, which has no layer yet.
+  local buckling and crippling of a thin sheet. Balsa sheeting on a foam core and the
+  D-box now have a layer and a strength check. Film, tissue, tape and paper coverings add
+  mass only, by rule of the benchmark.
 - Torsion. The v2 beam solver carries torsion in each member and feeds aerodynamic
   pitching moments into it. The strips, sheet and shell now add torsional stiffness
-  (open layers as b t³/3, a closed shell by Bredt) and a torsional shear check. Still
-  missing: the stiffness a covering skin or sheeted D-box adds, which is not part of
-  this stage, and shear-centre offset, since the elastic axis is taken at the member
-  line.
+  (open layers as b t³/3, a closed shell, foam-core sheeting or D-box by Bredt) and a
+  torsional shear check. A D-box and balsa sheeting add torsional stiffness and have a strength
+  check; film coverings add mass only by rule. Still missing: local buckling of the sheeting and
+  web, and shear-centre offset, since the elastic axis is taken at the member line.
 - Class rules enforced inside the workspace. Done in v2: `soarsim validate`, `fly`
   and `submit` read the run's class from the ledger.
 - The launch-instant break. Done (see "Raised by the v2 review").

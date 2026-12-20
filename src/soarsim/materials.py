@@ -110,6 +110,15 @@ CONSTRUCTION_PROFILES: dict[str, ConstructionProfile] = {
         min_rib_thickness_m=0.0004,
         description="3D-printed thin-walled PLA/LW-PLA shell with internal print ribs and optional spar",
     ),
+    # A hot-wire cut foam block. The roughness factor is an assumption, taken equal to foamboard's:
+    # a cut XPS surface, bare or taped or sheeted, is rougher than a covered balsa one.
+    "foam_core": ConstructionProfile(
+        name="foam_core",
+        roughness_cd_factor=1.12,
+        n_crit=3.0,
+        min_rib_thickness_m=0.001,
+        description="Hot-wire cut XPS foam core to the station airfoils, optionally sheeted in balsa and covered",
+    ),
     # A constant-thickness sheet. The plate polars are measured on real plates, so no roughness penalty.
     "plate": ConstructionProfile(
         name="plate",
@@ -130,6 +139,7 @@ def get_construction_profile(name: str) -> ConstructionProfile:
 
 
 FOAMBOARD_SHEET_THICKNESS_M: float = 0.005
+FOAM_CORE_MIN_THICKNESS_M: float = 0.004  # thinnest section a hot wire can cut at any station
 MIN_PRINT_WALL_M: float = 0.0004
 MAX_PRINT_WALL_M: float = 0.0030
 MIN_POD_WALL_M: float = 0.0006
@@ -336,6 +346,11 @@ MAX_RIB_SPACING_M: float = 0.12
 
 # Ballast (lead / tungsten-putty)
 BALLAST_DENSITY_KG_M3: float = 11340.0
+# Design v2: lead must fit where it is put. These two numbers are benchmark rules, not physics.
+# A pod holds lead in half its internal volume (the member passes through it, and the tapered ends cannot be filled).
+BALLAST_POD_FILL_FRACTION: float = 0.5
+# Lead let into a member (a bore, or holes and a slot in solid stock) runs this far along it at most.
+BALLAST_MEMBER_LENGTH_M: float = 0.10
 
 # Airframe bounding box limits
 MAX_SPAN_M: float = 1.5
