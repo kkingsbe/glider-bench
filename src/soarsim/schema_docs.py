@@ -11,7 +11,7 @@ from functools import cache
 from typing import Any
 
 from . import materials as mat
-from .schema import DEFAULT_DESIGN_VERSION, GliderDesign, GliderDesignV2
+from .schema import DEFAULT_DESIGN_VERSION, STATION_FRAME, GliderDesign, GliderDesignV2
 
 _MODEL_ORDER = (
     "GliderDesign",
@@ -30,20 +30,26 @@ _SEMANTIC_RULES = f"""\
 
 ### Placement
 
-- Body coordinates are `[x, y, z]` in metres, with +x forward, +y right and +z down.
-  Boom and surface names must be unique across both lists. Names do not set orientation.
+- Start the file with `frame: station`. Coordinates are `[x, y, z]` in metres: x is measured
+  **aft** from a datum you choose (putting the nose at x = 0 is usual), y is to the right and
+  z is up. The nose is the end of the airframe with the smallest x and the tail is the end
+  with the largest x. The glider is thrown nose first. Names do not set orientation.
+- Boom and surface names must be unique across both lists. A boom's `start` and `end` can be
+  given in either order.
 - Mark at most one boom `is_primary: true`. It must have no parent. Otherwise the first
   parentless boom is primary. Every component must physically connect back to it.
   Secondary booms and surfaces can attach to booms or surfaces. A secondary boom with
   no parent must touch another boom. Pods and ballast attach only to booms.
-- A surface's `root_le` sets the absolute root leading edge. If omitted, `parent_station`
-  places it along the parent boom from start to end (default 0.5) or along the parent
-  surface's leading edge from root to tip by distance (default 1). An explicit root
-  still has to meet the parent boom or the selected parent surface chord.
+- A surface's `root_le` sets the absolute root leading edge. The chord runs aft from it, so
+  the root trailing edge is at `root_le` x + `chord_m` (at zero incidence). If `root_le` is
+  omitted, `parent_station` places it along the parent boom from start to end (default 0.5)
+  or along the parent surface's leading edge from root to tip by distance (default 1). An
+  explicit root still has to meet the parent boom or the selected parent surface chord.
 - Set root `length_m` to 0. Each later section has positive length and sets sweep and
   dihedral for the panel **ending** there. A dihedral of 0° extends right and +90° goes
-  up. `single` builds one side. `mirrored` reflects across y=0 and requires root y >= 0.
-  Each station's angle is `incidence_deg + twist_deg`.
+  up (+z). Positive sweep moves the next leading edge aft (+x). `single` builds one side.
+  `mirrored` reflects across y=0 and requires root y >= 0. Each station's angle is
+  `incidence_deg + twist_deg`, positive leading edge up.
 - Measure `position_frac` from boom start to end. Ballast requires exactly one of
   `position_frac` or `x_m` within the boom's x range. Pod length must be at least
   1.5 times its maximum diameter, with wall >= {mat.MIN_POD_WALL_M:g} m and < 45% of diameter.
@@ -76,7 +82,10 @@ _SEMANTIC_RULES = f"""\
   side spanning at least 0.15 m, 1g self-weight tip droop must be <= 50% of its span.
 - Launch speed in m/s must be <= `sqrt(2 * {mat.THROW_ENERGY_J:g} / ({mat.ARM_EFFECTIVE_MASS_KG:g} + mass_kg))` using total glider mass.
 
-Run `soarsim validate design.yaml` to check the assembled design after editing.
+Run `soarsim validate design.yaml` to check the assembled design after editing. Besides
+the checks above it reports, in the same station frame: where the nose, tail and each surface
+sit, the CG as a percentage of the main wing's mean aerodynamic chord (MAC), the neutral
+point, the pitch static margin and the yaw stability derivative.
 """
 
 
@@ -90,7 +99,9 @@ _V2_RULES = f"""\
   without whitespace. Quote IDs that YAML interprets as numbers or booleans.
   Resolve references within each named map. Declaration order is irrelevant.
   All numbers must be finite. Use metres, kilograms, degrees and m/s.
-- `points_m` holds [x, y, z] in body axes (+x forward, +y right, +z down).
+- `points_m` holds [x, y, z] in the station frame: x is measured aft from a datum
+  you choose, so the nose is at the smallest x and the tail at the largest. +y is
+  right and +z is up. `frame: station` is optional and the only frame accepted.
   Each member names one `stock` ID and a `path` of point IDs. Each consecutive pair
   defines a straight segment longer than 0.0001 m. Never duplicate segments.
 - All members must connect to `reference_member`. Cycles are allowed. Use a joint
@@ -107,10 +118,12 @@ _V2_RULES = f"""\
 - Span follows path order projected into y-z (minimum projection 0.00001 m).
   Normalize each projected direction. At a bend normalize the sum of both adjacent
   unit directions. Reversals and folded panels are invalid. The local upper normal
-  is span cross +x. Positive incidence tilts the chord nose toward this normal.
-  With f = `spar_x_frac`, c = `chord_m`, i = `incidence_deg` and point P,
+  is +x cross span, so a spar path running left to right (toward +y) has its upper
+  face toward +z. Positive incidence tilts the leading edge toward this normal.
+  With f = `spar_x_frac`, c = `chord_m`, i = `incidence_deg`, point P and forward = -x,
   use `d = cos(i) * forward + sin(i) * normal`. The leading edge is P + f*c*d
-  and the trailing edge is P - (1-f)*c*d. Edges interpolate between stations.
+  and the trailing edge is P - (1-f)*c*d, so at zero incidence the chord runs
+  aft (+x) from the leading edge. Edges interpolate between stations.
 - An optional `seam` names two distinct surface IDs ending at the joint. Both
   leading and trailing endpoints must match within 0.0001 m. The two panels
   must leave the joint in distinct projected directions.
@@ -139,7 +152,10 @@ _V2_RULES = f"""\
 - Launch speed must be <= `sqrt(2 * {mat.THROW_ENERGY_J:g} / ({mat.ARM_EFFECTIVE_MASS_KG:g} + mass_kg))` using total glider mass.
 
 """ + _SEMANTIC_RULES[_SEMANTIC_RULES.index("### Airfoils"):_SEMANTIC_RULES.index("### Construction")] + (
-    "Run `soarsim validate design.yaml` after editing."
+    "Run `soarsim validate design.yaml` after editing. Besides the checks above it reports, in the\n"
+    "same station frame: where the nose, the tail and each surface sit, the CG as a percentage of\n"
+    "the main wing's mean aerodynamic chord (MAC), the neutral point, the pitch static margin\n"
+    "(positive is stable) and the yaw stability derivative `Cn_beta` (positive is stable)."
 )
 
 
@@ -236,13 +252,19 @@ def schema_markdown(version: int = DEFAULT_DESIGN_VERSION) -> str:
     for name, field in cls.model_fields.items():
         if field.default_factory is not None:
             root["properties"][name]["default"] = field.get_default(call_default_factory=True)
+    # A design written today always declares the station frame. The legacy frame the loader
+    # still reads for old files is not offered here.
+    root["properties"]["frame"] = {"const": STATION_FRAME}
+    if version == 1:
+        root["required"] = ["frame", *(root.get("required") or [])]
     defs = root.get("$defs") or {}
     models: dict[str, dict[str, Any]] = {cls.__name__: root, **defs}
     lines = [
         "# SoarSim design schema (`design.yaml`)",
         "",
         ("Use `schema_version: 2`. Unknown fields and duplicate keys are errors."
-         if version == 2 else "Use unversioned v1. The loader ignores unknown fields."),
+         if version == 2 else
+         "Write one unversioned v1 YAML mapping that starts with `frame: station`. The loader ignores unknown keys, so check spelling."),
         "Nest each named type under its field. A vertical bar separates alternatives.",
         "Omitting an optional field uses its default. The assembly rules below explain",
         "conditional requirements and how the simulator resolves missing dimensions.",

@@ -418,7 +418,59 @@ def simulate_flight(
     telemetry: list[dict[str, float]] = []
     sample_stride = max(1, int(round(1.0 / (telemetry_hz * dt))))
 
-    # Initial t = 0 evaluation & structural check
+    def _apply_structural_failures(
+        load_res: StructuralLoadResult, t_now: float, rot_now: NDArray[np.float64]
+    ) -> Optional[bool]:
+        """Record each new break in ``load_res`` and release what it disconnects.
+
+        Returns False when nothing new broke, True when the airframe changed (the caller must
+        re-evaluate the aerodynamics) and None when nothing is left to fly.
+        """
+        nonlocal pos_ned, vel_body, active_mass, active_cg, active_inertia, inv_inertia, active_verts
+        cg_old = active_cg.copy()
+        any_new = False
+        for failed_c in load_res.failed_components:
+            if failed_c.component in detached:
+                continue
+            any_new = True
+            events.append(
+                {
+                    "type": "structural_failure",
+                    "t": round(float(t_now), 4),
+                    "component": failed_c.component,
+                    "surface": failed_c.surface_name,
+                    "side": failed_c.side,
+                    "span_station_m": round(float(failed_c.span_station_m), 4),
+                    "span_fraction": round(float(failed_c.span_fraction), 4),
+                    "failure_mode": failed_c.failure_mode,
+                    "stress_ratio": round(float(failed_c.stress_ratio), 4),
+                }
+            )
+            lost = _collect_cascade_detachments(design, model, failed_c.component, detached)
+            if model.frame is not None:
+                events[-1]["detached"] = lost
+            detached.update(lost)
+        if not any_new:
+            return False
+
+        new_mass, new_cg, new_inertia = compute_active_mass_properties(model, detached)
+        if new_mass <= 1e-6:
+            return None
+        # Keep spatial position and velocity of the remaining body continuous across CG shift
+        d_cg = new_cg - cg_old
+        pos_ned = pos_ned + rot_now @ d_cg
+        vel_body = vel_body + _cross3(omega_body, d_cg)
+        active_mass = new_mass
+        active_cg = new_cg
+        active_inertia = new_inertia
+        inv_inertia = np.linalg.inv(active_inertia)
+        active_verts = _active_vertices_body(model, detached)
+        return True
+
+    # Initial t = 0 evaluation & structural check. The release instant is a load case like any
+    # other: a glider thrown into a gust can be over its limit before the first step, and the
+    # stress then decays within a few milliseconds as the airframe starts to plunge.
+    launch_destroyed = False
     t = 0.0
     dp0, dq0, dv0, dw0, aero0 = _state_deriv(pos_ned, q, vel_body, omega_body, t)
     if zero_aero:
@@ -436,6 +488,12 @@ def simulate_flight(
             strip_moments=aero0.strip_moments,
         )
         peak_stress = load_res.peak_stress_ratio
+        if load_res.failed_components:
+            outcome = _apply_structural_failures(load_res, t, quat_to_rot(q))
+            if outcome is None:
+                launch_destroyed = True
+            elif outcome:
+                aero0 = _eval_aero(pos_ned, q, vel_body, omega_body, t)
 
     telemetry.append(
         _make_telemetry_row(t, pos_ned, q, vel_body, omega_body, aero0, active_mass, peak_stress)
@@ -448,7 +506,7 @@ def simulate_flight(
     min_z_prev = _min_vertex_altitude(pos_ned, quat_to_rot(q), active_verts, active_cg)
 
     termination = "time_limit"
-    for step in range(1, n_steps + 1):
+    for step in range(1, (0 if launch_destroyed else n_steps) + 1):
         t_prev = t
         pos_prev = pos_ned.copy()
         q_prev = q.copy()
@@ -521,44 +579,11 @@ def simulate_flight(
 
             # Check for structural break(s)
             if load_res.failed_components:
-                cg_old = active_cg.copy()
-                any_new = False
-                for failed_c in load_res.failed_components:
-                    if failed_c.component in detached:
-                        continue
-                    any_new = True
-                    events.append(
-                        {
-                            "type": "structural_failure",
-                            "t": round(float(t), 4),
-                            "component": failed_c.component,
-                            "surface": failed_c.surface_name,
-                            "side": failed_c.side,
-                            "span_station_m": round(float(failed_c.span_station_m), 4),
-                            "span_fraction": round(float(failed_c.span_fraction), 4),
-                            "failure_mode": failed_c.failure_mode,
-                            "stress_ratio": round(float(failed_c.stress_ratio), 4),
-                        }
-                    )
-                    lost = _collect_cascade_detachments(design, model, failed_c.component, detached)
-                    if model.frame is not None:
-                        events[-1]["detached"] = lost
-                    detached.update(lost)
-
-                if any_new:
-                    new_mass, new_cg, new_inertia = compute_active_mass_properties(model, detached)
-                    if new_mass <= 1e-6:
-                        termination = "airframe_destroyed"
-                        break
-                    # Keep spatial position and velocity of the remaining body continuous across CG shift
-                    d_cg = new_cg - cg_old
-                    pos_ned = pos_ned + rot_cur @ d_cg
-                    vel_body = vel_body + _cross3(omega_body, d_cg)
-                    active_mass = new_mass
-                    active_cg = new_cg
-                    active_inertia = new_inertia
-                    inv_inertia = np.linalg.inv(active_inertia)
-                    active_verts = _active_vertices_body(model, detached)
+                outcome = _apply_structural_failures(load_res, t, rot_cur)
+                if outcome is None:
+                    termination = "airframe_destroyed"
+                    break
+                if outcome:
                     aero_cur = _eval_aero(pos_ned, q, vel_body, omega_body, t)
 
         max_alt = max(max_alt, float(-pos_ned[2]))
@@ -604,7 +629,7 @@ def simulate_flight(
             )
     else:
         # Reached max_time while still airborne: this is not a landing.
-        termination = "time_limit"
+        termination = "airframe_destroyed" if launch_destroyed else "time_limit"
 
     last_row = telemetry[-1]
     if termination != "ground_contact":

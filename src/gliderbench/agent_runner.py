@@ -68,6 +68,7 @@ from gliderbench.scoring import (
 from gliderbench.seeds import SplitType, TrackType
 from gliderbench.workspace import ModeType, ProvisionedWorkspace, provision_workspace
 from soarsim import schema_docs
+from soarsim.schema import STATION_FRAME
 from soarsim.cli import design_digest
 
 
@@ -1354,6 +1355,9 @@ def run_openai_agent(
             split=cfg.split,  # type: ignore[arg-type]
             allowed_construction=cfg.allowed_construction,
             return_sim_results=True,
+            # A workspace that asked for the station frame is scored on those terms: a design
+            # left without a `frame` key is unusable, not silently read in the legacy frame.
+            require_frame=ledger.get("design_frame") == STATION_FRAME,
         )
         attach_starter_comparison(card, track=cfg.track, split=cfg.split, allowed_construction=cfg.allowed_construction)
         save_scorecard_json(card, eval_dir / "scorecard.json")

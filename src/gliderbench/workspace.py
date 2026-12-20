@@ -11,7 +11,12 @@ from typing import Literal
 from gliderbench.config import DEFAULT_BUDGET_BY_MODE, ConfigError, RunConfig, resolve_run_config
 from gliderbench.seeds import TrackType
 from soarsim import schema_docs
-from soarsim.schema import DEFAULT_DESIGN_VERSION, design_from_yaml, design_version as version_of
+from soarsim.schema import (
+    DEFAULT_DESIGN_VERSION,
+    STATION_FRAME,
+    design_from_yaml,
+    design_version as version_of,
+)
 
 ModeType = Literal["iterative", "sample_efficient", "one_shot"]
 
@@ -48,12 +53,13 @@ class ProvisionedWorkspace:
 
 STARTER_DESIGN_YAML = Path(__file__).with_name("starter_v2.yaml").read_text(encoding="utf-8")
 
-LEGACY_STARTER_YAML = """name: starter_glider
+LEGACY_STARTER_YAML = """frame: station
+name: starter_glider
 description: Basic hand-launched built-up balsa starter glider
 booms:
   - name: fuselage
-    start: [0.40, 0.0, 0.0]
-    end: [-0.65, 0.0, 0.0]
+    start: [0.0, 0.0, 0.0]
+    end: [1.05, 0.0, 0.0]
     shape: solid_rect
     material: balsa
     width_m: 0.012
@@ -177,7 +183,7 @@ def starter_for(version: int, construction: str | None = None) -> str:
     if construction in (None, "open", "balsa_rib"):
         return text
     if version == 1:
-        return f"construction: {construction}\n" + text
+        return text.replace("name: starter_glider", f"construction: {construction}\nname: starter_glider", 1)
     return text.replace("construction: balsa_rib", f"construction: {construction}", 1)
 
 
@@ -239,7 +245,7 @@ replace it with an entirely different design.
 
     return f"""# SoarSim Glider Engineering Workspace
 
-Design a hand-launched glider in `design.yaml` to achieve maximum downrange flight distance (`+x`) across calm and windy outdoor flying conditions.
+Design a hand-launched glider in `design.yaml` to achieve maximum downrange flight distance (field `+x`) across calm and windy outdoor flying conditions.
 
 ## Design Schema
 
@@ -250,9 +256,10 @@ Run `soarsim validate design.yaml` to check your design. {schema_note}
 ## Physical Rules & Coordinate System
 
 - **Bounding envelope:** Span, length and height must each be `<= 1.5 m`.
-- **Body coordinates (FRD):** `+x` forward (nose), `+y` starboard (right wing), `+z` down (belly; upward dihedral is `-z`).
-- **Inertial field coordinates:** `+x` downrange, `+y` lateral left, `+z` altitude above ground (`z = 0`).
-- **Release conditions:** Hand-launched at `z0 = 1.8 m` along heading `0 deg` (`+x`), with zero initial aerodynamic angle of attack relative to the inertial launch vector.
+- **Design coordinates (station frame, `frame: station` in `design.yaml`):** `x` is measured aft from a datum you choose, so the nose is at the smallest `x` and the tail at the largest; `+y` is starboard (right wing) and `+z` is up. Chords run aft (`+x`) from the leading edge. `soarsim validate` reports positions in this same frame.
+- **Field coordinates (telemetry position and velocity):** `+x` downrange, `+y` lateral left, `+z` altitude above ground (`z = 0`). These are a separate frame from the design coordinates: downrange `+x` is where the nose points at launch.
+- **Telemetry attitude and rates:** standard flight-dynamics convention. `pitch_deg` is positive nose up, `roll_deg` positive right wing down, `yaw_deg` positive nose right; `p_dps`, `q_dps`, `r_dps` are roll, pitch and yaw rates in the same senses. `alpha_deg` is positive with the nose above the airflow, `beta_deg` positive with the airflow coming from the right.
+- **Release conditions:** Hand-launched nose first at `z0 = 1.8 m` along heading `0 deg` (field `+x`), with zero initial aerodynamic angle of attack relative to the inertial launch vector.
 - **Throw speed limit:** `v_max(m) = sqrt(2 * 24.0 / (0.12 + m))` where `m` is total glider mass in kg.
 - **Materials:**
   - `balsa`: `rho = 160 kg/m^3`, `E = 3.4 GPa`, `sigma_y = 20 MPa`
@@ -275,7 +282,7 @@ Run `soarsim validate design.yaml` to check your design. {schema_note}
   ```bash
   soarsim validate design.yaml
   ```
-  Checks envelope limits, structural connectivity, internal spar fit inside airfoil thickness, airfoil geometry validity, mass, center of gravity, moments of inertia, and launch speed limit.
+  Checks envelope limits, structural connectivity, internal spar fit inside airfoil thickness, airfoil geometry validity, mass, center of gravity, moments of inertia, and launch speed limit. It also reports where the nose, tail and each surface sit, the CG as a percentage of the main wing's mean aerodynamic chord (MAC), the neutral point, the pitch static margin (positive is stable) and the yaw stability derivative `Cn_beta` (positive is stable), evaluated at an estimated cruise speed.
 
 {budget_section}
 - **Finalize Submission:**
@@ -368,7 +375,7 @@ def generate_task_prompt(
 
     return (
         f"You are working in `{ws}` on a hand-launched glider design task.\n\n"
-        f"Your objective is to design a glider and launch specification in `design.yaml` that flies as far downrange (`+x`) as possible across {env_desc}\n\n"
+        f"Your objective is to design a glider and launch specification in `design.yaml` that flies as far downrange (field `+x`) as possible across {env_desc}\n\n"
         f"Read `README.md` for the physical rules. {design_instr} {construction_instr} "
         "You may use `soarsim validate design.yaml` at any time to verify buildability, mass, CG, inertia tensor, and `v_max`. "
         f"{flight_instr}\n\n"
@@ -479,6 +486,8 @@ def provision_workspace(
         "starting_design": config.starting_design,
         "design_version": config.design_version,
         "construction_class": config.construction_class,
+        # The frame this workspace's README and schema tell the agent to write design.yaml in.
+        "design_frame": STATION_FRAME,
         "flight_budget": budget,
         "flights_used": 0,
         "runs": [],

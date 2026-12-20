@@ -15,7 +15,9 @@ from soarsim.aero import AeroModel
 from soarsim.cli import app
 from soarsim.frame import Beam, element_stiffness, PAD_COMPLIANCE_FACTOR
 from soarsim.materials import SPRUCE
-from soarsim.schema import GliderDesign, GliderDesignV2, design_from_yaml, design_to_yaml, load_design
+from soarsim.schema import (
+    GliderDesign, GliderDesignV2, design_from_yaml, design_to_yaml, flip_frame_point, load_design,
+)
 from soarsim.sim import _collect_cascade_detachments, simulate_flight
 from soarsim.structure import (
     compute_active_mass_properties, compute_cross_section, evaluate_structural_loads, validate_design,
@@ -27,7 +29,11 @@ BOX = ROOT / "docs/design-v2/design.yaml"
 
 
 def fixture():
-    return yaml.safe_load(BOX.read_text(encoding="utf-8"))
+    """The box wing as a raw mapping in body axes (+x forward, +z down), which is what the
+    model holds. The file itself is in the station frame, with the nose at x = 0."""
+    data = yaml.safe_load(BOX.read_text(encoding="utf-8"))
+    data["points_m"] = {key: list(flip_frame_point(p)) for key, p in data["points_m"].items()}
+    return data
 
 
 def checked(data):
@@ -97,7 +103,7 @@ def test_invalid_assemblies(case, expected):
     if case == "duplicate":
         d["members"]["extra"] = {"stock": "spine", "path": ["upper_mid", "foot"]}
     if case == "disconnected":
-        d["points_m"].update(start=[0, 0, 0], end=[.15, 0, 0])
+        d["points_m"].update(start=[-.3, 0, 0], end=[-.15, 0, 0])
         d["members"]["extra"] = {"stock": "spine", "path": ["start", "end"]}
     if case == "speed":
         d["launch"]["speed_mps"] = 50
@@ -110,7 +116,7 @@ def test_invalid_assemblies(case, expected):
     if case == "spacing":
         d["surfaces"]["lower_wing"]["structure"]["rib_spacing_m"] = .009
     if case == "projected":
-        d["points_m"]["upper_left"] = [-.1, -.6, 0]
+        d["points_m"]["upper_left"] = [-.4, -.6, 0]
     result = validate_design(GliderDesignV2.model_validate(d))
     assert not result.valid and expected in str(result.errors), result.errors
 
@@ -123,8 +129,8 @@ def test_frame_assembly_station_order_seams_and_mass_once():
     assert v.span_m == pytest.approx(1.2)
     assert sum(v.component_masses.values()) == pytest.approx(v.mass_kg)
     tip = model.surface_sides["lower_wing", "1"]
-    assert np.allclose(tip.station_le_m[-1], [.027, .6, 0])
-    assert np.allclose(tip.station_te_m[-1], [-.063, .6, 0])
+    assert np.allclose(tip.station_le_m[-1], [-.273, .6, 0])
+    assert np.allclose(tip.station_te_m[-1], [-.363, .6, 0])
     assert np.allclose(
         tip.spar_stations[0].station_pos_m, d.points_m["lower_mid"])
     mesh = _extract_mesh_from_sim_or_design(d, None)
@@ -166,7 +172,7 @@ def test_cycle_redistribution_and_reference_independence():
     lost = set(_collect_cascade_detachments(d, model, key, set()))
     assert lost == {key}
     assert compute_active_mass_properties(model, lost)[0] == pytest.approx(v.mass_kg - v.component_masses[key])
-    loads = {("lower_wing", "1"): (np.array([[0., .52, 0.]]), np.array([[0., 0., -1.]]))}
+    loads = {("lower_wing", "1"): (np.array([[-.3, .52, 0.]]), np.array([[0., 0., -1.]]))}
     def stress(m, removed=None):
         return evaluate_structural_loads(m, loads, [0, 0, -1/v.mass_kg], detached_components=removed)
     full = stress(model)
@@ -234,6 +240,23 @@ def test_in_flight_bond_failure_releases_disconnected_parts():
     assert {"segment:wing:0", "segment:wing:1", "mass:nose_trim"} <= set(event["detached"])
     assert "segment:tailplane:0" not in result.detached_components
     assert result.termination == "time_limit" and result.flight_time_s > event["t"]
+
+
+@pytest.mark.parametrize("dt", [.005, .001])
+def test_over_limit_at_release_breaks_at_release(dt):
+    d = design_from_yaml(starter_for(2))
+    d.stock["main"].material = "balsa"
+    d.stock["main"].height_m = d.stock["main"].width_m = .0025
+    val = validate_design(d)
+    assert val.valid
+    result = simulate_flight(d, validation=val, dt=dt, telemetry_hz=1 / dt, max_time=.02)
+    # The first telemetry row is the release instant, before any integration step.
+    first = result.telemetry[0]
+    assert first["t"] == 0 and first["peak_stress_ratio"] > 1
+    event = next(e for e in result.events if e["type"] == "structural_failure")
+    assert event["t"] == 0 and event["stress_ratio"] == pytest.approx(first["peak_stress_ratio"], abs=1e-4)
+    assert result.structural_failure and event["component"] in result.detached_components
+    assert result.peak_stress_ratio >= first["peak_stress_ratio"]
 
 
 @pytest.mark.parametrize("construction", ["balsa_rib", "foamboard", "printed_pla"])

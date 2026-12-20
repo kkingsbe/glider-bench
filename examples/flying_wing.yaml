@@ -1,9 +1,10 @@
+frame: station
 name: flying_wing
 description: Swept reflex-airfoil built-up balsa flying wing with twin winglets
 booms:
   - name: center_pod
-    start: [0.24, 0.0, 0.0]
-    end: [-0.26, 0.0, 0.0]
+    start: [0.0, 0.0, 0.0]
+    end: [0.5, 0.0, 0.0]
     shape: solid_rect
     material: balsa
     width_m: 0.014
