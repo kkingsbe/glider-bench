@@ -443,7 +443,7 @@ export function mount(el, params, ctx) {
         const rest = [
           mcfgSum ? ["rd-cfg", `settings ${mcfgSum}`, 2] : null,
           ["rd-mode", modeLabel(m.mode), 0],
-          ["rd-start", startingLabel(m.starting_design), 1],
+          ["rd-start", `v${m.design_version ?? 1} · ${startingLabel(m.starting_design)}`, 1],
           ["rd-ep", m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || ""), 4],
           // queued with Run again: links back to its source while that run is still there (outlasts the endpoint)
           m.copied_from ? ["rd-from", `re-run of ${m.copied_from}`, 3, m.copied_from_exists ? m.copied_from : null] : null,

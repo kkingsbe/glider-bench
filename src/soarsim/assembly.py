@@ -1,0 +1,238 @@
+"""Compile a v2 member graph directly into the flight model."""
+
+from __future__ import annotations
+
+from collections import defaultdict
+from dataclasses import replace
+
+import numpy as np
+
+from . import materials as mat
+from .frame import Beam, Frame, PAD_MASS_FACTOR
+from .schema import GliderDesignV2, LiftingSurfaceSpec, SectionSpec, StructureSpec
+from .structure import (
+    BallastModel, BoomModel, MassElement, PodModel, StructuralModel, ValidationResult,
+    _build_surface_side_model, _check_surface, _orthonormal_basis_from_x,
+    _rod_inertia_world, aggregate_mass_properties, compute_cross_section,
+)
+
+SEAM_TOLERANCE_M = 0.0001
+
+
+def _directions(path, points):
+    delta = np.diff([points[p] for p in path], axis=0)
+    lengths = np.linalg.norm(delta, axis=1)
+    if np.any(lengths <= 1e-4):
+        raise ValueError(f"Zero or too short segment on path {path}")
+    return delta / lengths[:, None], lengths
+
+
+def _chords(name, path, points, sections):
+    """Construct both chord ends about each spar station in the ordered span frame."""
+    span = np.diff([points[p] for p in path], axis=0)
+    span[:, 0] = 0
+    norm = np.linalg.norm(span, axis=1)
+    if np.any(norm < 1e-5):
+        raise ValueError(f"Surface {name!r} needs nonzero projected span in the y-z plane")
+    span /= norm[:, None]
+    axes = np.vstack((span[0], span[1:] + span[:-1], span[-1]))
+    norms = np.linalg.norm(axes, axis=1)
+    if np.any(norms < 1e-8):
+        raise ValueError(f"Surface {name!r} has a span reversal")
+    up = np.cross(axes / norms[:, None], [1., 0., 0.])
+    angles = np.deg2rad([s.incidence_deg for s in sections])[:, None]
+    chord = np.array([s.chord_m for s in sections])[:, None]
+    fractions = np.array([s.spar_x_frac for s in sections])[:, None]
+    forward = np.cos(angles) * [1., 0., 0.] + np.sin(angles) * up
+    spar = np.array([points[p] for p in path])
+    le = spar + fractions * chord * forward
+    te = spar - (1 - fractions) * chord * forward
+    # Both edges must advance along the panel. Reject folded or inverted quads.
+    for edge in (le, te):
+        if np.any(np.sum(np.diff(edge, axis=0) * span, axis=1) <= 1e-6):
+            raise ValueError(f"Surface {name!r} has a folded or degenerate panel")
+    return le, te
+
+
+def _skin(design, frame, name, member, stock, check_airfoil, errors):
+    spec = design.surfaces[name]
+    path = member.path
+    sections = [design.sections[spec.stations[p]] for p in path]
+    le, te = _chords(name, path, frame.points, sections)
+    structure = StructureSpec(
+        **spec.structure.model_dump(), spar_material=stock.material,
+        spar_shape=stock.shape, spar_width_m=stock.width_m, spar_height_m=stock.height_m,
+        spar_wall_thickness_m=stock.wall_thickness_m,
+    )
+    # Reuse the material integrator, with explicit station coordinates. The spar
+    # is integrated here exactly once. Only uncovered members become drag booms.
+    surf = LiftingSurfaceSpec(
+        name=name, parent=spec.spar, symmetry="single", structure=structure,
+        sections=[SectionSpec(length_m=0 if i == 0 else float(np.linalg.norm(
+            frame.points[p] - frame.points[path[i-1]])), chord_m=sec.chord_m, airfoil=sec.airfoil)
+                  for i, (p, sec) in enumerate(zip(path, sections))],
+    )
+    summaries = _check_surface(surf, design.construction, check_airfoil, errors,
+                               [sec.spar_x_frac for sec in sections])
+    if design.construction == "printed_pla" and structure.rib_spacing_m < mat.MIN_RIB_SPACING_M:
+        errors.append(f"Surface {name!r} printed rib spacing below {mat.MIN_RIB_SPACING_M} m")
+    if errors:
+        raise ValueError(f"Cannot assemble surface {name!r}")
+    panels = []
+    for i, (a, b) in enumerate(zip(path, path[1:])):
+        pair = sections[i:i+2]
+        points = np.array([frame.points[a], frame.points[b]])
+        panel = _build_surface_side_model(
+            surf, "single", le[i:i+2], te[i:i+2], np.array([s.chord_m for s in pair]),
+            np.array([s.incidence_deg for s in pair]), summaries[i:i+2],
+            include_root_rib=(i == 0), construction=design.construction, spar_points=points,
+        )
+        cid = f"segment:{spec.spar}:{i}"
+        frame.airfoils[cid] = tuple(s.airfoil for s in pair)
+        panels.append(replace(panel, component_id=cid, side=str(i),
+                              elements=[replace(el, component_id=cid) for el in panel.elements]))
+    return panels, {p: np.array([le[i], te[i]]) for i, p in enumerate(path)}
+
+
+def _body(name, body, design, frame):
+    path = design.members[body.member].path
+    k = path.index(body.center)
+    axes, _ = _directions(path, frame.points)
+    if 0 < k < len(path)-1 and np.linalg.norm(axes[k-1] - axes[k]) > 1e-7:
+        raise ValueError(f"Body {name!r} must be mounted on a straight portion")
+    axis = axes[max(0, k-1)]
+    center = frame.points[body.center]
+    a, r = body.length_m / 2, body.max_diameter_m / 2
+    p = 1.6075
+    area = 4 * np.pi * ((2 * (a*r)**p + (r*r)**p) / 3)**(1/p)
+    mass = mat.get_material(body.material).density_kg_m3 * area * body.wall_thickness_m
+    basis = _orthonormal_basis_from_x(axis)
+    inertia = basis @ (mass / 3 * np.diag([2*r*r, a*a+r*r, a*a+r*r])) @ basis.T
+    key = f"body:{name}"
+    frame.attachments[key] = body.center
+    # Exact axis-aligned extents of the oriented ellipsoid.
+    tensor = r*r*np.eye(3) + (a*a-r*r)*np.outer(axis, axis)
+    offsets = tensor / np.sqrt(np.diag(tensor))[:, None]
+    frame.vertices[key] = list(np.vstack((center+offsets, center-offsets)))
+    return PodModel(key, name, body.member, center, axis, body.length_m, body.max_diameter_m,
+                    body.wall_thickness_m, body.material, area, np.pi*r*r, mass, inertia)
+
+
+def assemble(design: GliderDesignV2, check_airfoil, errors) -> ValidationResult:
+    points = {name: np.array(xyz, dtype=float) for name, xyz in design.points_m.items()}
+    frame = Frame(design.reference_member, points, set(design.joints))
+    skin = {s.spar: name for name, s in design.surfaces.items()}
+    booms, sides, chords = {}, {}, {}
+    elements, pods, ballasts = [], [], []
+    incidence = defaultdict(list)
+    edges = set()
+    bent = set()
+    for name, member in sorted(design.members.items()):
+        path = member.path
+        stock = design.stock[member.stock]
+        axes, lengths = _directions(path, points)
+        if np.any(lengths > 3):
+            raise ValueError(f"Member {name!r} exceeds the airframe envelope")
+        for j in range(1, len(axes)):
+            if np.linalg.norm(axes[j-1] - axes[j]) > 1e-7:
+                bent.add(path[j])
+        if name in skin:
+            surface = skin[name]
+            panels, chords[surface] = _skin(design, frame, surface, member, stock, check_airfoil, errors)
+        elif min(stock.width_m, stock.height_m or stock.width_m) < mat.MIN_BOOM_DIM_M:
+            raise ValueError(f"Bare member {name!r} below minimum {mat.MIN_BOOM_DIM_M} m")
+        cs = compute_cross_section(stock.shape, stock.width_m, stock.height_m or stock.width_m,
+                                   stock.wall_thickness_m)
+        material = mat.get_material(stock.material)
+        for i, (a, b) in enumerate(zip(path, path[1:])):
+            pair = frozenset((design.points_m[a], design.points_m[b]))
+            if pair in edges:
+                raise ValueError(f"Duplicate beam segment {a!r} to {b!r}")
+            edges.add(pair)
+            cid = f"segment:{name}:{i}"
+            length, axis = float(lengths[i]), axes[i]
+            up = panels[i].spar_stations[-1].normal_up if name in skin else None
+            basis = _orthonormal_basis_from_x(axis, up)
+            beam = Beam(name, a, b, length, basis, cs, material, stock.shape.endswith("circle"))
+            frame.beams[cid] = beam
+            incidence[a].append(beam)
+            incidence[b].append(beam)
+            if name in skin:
+                panel = panels[i]
+                beam.surface, beam.side = surface, str(i)
+                beam.extra_ei = panel.extra_ei_bend_nm2
+                sides[surface, str(i)] = panel
+                elements.extend(panel.elements)
+                frame.vertices[cid] = [*panel.station_le_m, *panel.station_te_m]
+            else:
+                mass = length * cs.area_m2 * material.density_kg_m3
+                center = (points[a] + points[b]) / 2
+                inertia = _rod_inertia_world(mass, length, cs, basis)
+                booms[cid] = BoomModel(cid, f"{name}:{i}", points[a], points[b], length, axis,
+                                       basis, stock.material, cs, mass, center, inertia, None)
+                elements.append(MassElement(cid, mass, center, inertia, length/2))
+                frame.vertices[cid] = [points[a], points[b]]
+    for point, beams in sorted(incidence.items()):
+        if point not in design.joints:
+            if len({beam.member for beam in beams}) > 1 or point in bent or len(beams) > 2:
+                raise ValueError(f"Shared point or bend {point!r} requires a bonded joint")
+            continue
+        if len(beams) < 2:
+            raise ValueError(f"Joint {point!r} needs at least two incident segments")
+        seam = design.joints[point].seam
+        if seam:
+            diff = chords[seam[0]][point] - chords[seam[1]][point]
+            if np.max(np.linalg.norm(diff, axis=1)) > SEAM_TOLERANCE_M:
+                raise ValueError(f"Seam {point!r} chord endpoints differ by more than 0.1 mm")
+            # Both incident panels must depart the seam in distinct directions.
+            dirs = []
+            for surface in seam:
+                path = design.members[design.surfaces[surface].spar].path
+                neighbor = path[1] if point == path[0] else path[-2]
+                v = (points[neighbor] - points[point])[1:]
+                dirs.append(v / np.linalg.norm(v))
+            if np.dot(*dirs) > 1 - 1e-8:
+                raise ValueError(f"Seam {point!r} has overlapping panels")
+        key = f"joint:{point}"
+        frame.attachments[key] = point
+        mass = PAD_MASS_FACTOR * sum(b.gauge * b.cs.area_m2 * b.material.density_kg_m3 for b in beams)
+        elements.append(MassElement(key, mass, points[point], np.zeros((3, 3))))
+    lost = frame.disconnected(set())
+    if lost:
+        raise ValueError(f"Disconnected from reference_member: {sorted(lost)}")
+    for name, spec in sorted(design.bodies.items()):
+        pod = _body(name, spec, design, frame)
+        pods.append(pod)
+        elements.append(MassElement(pod.component_id, pod.mass_kg, pod.centroid_m, pod.inertia_local_kg_m2))
+    for name, spec in sorted(design.masses.items()):
+        key = f"mass:{name}"
+        frame.attachments[key] = spec.at
+        radius = (3 * spec.mass_kg / (4 * np.pi * mat.BALLAST_DENSITY_KG_M3))**(1/3)
+        inertia = np.eye(3) * 0.4 * spec.mass_kg * radius**2
+        center = points[spec.at]
+        ballasts.append(BallastModel(key, name, spec.at, spec.mass_kg, center, 0., inertia))
+        elements.append(MassElement(key, spec.mass_kg, center, inertia))
+        frame.vertices[key] = list(np.vstack((center + radius*np.eye(3), center - radius*np.eye(3))))
+    vertices = [tuple(map(float, v)) for group in frame.vertices.values() for v in group]
+    length, span, height = map(float, np.ptp(vertices, axis=0))
+    if max(span, height) > mat.MAX_SPAN_M + 1e-6 or length > mat.MAX_LENGTH_M + 1e-6:
+        errors.append("Assembled airframe exceeds the 1.5 m envelope")
+    total, cg, inertia = aggregate_mass_properties(elements)
+    if not np.isfinite(inertia).all() or np.linalg.eigvalsh(inertia)[0] <= 0:
+        raise ValueError("Invalid mass or inertia")
+    speed = mat.max_launch_speed(total)
+    if design.launch.speed_mps > speed + 1e-9:
+        errors.append(f"Launch speed exceeds human throw limit {speed:.3f} m/s")
+    by_component = defaultdict(float)
+    for el in elements:
+        by_component[el.component_id] += float(el.mass_kg)
+    model = StructuralModel(design.reference_member, booms, sides, ballasts, elements, total, cg,
+                            inertia, vertices, pods, design.construction, frame)
+    if not errors:
+        frame.solver(elements, set()).check_droop()
+    return ValidationResult(
+        valid=not errors, errors=errors, mass_kg=float(total), cg_m=tuple(map(float, cg)),
+        inertia_kg_m2=inertia.tolist(), max_launch_speed_mps=speed, span_m=span,
+        length_m=length, height_m=height, total_wing_area_m2=sum(s.planform_area_m2 for s in sides.values()),
+        bounding_vertices=vertices, component_masses=dict(by_component), structural_model=model,
+    )

@@ -11,7 +11,7 @@ from typing import Any, Callable, Sequence
 
 from gliderbench.seeds import HELD_OUT_SEEDS, SplitType, TrackType, WindSeed, get_eval_seeds
 from soarsim.materials import GRAVITY_MPS2, RELEASE_HEIGHT_M, max_launch_speed
-from soarsim.schema import GliderDesign, load_design
+from soarsim.schema import Design, design_version, load_design
 
 
 @dataclass
@@ -89,6 +89,7 @@ class EvalScorecard:
     seed_set_fingerprint: str | None = None
     # Paired comparison against the starter design on the same seeds (see gliderbench.stats).
     vs_starter: dict[str, Any] | None = None
+    design_version: int = 1
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize the scorecard to a JSON-compatible dictionary."""
@@ -219,7 +220,7 @@ def _extract_sim_metrics(sim_result: Any, launch_speed_mps: float) -> dict[str, 
 
 
 def _default_validate_and_prepare(
-    design: GliderDesign,
+    design: Design,
     allowed_construction: str | None = None,
 ) -> tuple[Any, Any]:
     """Validate design and build reusable aerodynamic model for multi-seed simulation."""
@@ -238,7 +239,7 @@ def _default_validate_and_prepare(
     return val_res, aero_model
 
 
-def _default_simulate(design: GliderDesign, val_res: Any, aero_model: Any, wind_field: Any) -> Any:
+def _default_simulate(design: Design, val_res: Any, aero_model: Any, wind_field: Any) -> Any:
     """Run one 6-DoF flight simulation."""
     from soarsim.sim import simulate_flight
 
@@ -246,13 +247,14 @@ def _default_simulate(design: GliderDesign, val_res: Any, aero_model: Any, wind_
 
 
 def evaluate_design(
-    design_or_path: GliderDesign | str | Path,
+    design_or_path: Design | str | Path,
     seeds: Sequence[WindSeed] | None = None,
     *,
     track: TrackType = "standard",
     split: SplitType = "val",
     allowed_construction: str | None = None,
-    sim_fn: Callable[[GliderDesign, Any, Any, Any], Any] | None = None,
+    sim_fn: Callable[[Design, Any, Any, Any], Any] | None = None,
+    expected_version: int | None = None,
     return_sim_results: bool = False,
 ) -> EvalScorecard | tuple[EvalScorecard, dict[int, tuple[WindSeed, Any]]]:
     """Evaluate a glider design across held-out wind seeds for a track/split.
@@ -280,6 +282,7 @@ def evaluate_design(
 
     eval_seeds = list(seeds) if seeds is not None else get_eval_seeds(track=track, split=split)
     provenance: dict[str, Any] = {
+        "design_version": expected_version or 1,
         "track": track if seeds is None else None,
         "split": split if seeds is None else None,
         "design_sha256": None,
@@ -314,6 +317,10 @@ def evaluate_design(
     else:
         design = design_or_path
 
+    version = design_version(design)
+    if expected_version is not None and expected_version != version:
+        return _unusable(design.name, [f"Expected design v{expected_version}, received v{version}"], design_path_str)
+    provenance["design_version"] = version
     val_res, aero_model = _default_validate_and_prepare(design, allowed_construction=allowed_construction)
 
     mass_kg = float(getattr(val_res, "mass_kg", 0.0))

@@ -57,6 +57,7 @@ function sourceSettings(meta) {
     run_id: meta.run_id, endpoint: p.endpoint || null, base_url: p.base_url || meta.base_url || "",
     models: model ? [model] : [], repeats: 1, mode,
     starting_design: pick(p.starting_design, meta.starting_design) === "blank" ? "blank" : "starter",
+    design_version: p.design_version ?? meta.design_version ?? 1,
     budget: mode === "one_shot" || p.budget == null ? "" : p.budget,
     max_turns: pick(p.max_turns, meta.max_turns ?? DEFAULTS.max_turns),
     temperature: pick(p.temperature, DEFAULTS.temperature), max_tokens: pick(p.max_tokens, DEFAULTS.max_tokens),
@@ -118,12 +119,19 @@ export function openNewRun({ api, onCreated, from = null }) {
             </div><span class="field-err" data-err="mode"></span></fieldset>
           <label class="field"><span class="lbl">Flight budget</span><input class="input" id="nr-budget" type="number" min="0" max="200" step="1"><span class="field-err" data-err="budget"></span></label>
         </div>
+        <fieldset class="field"><legend>Design format</legend>
+          <div class="seg" role="radiogroup" aria-label="Design format">
+            <label><input type="radio" name="design_version" value="2">v2 · Member graph</label>
+            <label><input type="radio" name="design_version" value="1">v1 · Legacy</label>
+          </div>
+          <span class="field-err" data-err="design_version"></span>
+        </fieldset>
         <fieldset class="field"><legend>Starting design</legend>
           <div class="seg" role="radiogroup" aria-label="Starting design">
             <label><input type="radio" name="starting_design" value="starter">Starter</label>
             <label><input type="radio" name="starting_design" value="blank">Blank</label>
           </div>
-          <span class="hint">Blank starts with no design.yaml; README.md and DESIGN_SCHEMA.md are still provided.</span>
+          <span class="hint">Both starts include the full schema. Blank leaves design.yaml for the agent to create.</span>
           <span class="field-err" data-err="starting_design"></span>
         </fieldset>
         <details class="adv" id="nr-adv"><summary>Advanced</summary>
@@ -157,6 +165,7 @@ export function openNewRun({ api, onCreated, from = null }) {
   $("#nr-repeats").value = saved.repeats;
   form.elements.mode.value = saved.mode === "one_shot" ? "one_shot" : src && saved.mode === "sample_efficient" ? "sample_efficient" : "iterative";
   form.elements.starting_design.value = saved.starting_design === "blank" ? "blank" : "starter";
+  form.elements.design_version.value = String(src?.design_version ?? 2);
   $("#nr-budget").value = saved.budget ?? "";
   $("#nr-turns").value = saved.max_turns;
   $("#nr-temp").value = saved.temperature;
@@ -355,6 +364,7 @@ export function openNewRun({ api, onCreated, from = null }) {
     const body = {
       endpoint: S.endpoint, models: picked(), repeats, mode: mode(),
       starting_design: form.elements.starting_design.value,
+      design_version: Number(form.elements.design_version.value),
       budget: one ? 0 : bv === "" ? null : Number(bv),
       max_turns, temperature, max_tokens, allow_python: $("#nr-python").checked, stream: $("#nr-stream").checked,
     };

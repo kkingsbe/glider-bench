@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 
 from soarsim.aero import AeroEvaluation, AeroModel
 from soarsim.materials import GRAVITY_MPS2, RELEASE_HEIGHT_M
-from soarsim.schema import GliderDesign
+from soarsim.schema import Design
 from soarsim.structure import (
     StructuralLoadResult,
     StructuralModel,
@@ -141,6 +141,8 @@ def _active_vertices_body(
     model: StructuralModel, detached: set[str]
 ) -> NDArray[np.float64]:
     """Collect active airframe bounding vertices in FRD body coordinates."""
+    if model.frame is not None:
+        return np.array([v for cid, verts in model.frame.vertices.items() if cid not in detached for v in verts])
     pts: list[NDArray[np.float64]] = []
     for bm in model.booms.values():
         if bm.component_id not in detached:
@@ -172,6 +174,9 @@ def _min_vertex_altitude(
 
 def _build_geometry_mesh(model: StructuralModel) -> dict[str, Any]:
     """Build serializable 3D geometry mesh snapshot for viewer.py."""
+    if model.frame is not None:
+        from .viewer import _extract_from_structural_model
+        return _extract_from_structural_model(model.frame.reference, model)
     booms_out = []
     for bm in model.booms.values():
         booms_out.append(
@@ -210,12 +215,14 @@ def _build_geometry_mesh(model: StructuralModel) -> dict[str, Any]:
 
 
 def _collect_cascade_detachments(
-    design: GliderDesign,
+    design: Design,
     model: StructuralModel,
     newly_failed_id: str,
     detached: set[str],
 ) -> list[str]:
-    """Propagate structural detachment from a failed parent surface/boom to child components."""
+    """Track reachability on a frame or cascade the legacy parent hierarchy."""
+    if model.frame is not None:
+        return [newly_failed_id, *sorted(model.frame.disconnected(detached | {newly_failed_id}))]
     added = [newly_failed_id]
     if newly_failed_id.startswith("boom:"):
         failed_boom_name = newly_failed_id.split(":", 1)[1]
@@ -291,7 +298,7 @@ def _make_telemetry_row(
 
 
 def simulate_flight(
-    design: GliderDesign,
+    design: Design,
     wind_field: Any = None,
     *,
     validation: Optional[ValidationResult] = None,
@@ -425,6 +432,8 @@ def simulate_flight(
             omega_body,
             dw0,
             detached_components=detached,
+            other_forces=aero0.other_forces,
+            strip_moments=aero0.strip_moments,
         )
         peak_stress = load_res.peak_stress_ratio
 
@@ -504,6 +513,8 @@ def simulate_flight(
                 omega_body,
                 alpha_dot,
                 detached_components=detached,
+                other_forces=aero_cur.other_forces,
+                strip_moments=aero_cur.strip_moments,
             )
             cur_stress = load_res.peak_stress_ratio
             max_peak_stress = max(max_peak_stress, cur_stress)
@@ -529,10 +540,10 @@ def simulate_flight(
                             "stress_ratio": round(float(failed_c.stress_ratio), 4),
                         }
                     )
-                    for det_id in _collect_cascade_detachments(
-                        design, model, failed_c.component, detached
-                    ):
-                        detached.add(det_id)
+                    lost = _collect_cascade_detachments(design, model, failed_c.component, detached)
+                    if model.frame is not None:
+                        events[-1]["detached"] = lost
+                    detached.update(lost)
 
                 if any_new:
                     new_mass, new_cg, new_inertia = compute_active_mass_properties(model, detached)

@@ -111,7 +111,7 @@ function breakEvents(replay) {
   const out = [];
   for (const ev of eventList(replay && replay.events)) {
     if ((ev.event || ev.type) === "structural_failure") {
-      out.push({ t: Number(ev.t_s ?? ev.t ?? 0), component: ev.component || null });
+      out.push({ t: Number(ev.t_s ?? ev.t ?? 0), component: ev.component || null, detached: ev.detached || [] });
     }
   }
   return out.sort((a, b) => a.t - b.t);
@@ -420,6 +420,32 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
         m.position.set(...b2t(pod.centroid[0], pod.centroid[1], pod.centroid[2]));
         m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), ax);
         g.add(m);
+      }
+    }
+
+    // The inspector shows the ordered spar and local upper face of each v2 panel.
+    if (!ghost && origin !== "cg") {
+      const marks = [];
+      const point = v => new THREE.Vector3(...b2t(...v));
+      for (const p of src.panels || []) {
+        if (!p.spar || !p.normal) continue;
+        const [a, b] = p.spar.map(point);
+        const from = a.clone().lerp(b, 0.5);
+        const tip = from.clone().addScaledVector(point(p.normal), 0.035);
+        const back = from.clone().lerp(tip, 0.70);
+        const width = b.clone().sub(a).normalize().multiplyScalar(0.005);
+        marks.push(...a.toArray(), ...b.toArray(), ...from.toArray(), ...tip.toArray());
+        for (const sign of [-1, 1]) marks.push(...tip.toArray(), ...back.clone().addScaledVector(width, sign).toArray());
+      }
+      if (marks.length) {
+        const lines = new LineSegmentsGeometry();
+        lines.setPositions(marks);
+        g.add(new LineSegments2(lines, fatMat("ink", 1.6)));
+      }
+      for (const xyz of src.joints || []) {
+        const dot = new THREE.Mesh(new THREE.SphereGeometry(0.006, 10, 8), basicMat("ink"));
+        dot.position.copy(point(xyz));
+        g.add(dot);
       }
     }
 
@@ -983,7 +1009,10 @@ export async function createPlate(container, { api, runId, mode = "detail" } = {
       gliderSlot.quaternion.set(f.qx, f.qz, -f.qy, f.qw);
       if (cgMarker) cgMarker.visible = false;
       const broken = new Set();
-      for (const ev of breakEvents(rep)) if (ev.t <= f.t && ev.component) broken.add(ev.component);
+      for (const ev of breakEvents(rep)) if (ev.t <= f.t && ev.component) {
+        broken.add(ev.component);
+        for (const id of ev.detached) broken.add(id);
+      }
       setBroken(broken);
     }
     updateWind(i);

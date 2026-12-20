@@ -1,8 +1,14 @@
-# Design v2 draft · A box wing
+# Design v2 · A box wing
 
-[Open the example design.yaml](design.yaml). This is a proposed input format.
-The current [SoarSim loader](../../src/soarsim/schema.py) accepts v1. The example
-has no flight score or structural certification.
+[Open the example design.yaml](design.yaml). New runs use this format. The
+[loader](../../src/soarsim/schema.py) also accepts legacy unversioned v1 files.
+Use these commands from the repository root to inspect this design.
+
+```bash
+soarsim validate docs/design-v2/design.yaml
+soarsim fly docs/design-v2/design.yaml --wind calm --out eval_out/box-wing
+gliderbench eval docs/design-v2/design.yaml --out eval_out/box-wing-score
+```
 
 The glider spans 1.20 m. The upper spar sits 180 mm above the lower one.
 At the centreline, the lower spar is 240 mm forward of the upper spar. The
@@ -33,7 +39,7 @@ right-hand `seam` fields. Keep `right_post` and its bonds. The structural
 loop remains, while the panel's ribs, covering and lifting area disappear.
 The exposed post still contributes mass and drag.
 
-## Proposed field contract
+## Field contract
 
 Coordinates use the existing body axes in metres, with +x forward, +y
 right and +z down. Angles are degrees, mass is kg and speed is m/s.
@@ -49,7 +55,7 @@ collection regardless of declaration order. Only `path` order is geometric.
 | `sections` | Named chord, spar fraction, absolute incidence and inline [airfoil](../../src/soarsim/schema.py) definition. Require positive chord, 0.08 < spar fraction < 0.75 and incidence from −30° to +30°. |
 | `members` | Each references one stock and an ordered path of at least two point IDs. Consecutive points define straight beam segments. |
 | `joints` | Keyed by point ID. A `bonded` joint connects all incident segments there. A `seam`, if present, names two distinct surfaces ending there. |
-| `surfaces` | One spar member, a point-to-section `stations` map and construction details. Stations exactly cover the spar path. Each member carries at most one surface in this draft. |
+| `surfaces` | One spar member, a point-to-section `stations` map and construction details. Stations exactly cover the spar path. Each member carries at most one surface. |
 | `bodies` | Optional. An ellipsoidal shell centres on a named point along a straight portion of its member. The long axis follows the member. This retains the current pod model. |
 | `masses` | Optional. A positive, concentrated mass at a connected point. The ballast and shell in this example share a location and have separate masses. |
 | `launch` | Existing speed and elevation fields. Apply the existing mass-dependent speed limit after assembly. |
@@ -66,7 +72,7 @@ Let **x** be the forward unit vector. The upper-face direction at zero
 incidence is **n** = **s** × **x**. Both main spars run left to right so
 their upper faces point up. The two posts run in opposite directions so
 their upper faces point outboard. This ordering matters for cambered
-sections. A geometry preview should display these normals.
+sections. Mission Control's model view draws arrows toward the upper face.
 
 For station position **P**, chord length *c*, spar fraction *f* and
 incidence *i*, resolve the chord as follows.
@@ -92,28 +98,57 @@ incidence between stations. These quantities have no second input fields.
 - Check reachability from the reference member. Cycles are legal.
   This fixture has 9 points, 10 segments and 2 independent cycles. With
   either tip post removed, the remainder still connects through the mast.
-- Check both endpoints of every declared seam in 3D. A suggested tolerance
-  is 0.1 mm. This tests chord alignment. Skin offset, corner mitres and
+- Check both endpoints of every declared seam in 3D within 0.1 mm.
+  Reject incident panels leaving in the same projected direction.
+  This tests chord alignment. Skin offset, corner mitres and
   adhesive geometry still need a manufacturing model.
 - Count beam mass and stiffness once, even when a surface uses that beam.
   A balsa surface adds ribs, leading and trailing strips and covering.
   Retain the existing strip defaults, spar clearance, rib, envelope and
-  launch checks. The evaluator must supply bond mass, stiffness and
-  strength from calibrated rules before this can be scored.
+  launch checks. The model also supports foamboard and printed PLA.
 
-The current [structural model](../../src/soarsim/structure.py) integrates
-loads toward a root. A closed frame needs a coupled structural solve to
-determine how the two paths share load. After a break, remove the failed
-connection, recompute connectivity and solve the remaining structure.
-The current [parent-based detachment logic](../../src/soarsim/sim.py)
-cannot establish which parts remain attached through the other path.
-Joined surfaces also need aerodynamic checks at the seams before treating
-any predicted range as a benchmark result.
+## What the simulation measures
+
+[Assembly](../../src/soarsim/assembly.py) resolves spar stations and computes
+distributed mass, CG and inertia. [The frame solver](../../src/soarsim/frame.py)
+uses two 3D Euler–Bernoulli elements per segment with six degrees of freedom
+per node. It accounts for axial, bending, torsional and shear loads. The 1g
+bench check holds the node nearest the CG. In flight, inertial relief and
+six rigid-motion constraints give the free frame a unique displacement.
+The reference member never acts as a support.
+
+Each incident end at a joint gets a modelled pad. Its gauge is the larger
+stock dimension. It adds 10% of the mass of one gauge length of stock and
+spring compliance equivalent to half a gauge length in each axial, shear,
+bending and torsional mode. Its failure load is 80% of the incident stock
+capacity under the same combination of loads. The material model uses
+G = E / 2.6 and polar area moment as the torsion approximation.
+[Analytical tests](../../tests/test_design_v2.py) check the compliance against
+beam solutions and check load redistribution after a break.
+
+These pad ratios are **provisional benchmark assumptions**. They have no
+experimental adhesive calibration. Treat v2 scores as simulation results.
+Real joint strength, local buckling and flexible aerodynamic feedback need
+physical validation before drawing conclusions about a built glider.
+
+The most overloaded segment or bond fails first. A failed bond frees all
+incident ends. The simulation recomputes reachability, mass, CG, inertia
+and active aerodynamic strips. It solves the remaining network on the next
+load evaluation. If the reference member splits, the connected component
+with the most surviving reference length remains. Losing the entire
+reference member ends the flight.
+
+[Aerodynamics](../../src/soarsim/aero.py) couples the ordered quarter-chord
+edges of all panels through a linearized lifting-line solve. Shared trailing
+vortices cancel for equal circulation. The solver uses a finite vortex
+core of 2% of local chord and caps the linear response gain at two near
+coincident wakes. Section polars supply nonlinear lift, drag and pitching
+moment. This remains an approximation at high incidence and in separated flow.
 
 ## Agent delivery requirements for v2
 
-The [current delivery guarantee](../../README.md#design-schema-and-starting-design)
-must hold before enabling v2 runs.
+The [delivery guarantee](../../README.md#design-schema-and-starting-design)
+applies to both formats. Use the following checks when changing the schema.
 
 1. Select the design version before provisioning. Generate the reference from
    the same models used by the selected loader and validator. A v2 run must

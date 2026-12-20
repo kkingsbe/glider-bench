@@ -115,6 +115,7 @@ def _load_design_snapshot(design_path: Path) -> dict[str, Any]:
     try:
         design = load_design(design_path)
         result["name"] = design.name
+        result["design_version"] = getattr(design, "schema_version", 1)
         result["launch"] = {
             "elevation_deg": float(design.launch.elevation_deg),
             "speed_mps": float(design.launch.speed_mps),
@@ -131,7 +132,7 @@ def _load_design_snapshot(design_path: Path) -> dict[str, Any]:
         result["v_max_mps"] = round(float(val.max_launch_speed_mps), 3) if val.max_launch_speed_mps else None
         if val.structural_model is not None:
             result["mesh"] = _extract_from_structural_model(design.name, val.structural_model)
-        else:
+        elif result["design_version"] == 1:
             result["mesh"] = _extract_mesh_from_sim_or_design(design, None)
     except Exception as exc:
         result["errors"] = [str(exc)]
@@ -582,6 +583,8 @@ def _list_item(d: Path, now: float) -> dict[str, Any]:
         "base_url": live.get("base_url") or summary.get("base_url") or params.get("base_url") or "",
         "endpoint": params.get("endpoint"),
         "mode": live.get("mode") or summary.get("mode") or params.get("mode") or ledger.get("mode") or "iterative",
+        "design_version": _first_int((conditions or {}).get("design_version"), live.get("design_version"),
+                                     params.get("design_version"), ledger.get("design_version"), default=1),
         "starting_design": (
             live.get("starting_design")
             or (conditions or {}).get("starting_design")
@@ -701,6 +704,8 @@ def build_meta(run_dir: Path, run_id: str, now: float | None = None) -> dict[str
         "model": live.get("model") or summary.get("model") or params.get("model") or unknown_model,
         "base_url": live.get("base_url") or summary.get("base_url") or params.get("base_url") or "",
         "mode": live.get("mode") or summary.get("mode") or params.get("mode") or ledger.get("mode") or "iterative",
+        "design_version": _first_int((conditions or {}).get("design_version"), live.get("design_version"),
+                                     params.get("design_version"), ledger.get("design_version"), default=1),
         "starting_design": (
             live.get("starting_design")
             or (conditions or {}).get("starting_design")

@@ -8,15 +8,15 @@ Unlike static Q&A or pass/fail coding benchmarks, GliderBench offers **continuou
 
 ## Key Capabilities
 
-- **General Multi-Surface Design Space (`design.yaml`):** Conventional gliders, polyhedral thermal ships, flying wings, canards, tandem wings, V-tails, biplanes, winglets, arbitrary raw/CST/NACA airfoils, and optional streamlined fuselage pods.
+- **Design v2** lets an agent connect physical members, joints and lifting surfaces at named points. The same format describes open frames, asymmetric layouts and closed structures. See the [box-wing walkthrough](docs/design-v2/README.md).
 - **Three Construction Classes:**
   - `balsa_rib` — built-up balsa ribs, LE/TE strips, balsa/spruce/carbon spars, and tissue/film covering
   - `foamboard` — 5 mm paper-faced foamboard folded/flat/KFm construction (`roughness_cd_factor = 1.12`)
-  - `printed_pla` — thin-walled 3D-printed PLA/LW-PLA shells (`>= 0.4 mm` wall) with internal ribs and optional carbon spars
+  - `printed_pla` — thin-walled 3D-printed PLA/LW-PLA shells (`>= 0.4 mm` wall) with internal ribs and spars
 - **Two-Stage Physical & Structural Verification:**
   - *Stage 1 (Static):* 1.5 m × 1.5 m envelope, structural connectivity graph (no floating wings), internal spar-inside-airfoil clearance, NeuralFoil `analysis_confidence` anti-OOD airfoil guard, exact parallel-axis mass/CG/$3 \times 3$ inertia tensor, static self-weight droop guard, and a biomechanically grounded human throw limit $v_{\max}(m) = \sqrt{48 / (0.12 + m)}$.
-  - *Stage 2 (In-Flight Dynamic):* Vectorized tip-to-root spar & boom bending/shear stress + Euler-Bernoulli elastic tip deflection check every RK4 step; overloaded panels physically detach mid-flight and log to `events.json`.
-- **Hybrid 6-DoF Aerodynamics & Seeded 3D Wind:** AeroSandbox 3D VLM pre-pass + vectorized strip theory with cached $360^\circ$ NeuralFoil + Viterna-Corrigan polars, McCormick ground-effect modeling, power-law boundary-layer shear, coherent 3D Dryden/Fourier turbulence, and localized Mexican-hat thermal updrafts.
+  - In flight, v2 solves the connected beam frame at each RK4 step. Failed bonds and segments change load paths and the surviving airframe. The [joint assumptions](docs/design-v2/README.md#what-the-simulation-measures) are provisional and lack experimental calibration.
+- **6-DoF aerodynamics and seeded wind** combine section polars, ground effect and turbulence. V2 couples strip wakes across surfaces. Legacy v1 retains its per-surface VLM calibration and parent-based failure model.
 - **Complete Agent-Facing Design Schema:** Every workspace includes a generated `DESIGN_SCHEMA.md` covering every used field, type, default, bound and cross-field rule, independent of whether a starting glider is provided.
 - **Two Starting Conditions:** `--starting-design starter` (default) seeds the starter `design.yaml`; `--starting-design blank` provides the schema and engineering brief but no `design.yaml`, so the glider is designed from scratch.
 - **Multi-Track Evaluation & Public/Private Splits:**
@@ -26,7 +26,7 @@ Unlike static Q&A or pass/fail coding benchmarks, GliderBench offers **continuou
 
 ---
 
-## Canonical Calibration & Initial Model Results (20 Held-Out `val` Seeds)
+## Historical v1 results (20 held-out `val` seeds)
 
 | Entry | Type | Mass (g) | Primary Score (m) | Median (m) | Max (m) | Break Rate | Notes |
 | :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
@@ -117,7 +117,7 @@ docker compose up -d      # pulls a release image, or builds this checkout if no
 # Mission Control: http://localhost:8770/  (runs, endpoints and presets are kept in ./data)
 
 # The CLI runs in the same image:
-docker compose run --rm app eval /app/examples/classic_balsa.yaml --out /data/eval_out
+docker compose run --rm app eval /app/docs/design-v2/design.yaml --out /data/eval_out
 ```
 The app starts each `run_python` sandbox as a sibling container through the mounted Docker socket (pulling or building the sandbox image on first start), so every run uses the `docker` sandbox. A model server on this machine is reachable as `http://host.docker.internal:<port>/v1`; on Linux it must listen on more than `127.0.0.1`.
 
@@ -153,7 +153,9 @@ Every agent receives the complete `design.yaml` reference in the first model req
 
 The workspace copy in `DESIGN_SCHEMA.md` matches the prompt. A default `read_file` call returns the entire generated reference, even when it exceeds the normal line or character limits. Explicit line ranges still work. Other files and edited copies retain the normal limits. When reusing a workspace, `provision` reports a stale schema before writing a new ledger. Choose a fresh directory to preserve the old files or use `--overwrite` to replace them.
 
-The active format is unversioned v1. The [v2 proposal](docs/design-v2/README.md) and its box-wing fixture are for development only.
+New workspaces use `schema_version: 2`. [The starter](src/gliderbench/starter_v2.yaml) is a conventional glider. The [box wing](docs/design-v2/design.yaml) is a separate test fixture and never appears in the agent brief.
+
+Use `--design-version 1` on `provision` or `run-agent`, `design_version: 1` in a sweep, or **v1 · Legacy** in Mission Control to reproduce a legacy run. Standalone commands recognize unversioned v1 designs automatically. Within a run the selected format is enforced for validation, flight, submission and recovery. Scores, starter comparisons and sweep resume use the selected version. Keep historical results separate from v2.
 
 `starting_design` is independent of the flight-budget mode:
 

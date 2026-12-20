@@ -101,15 +101,16 @@ def paired_comparison(
 _STARTER_MEMO: dict[str, EvalScorecard] = {}
 
 
-def starter_digest() -> str:
-    from gliderbench.workspace import STARTER_DESIGN_YAML
+def starter_digest(design_version: int = 2, construction: str | None = None) -> str:
+    from gliderbench.workspace import starter_for
     from soarsim.cli import design_digest
 
-    return design_digest(STARTER_DESIGN_YAML.encode("utf-8"))
+    return design_digest(starter_for(design_version, construction).encode("utf-8"))
 
 
 def starter_scorecard(
     *,
+    design_version: int = 2,
     track: str = "standard",
     split: str = "val",
     allowed_construction: str | None = None,
@@ -123,9 +124,10 @@ def starter_scorecard(
 
     from gliderbench.config import evaluation_fingerprint
     from gliderbench.seeds import evaluator_dir
-    from gliderbench.workspace import STARTER_DESIGN_YAML
+    from gliderbench.workspace import starter_for
 
-    key = f"{track}_{split}_{allowed_construction or 'open'}_{evaluation_fingerprint(track, split)}_{starter_digest()[:12]}"
+    digest = starter_digest(design_version, allowed_construction)
+    key = f"v{design_version}_{track}_{split}_{allowed_construction or 'open'}_{evaluation_fingerprint(track, split)}_{digest[:12]}"
     if key in _STARTER_MEMO:
         return _STARTER_MEMO[key]
 
@@ -141,10 +143,11 @@ def starter_scorecard(
     from soarsim.schema import design_from_yaml
 
     card = evaluate_design(  # type: ignore[assignment]
-        design_from_yaml(STARTER_DESIGN_YAML), track=track, split=split, allowed_construction=allowed_construction  # type: ignore[arg-type]
+        design_from_yaml(starter_for(design_version, allowed_construction)),
+        track=track, split=split, allowed_construction=allowed_construction  # type: ignore[arg-type]
     )
     card.design_path = None
-    card.design_sha256 = starter_digest()
+    card.design_sha256 = digest
     _STARTER_MEMO[key] = card
     if use_disk_cache:
         try:
@@ -171,10 +174,11 @@ def attach_starter_comparison(
     if not card.valid or not card.seed_results:
         card.vs_starter = None
         return card
-    if card.design_sha256 and card.design_sha256 == starter_digest():
+    if card.design_sha256 and card.design_sha256 == starter_digest(card.design_version, allowed_construction):
         base: EvalScorecard = card
     else:
         base = starter_scorecard(
+            design_version=card.design_version,
             track=track, split=split, allowed_construction=allowed_construction, use_disk_cache=use_disk_cache
         )
     if not base.valid:

@@ -9,10 +9,12 @@ Body Coordinate Frame (FRD - Standard Aerospace):
 from __future__ import annotations
 
 from pathlib import Path
-from typing import Literal, Optional
+from typing import Annotated, Literal, Optional
 
 import yaml
-from pydantic import BaseModel, Field, field_validator, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
+
+from .materials import MIN_POD_WALL_M, MIN_WALL_THICKNESS_M
 
 MaterialName = Literal["balsa", "spruce", "carbon", "foamboard", "pla", "lw_pla"]
 ConstructionType = Literal["balsa_rib", "foamboard", "printed_pla"]
@@ -272,26 +274,213 @@ class GliderDesign(BaseModel):
         return self
 
 
-def design_from_yaml(yaml_text: str) -> GliderDesign:
-    """Parse a GliderDesign from a YAML string."""
-    raw = yaml.safe_load(yaml_text)
+class _GraphSpec(BaseModel):
+    model_config = ConfigDict(extra="forbid", allow_inf_nan=False)
+
+
+class GraphAirfoil(AirfoilSpec, _GraphSpec):
+    """Choose one inline airfoil source."""
+
+
+class GraphLaunch(LaunchSpec, _GraphSpec):
+    """Hand-launch velocity and attitude."""
+
+
+class StockSpec(_GraphSpec):
+    """Beam cross section. Width is the outside diameter for circular stock."""
+
+    material: MaterialName
+    shape: CrossSectionShape
+    width_m: float = Field(gt=0)
+    height_m: float | None = Field(None, gt=0)
+    wall_thickness_m: float | None = Field(None, ge=MIN_WALL_THICKNESS_M)
+
+    @model_validator(mode="after")
+    def check_dimensions(self) -> StockSpec:
+        h = self.height_m or self.width_m
+        if self.shape.endswith("circle") and abs(h - self.width_m) > 1e-9:
+            raise ValueError("Circular stock requires equal width and height")
+        if self.shape.startswith("hollow"):
+            if self.wall_thickness_m is None or self.wall_thickness_m >= min(h, self.width_m) / 2:
+                raise ValueError("Hollow stock requires a wall thinner than half the smaller dimension")
+        elif self.wall_thickness_m is not None:
+            raise ValueError("Solid stock cannot have a wall_thickness_m")
+        return self
+
+
+class StationSpec(_GraphSpec):
+    """A chord positioned about the member centreline at an absolute incidence."""
+
+    chord_m: float = Field(gt=0)
+    spar_x_frac: float = Field(gt=0.08, lt=0.75)
+    incidence_deg: float = Field(ge=-30, le=30)
+    airfoil: GraphAirfoil
+
+
+ID = Annotated[str, Field(min_length=1, pattern=r"^\S+$")]
+
+
+class MemberSpec(_GraphSpec):
+    stock: ID
+    path: list[ID] = Field(min_length=2)
+
+
+class JointSpec(_GraphSpec):
+    kind: Literal["bonded"]
+    seam: tuple[ID, ID] | None = None
+
+
+class PanelStructure(_GraphSpec):
+    """Construction around the member. The member already supplies the spar."""
+
+    rib_thickness_m: float = Field(default=0.002, gt=0)
+    rib_spacing_m: float = Field(default=0.06, gt=0)
+    le_width_m: float = Field(default=0.004, gt=0)
+    le_height_m: float = Field(default=0.004, gt=0)
+    te_width_m: float = Field(default=0.006, gt=0)
+    te_height_m: float = Field(default=0.002, gt=0)
+    foam_layers: int = Field(default=1, ge=1, le=2)
+    shell_material: PrintedShellMaterial = "lw_pla"
+    shell_wall_thickness_m: float = Field(default=0.0006, gt=0)
+
+
+class SurfaceSpec(_GraphSpec):
+    spar: ID
+    stations: dict[ID, ID] = Field(min_length=2)
+    structure: PanelStructure
+
+
+class BodySpec(_GraphSpec):
+    shape: Literal["ellipsoid_shell"]
+    member: ID
+    center: ID
+    length_m: float = Field(gt=0.03, le=0.8)
+    max_diameter_m: float = Field(gt=0.012, le=0.14)
+    wall_thickness_m: float = Field(ge=MIN_POD_WALL_M)
+    material: MaterialName
+
+    @model_validator(mode="after")
+    def check_shell(self) -> BodySpec:
+        if self.length_m < 1.5 * self.max_diameter_m or self.wall_thickness_m >= 0.45 * self.max_diameter_m:
+            raise ValueError("Shell requires length >= 1.5 diameters and wall < 0.45 diameters")
+        return self
+
+
+class PointMassSpec(_GraphSpec):
+    at: ID
+    material: Literal["lead"]
+    mass_kg: float = Field(gt=0)
+
+
+class GliderDesignV2(_GraphSpec):
+    """Connected physical members with optional lifting skins, shells and point masses."""
+
+    schema_version: Literal[2]
+    name: str = Field(min_length=1)
+    construction: ConstructionType
+    reference_member: ID
+    points_m: dict[ID, tuple[float, float, float]] = Field(min_length=2)
+    stock: dict[ID, StockSpec] = Field(min_length=1)
+    sections: dict[ID, StationSpec] = Field(min_length=1)
+    members: dict[ID, MemberSpec] = Field(min_length=1)
+    joints: dict[ID, JointSpec]
+    surfaces: dict[ID, SurfaceSpec] = Field(min_length=1)
+    bodies: dict[ID, BodySpec] = Field(default_factory=dict)
+    masses: dict[ID, PointMassSpec] = Field(default_factory=dict)
+    launch: GraphLaunch
+
+    @model_validator(mode="after")
+    def check_references(self) -> GliderDesignV2:
+        if self.reference_member not in self.members:
+            raise ValueError("Unknown reference_member")
+        points = set()
+        for name, member in self.members.items():
+            if member.stock not in self.stock:
+                raise ValueError(f"Member {name!r} references unknown stock {member.stock!r}")
+            for key in member.path:
+                if key not in self.points_m:
+                    raise ValueError(f"Member {name!r} references unknown point {key!r}")
+                points.add(key)
+        spars = set()
+        for name, surface in self.surfaces.items():
+            if surface.spar not in self.members or surface.spar in spars:
+                raise ValueError(f"Surface {name!r} needs a known, unshared spar member")
+            spars.add(surface.spar)
+            path = self.members[surface.spar].path
+            if set(surface.stations) != set(path) or len(path) != len(surface.stations):
+                raise ValueError(f"Surface {name!r} stations must exactly cover its spar path without repeats")
+            for key in surface.stations.values():
+                if key not in self.sections:
+                    raise ValueError(f"Surface {name!r} references unknown section {key!r}")
+        for point, joint in self.joints.items():
+            if point not in points:
+                raise ValueError(f"Joint {point!r} needs a point on a member")
+            if joint.seam:
+                if len(set(joint.seam)) != 2:
+                    raise ValueError(f"Seam {point!r} needs two distinct surfaces")
+                for name in joint.seam:
+                    if name not in self.surfaces:
+                        raise ValueError(f"Seam {point!r} references unknown surface {name!r}")
+                    path = self.members[self.surfaces[name].spar].path
+                    if point not in (path[0], path[-1]):
+                        raise ValueError(f"Seam {point!r} must join surface endpoints")
+        for name, body in self.bodies.items():
+            if body.member not in self.members or body.center not in self.members[body.member].path:
+                raise ValueError(f"Body {name!r} needs a center on its member")
+        for name, mass in self.masses.items():
+            if mass.at not in points:
+                raise ValueError(f"Mass {name!r} must attach to a member point")
+        return self
+
+
+Design = GliderDesign | GliderDesignV2
+DEFAULT_DESIGN_VERSION = 2
+
+
+def design_version(design: Design) -> int:
+    return 2 if isinstance(design, GliderDesignV2) else 1
+
+
+class _DesignLoader(yaml.SafeLoader):
+    def construct_mapping(self, node, deep=False):
+        keys = set()
+        for key, _ in node.value:
+            if key.tag == "tag:yaml.org,2002:merge":
+                continue
+            name = self.construct_object(key, deep=deep)
+            if not isinstance(name, str):
+                raise ValueError(f"YAML keys must be strings (line {key.start_mark.line + 1})")
+            if name in keys:
+                raise ValueError(f"Duplicate YAML key {name!r} on line {key.start_mark.line + 1}")
+            keys.add(name)
+        return super().construct_mapping(node, deep=deep)
+
+
+def design_from_yaml(yaml_text: str) -> Design:
+    """Unversioned files retain the original loader. Explicit versions never fall back."""
+    raw = yaml.load(yaml_text, Loader=_DesignLoader)
     if not isinstance(raw, dict):
         raise ValueError("Design YAML must deserialize to a mapping/object")
-    return GliderDesign.model_validate(raw)
+    if "schema_version" not in raw:
+        return GliderDesign.model_validate(raw)
+    version = raw["schema_version"]
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError(f"Unsupported schema_version {version!r}. Use integer 2 or legacy v1.")
+    return (GliderDesignV2 if version == 2 else GliderDesign).model_validate(raw)
 
 
-def load_design(path: str | Path) -> GliderDesign:
+def load_design(path: str | Path) -> Design:
     """Load and validate a GliderDesign from a YAML file path."""
     text = Path(path).read_text(encoding="utf-8")
     return design_from_yaml(text)
 
 
-def design_to_yaml(design: GliderDesign) -> str:
+def design_to_yaml(design: Design) -> str:
     """Serialize a GliderDesign to a clean YAML string."""
     data = design.model_dump(mode="json", exclude_none=True)
     return yaml.safe_dump(data, sort_keys=False)
 
 
-def save_design(design: GliderDesign, path: str | Path) -> None:
+def save_design(design: Design, path: str | Path) -> None:
     """Save a GliderDesign to a YAML file."""
     Path(path).write_text(design_to_yaml(design), encoding="utf-8")

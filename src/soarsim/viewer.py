@@ -56,6 +56,10 @@ def _extract_from_structural_model(design_name: str, sm: Any) -> dict[str, Any]:
                     "side": str(ss.side),
                     "panel_index": idx,
                     "component": str(ss.component_id),
+                    **({"normal": ss.spar_stations[-1].normal_up.tolist(),
+                        "spar": [ss.spar_stations[0].station_pos_m.tolist(),
+                                 ss.spar_stations[-1].station_pos_m.tolist()]}
+                       if getattr(sm, "frame", None) is not None else {}),
                     "quad": [
                         [float(le_arr[idx][0]), float(le_arr[idx][1]), float(le_arr[idx][2])],
                         [float(te_arr[idx][0]), float(te_arr[idx][1]), float(te_arr[idx][2])],
@@ -84,6 +88,8 @@ def _extract_from_structural_model(design_name: str, sm: Any) -> dict[str, Any]:
         "name": design_name,
         "booms": booms_data,
         "panels": panels_data,
+        "joints": ([sm.frame.points[p].tolist() for p in sorted(sm.frame.joints)]
+                   if getattr(sm, "frame", None) is not None else []),
         "pods": pods_data,
         "cg_m": [float(cg[0]), float(cg[1]), float(cg[2])] if cg is not None else None,
     }
@@ -234,10 +240,8 @@ def _extract_mesh_from_sim_or_design(design: Any, sim_result: Any) -> dict[str, 
     mesh = getattr(sim_result, "geometry_mesh", None) or getattr(sim_result, "mesh", None)
     if isinstance(mesh, dict) and mesh.get("booms") is not None and mesh.get("panels") is not None:
         return {
+            **mesh,
             "name": design_name,
-            "booms": mesh["booms"],
-            "panels": mesh["panels"],
-            "cg_m": mesh.get("cg_m"),
         }
 
     sm = getattr(sim_result, "structural_model", None)
@@ -245,10 +249,10 @@ def _extract_mesh_from_sim_or_design(design: Any, sim_result: Any) -> dict[str, 
         return _extract_from_structural_model(design_name, sm)
 
     try:
-        from soarsim.schema import GliderDesign
+        from soarsim.schema import Design
         from soarsim.structure import validate_design
 
-        if isinstance(design, GliderDesign):
+        if isinstance(design, Design):
             val = validate_design(design, airfoil_validator=None)
             if val.structural_model is not None:
                 return _extract_from_structural_model(design_name, val.structural_model)

@@ -32,7 +32,7 @@ MAX_FLIGHT_BUDGET = 200
 EFFICIENCY_CHECKPOINTS: tuple[int, ...] = (1, 5, 10, 20)
 
 # Bump when the agent-facing protocol changes in a way the prompt hash does not capture.
-HARNESS_PROTOCOL_VERSION = 2
+HARNESS_PROTOCOL_VERSION = 3
 
 
 class ConfigError(ValueError):
@@ -52,6 +52,7 @@ class RunConfig:
     allow_python: bool
     max_turns: int
     starting_design: str = "starter"
+    design_version: int = 2
 
     @property
     def flights_enabled(self) -> bool:
@@ -80,6 +81,7 @@ def condition_label(conditions: dict[str, Any]) -> str:
     c = conditions
     budget = c.get("flight_budget")
     parts = [
+        f"design v{c.get('design_version', 1)}",
         f"{c.get('track', '?')} track",
         f"{c.get('split', '?')} split",
         f"{c.get('mode', '?')} ({budget} flight{'s' if budget != 1 else ''})",
@@ -114,6 +116,7 @@ def resolve_run_config(
     allow_python: bool = True,
     max_turns: int = 100,
     starting_design: str = "starter",
+    design_version: int = 2,
 ) -> RunConfig:
     """Resolve defaults and refuse contradictory settings.
 
@@ -135,6 +138,8 @@ def resolve_run_config(
         raise ConfigError(f"split must be one of {', '.join(SPLITS)}; got {split!r}")
     if split == "test" and track != "standard":
         raise ConfigError(f"The {track!r} track has no private test split; use split='val'.")
+    if type(design_version) is not int or design_version not in (1, 2):
+        raise ConfigError("design_version must be 1 or 2")
     if starting_design not in STARTING_DESIGNS:
         raise ConfigError(
             f"starting_design must be one of {', '.join(STARTING_DESIGNS)}; got {starting_design!r}"
@@ -178,6 +183,7 @@ def resolve_run_config(
         allow_python=allow_python,
         max_turns=turns,
         starting_design=starting_design,
+        design_version=design_version,
     )
 
 

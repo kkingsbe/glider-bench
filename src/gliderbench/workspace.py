@@ -11,6 +11,7 @@ from typing import Literal
 from gliderbench.config import DEFAULT_BUDGET_BY_MODE, ConfigError, RunConfig, resolve_run_config
 from gliderbench.seeds import TrackType
 from soarsim import schema_docs
+from soarsim.schema import DEFAULT_DESIGN_VERSION, design_from_yaml, design_version as version_of
 
 ModeType = Literal["iterative", "sample_efficient", "one_shot"]
 
@@ -34,6 +35,7 @@ class ProvisionedWorkspace:
     design_path: Path
     readme_path: Path
     schema_path: Path
+    design_version: int
     mode: ModeType
     flight_budget: int
     starting_design: str
@@ -44,7 +46,9 @@ class ProvisionedWorkspace:
         return {"SOARSIM_LEDGER_PATH": str(self.ledger_path)}
 
 
-STARTER_DESIGN_YAML = """name: starter_glider
+STARTER_DESIGN_YAML = Path(__file__).with_name("starter_v2.yaml").read_text(encoding="utf-8")
+
+LEGACY_STARTER_YAML = """name: starter_glider
 description: Basic hand-launched built-up balsa starter glider
 booms:
   - name: fuselage
@@ -168,13 +172,31 @@ launch:
 """
 
 
+def starter_for(version: int, construction: str | None = None) -> str:
+    text = STARTER_DESIGN_YAML if version == 2 else LEGACY_STARTER_YAML
+    if construction in (None, "open", "balsa_rib"):
+        return text
+    if version == 1:
+        return f"construction: {construction}\n" + text
+    return text.replace("construction: balsa_rib", f"construction: {construction}", 1)
+
+
 def _build_readme(
     flight_budget: int,
     *,
     track: TrackType = "standard",
     noisy_sensors: bool = False,
     starting_design: str = "starter",
+    design_version: int = DEFAULT_DESIGN_VERSION,
 ) -> str:
+    schema_note = (
+        "Use `schema_version: 2`. Unknown fields and duplicate keys are errors."
+        if design_version == 2 else "Use unversioned v1. The loader ignores unknown keys."
+    )
+    pod_note = (
+        "Use `bodies` for shells on member points and `masses` for lead ballast."
+        if design_version == 2 else "Use `pods` for fuselage shells and `ballast` for lead trim masses."
+    )
     profiles_list = "`calm`, `light_breeze`, `crosswind`, `gusty`, `thermal`, `storm`"
     sensor_note = (
         "\n- **Onboard Flight Logger Note:** Data comes from a lightweight MEMS IMU + baro + GPS + pitot logger with realistic sensor noise/bias; direct aerodynamic vanes (`alpha_deg`, `beta_deg`) are not fitted and appear blank in `telemetry.csv`."
@@ -222,8 +244,7 @@ Design a hand-launched glider in `design.yaml` to achieve maximum downrange flig
 ## Design Schema
 
 `DESIGN_SCHEMA.md` contains the same complete field reference as the task prompt.
-Run `soarsim validate design.yaml` to check your design. Check spelling carefully
-because the loader ignores unknown keys.
+Run `soarsim validate design.yaml` to check your design. {schema_note}
 
 {start_section}
 ## Physical Rules & Coordinate System
@@ -243,10 +264,10 @@ because the loader ignores unknown keys.
   - Covering film (`balsa_rib`): `25 g/m^2` per side (`max_rib_spacing = 0.12 m`)
   - Lead ballast: `rho = 11,340 kg/m^3`
 - **Construction Classes (`construction` field in `design.yaml`):**
-  - `balsa_rib` (default): built-up ribs + LE/TE + spar + film covering (`roughness_cd_factor = 1.00`)
+  - `balsa_rib`: built-up ribs + LE/TE + spar + film covering (`roughness_cd_factor = 1.00`)
   - `foamboard`: 5 mm foamboard sheet (`foam_layers: 1` or `2` for KFm) + spar (`roughness_cd_factor = 1.12`)
   - `printed_pla`: thin-walled 3D-printed shell (`shell_material: lw_pla|pla`, `shell_wall_thickness_m >= 0.0004 m`) + printed internal ribs + spar (`roughness_cd_factor = 1.04`)
-- **Streamlined Fuselage Pods (`pods` list, optional):** Hollow prolate ellipsoid pods mounted on a boom (`length_m`, `max_diameter_m`, `wall_thickness_m`, `material`), modeled with exact shell inertia and Hoerner wetted-area friction drag.
+- {pod_note}
 
 ## CLI Reference
 
@@ -274,6 +295,7 @@ def generate_task_prompt(
     noisy_sensors: bool = False,
     starting_design: str = "starter",
     construction_class: str = "open",
+    design_version: int = DEFAULT_DESIGN_VERSION,
 ) -> str:
     """Generate a realistic engineering task prompt for an agent inside the workspace.
 
@@ -289,6 +311,7 @@ def generate_task_prompt(
         noisy_sensors=noisy_sensors,
         starting_design=starting_design,
         construction_class=construction_class,
+        design_version=design_version,
     )
     ws = Path(workspace_dir)
 
@@ -351,7 +374,7 @@ def generate_task_prompt(
         f"{flight_instr}\n\n"
         "When you are satisfied with your final glider, run `soarsim submit design.yaml` to lock your final entry.\n\n"
         "The complete design reference follows. A copy is available in `DESIGN_SCHEMA.md`.\n\n"
-        f"{schema_docs.schema_markdown()}"
+        f"{schema_docs.schema_markdown(cfg.design_version)}"
     )
 
 
@@ -367,6 +390,7 @@ def provision_workspace(
     overwrite: bool = False,
     config: RunConfig | None = None,
     starting_design: str | None = None,
+    design_version: int | None = None,
 ) -> ProvisionedWorkspace:
     """Provision an isolated agent workspace and externalized budget ledger.
 
@@ -382,12 +406,15 @@ def provision_workspace(
             track=track,
             noisy_sensors=noisy_sensors,
             starting_design=starting_design if starting_design is not None else "starter",
+            design_version=DEFAULT_DESIGN_VERSION if design_version is None else design_version,
         )
     elif starting_design is not None and starting_design != config.starting_design:
         raise ConfigError(
             f"starting_design={starting_design!r} contradicts the supplied config "
             f"(starting_design={config.starting_design!r})."
         )
+    if design_version is not None and design_version != config.design_version:
+        raise ConfigError("design_version contradicts the supplied config")
     if starter_yaml is not None and config.starting_design != "starter":
         raise ConfigError("starter_yaml cannot be used with starting_design='blank'.")
     mode = config.mode  # type: ignore[assignment]
@@ -399,12 +426,29 @@ def provision_workspace(
     ws.mkdir(parents=True, exist_ok=True)
 
     schema_path = ws / "DESIGN_SCHEMA.md"
-    schema_text = schema_docs.schema_markdown()
+    schema_text = schema_docs.schema_markdown(config.design_version)
     if not overwrite and schema_path.exists() and schema_path.read_text(encoding="utf-8") != schema_text:
         raise ConfigError(
             "Existing DESIGN_SCHEMA.md differs from the simulator's schema. "
             "Use a fresh workspace or pass --overwrite to replace workspace files."
         )
+
+    design_path = ws / "design.yaml"
+    design_text = starter_for(config.design_version, config.allowed_construction)
+    if design_path.exists() and not overwrite:
+        if config.starting_design == "blank":
+            raise ConfigError("A blank workspace cannot contain an existing design.yaml")
+        design_text = design_path.read_text(encoding="utf-8")
+    elif starter_yaml is not None:
+        p = Path(starter_yaml)
+        design_text = (p.read_text(encoding="utf-8") if "\n" not in str(starter_yaml) and p.is_file()
+                       else str(starter_yaml))
+    if config.starting_design == "starter":
+        try:
+            if version_of(design_from_yaml(design_text)) != config.design_version:
+                raise ConfigError(f"Expected a v{config.design_version} starter design")
+        except ValueError as exc:
+            raise ConfigError(f"Invalid starter design: {exc}") from exc
 
     ws_id = uuid.uuid4().hex[:12]
 
@@ -433,6 +477,8 @@ def provision_workspace(
         "track": track,
         "noisy_sensors": bool(noisy_sensors),
         "starting_design": config.starting_design,
+        "design_version": config.design_version,
+        "construction_class": config.construction_class,
         "flight_budget": budget,
         "flights_used": 0,
         "runs": [],
@@ -449,6 +495,7 @@ def provision_workspace(
                 track=track,
                 noisy_sensors=noisy_sensors,
                 starting_design=config.starting_design,
+                design_version=config.design_version,
             ),
             encoding="utf-8",
         )
@@ -456,21 +503,12 @@ def provision_workspace(
     if overwrite or not schema_path.exists():
         schema_path.write_text(schema_text, encoding="utf-8")
 
-    design_path = ws / "design.yaml"
     if config.starting_design == "blank":
         # A blank-slate run has no design file to start from. On a fresh run this is a no-op;
         # overwriting an existing workspace removes a previously seeded starter.
         if overwrite:
             design_path.unlink(missing_ok=True)
     elif overwrite or not design_path.exists():
-        if starter_yaml is not None:
-            p = Path(starter_yaml)
-            if p.exists() and p.is_file():
-                design_text = p.read_text(encoding="utf-8")
-            else:
-                design_text = str(starter_yaml)
-        else:
-            design_text = STARTER_DESIGN_YAML
         design_path.write_text(design_text, encoding="utf-8")
 
     prompt_text = generate_task_prompt(
@@ -481,6 +519,7 @@ def provision_workspace(
         noisy_sensors=noisy_sensors,
         starting_design=config.starting_design,
         construction_class=config.construction_class,
+        design_version=config.design_version,
     )
 
     return ProvisionedWorkspace(
@@ -490,6 +529,7 @@ def provision_workspace(
         design_path=design_path,
         readme_path=readme_path,
         schema_path=schema_path,
+        design_version=config.design_version,
         mode=mode,
         flight_budget=budget,
         starting_design=config.starting_design,

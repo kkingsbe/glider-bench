@@ -90,7 +90,8 @@ def test_submit_completes_and_writes_run_files(tmp_path: Path) -> None:
 
 
 @pytest.mark.parametrize("stream_args", [(), ("--no-stream",)])
-def test_blank_start_runs_without_a_design_and_scores_invalid(tmp_path: Path, stream_args) -> None:
+@pytest.mark.parametrize("version", [1, 2])
+def test_blank_start_runs_without_a_design_and_scores_invalid(tmp_path: Path, stream_args, version) -> None:
     from soarsim.schema_docs import schema_markdown
 
     requests = []
@@ -106,6 +107,7 @@ def test_blank_start_runs_without_a_design_and_scores_invalid(tmp_path: Path, st
     with SchemaReader(script="slow", port=0, delay=0) as stub:
         proc = _spawn(
             run_dir, stub.base_url, "--starting-design", "blank", "--max-turns", "2", "--no-efficiency",
+            "--design-version", str(version),
             *stream_args,
         )
         code, out = _finish(proc, 120)
@@ -114,13 +116,14 @@ def test_blank_start_runs_without_a_design_and_scores_invalid(tmp_path: Path, st
     assert live["status"] == "completed" and live["starting_design"] == "blank"
     workspace = run_dir / "workspace"
     schema = (workspace / "DESIGN_SCHEMA.md").read_text(encoding="utf-8")
-    assert schema == schema_markdown()
+    assert schema == schema_markdown(version)
     first, second = requests
     assert first[-1]["role"] == "user" and first[-1]["content"].count(schema) == 1
     assert second[-1]["role"] == "tool" and second[-1]["content"].split("\n", 1)[1] == schema
     assert not (workspace / "design.yaml").exists()
     summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
     assert summary["conditions"]["starting_design"] == "blank"
+    assert summary["conditions"]["design_version"] == version
     assert summary["submission"]["kind"] == "none"
     assert summary["scorecard"]["valid"] is False
     assert summary["scorecard"]["primary_score_m"] == 0.0

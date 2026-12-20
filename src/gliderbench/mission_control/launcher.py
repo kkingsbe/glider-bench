@@ -136,6 +136,8 @@ def default_command(run_dir: Path, run_json: dict[str, Any]) -> list[str]:
     if p.get("model"):
         cmd += ["--model", str(p["model"])]
     cmd += ["--mode", str(p["mode"])]
+    # Older queued runs predate the format switch.
+    cmd += ["--design-version", str(p.get("design_version", 1))]
     if p.get("starting_design", "starter") != "starter":
         cmd += ["--starting-design", str(p["starting_design"])]
     if p.get("budget") is not None:
@@ -240,6 +242,7 @@ class RunLauncher:
         if mode not in MODE_TAGS:
             raise ApiError(400, "'mode' must be 'iterative', 'sample_efficient' or 'one_shot'")
         starting_design = body.get("starting_design", "starter")
+        design_version = body.get("design_version", 2)
         if starting_design not in ("starter", "blank"):
             raise ApiError(400, "'starting_design' must be 'starter' or 'blank'")
         budget = body.get("budget")
@@ -268,6 +271,7 @@ class RunLauncher:
                 mode=mode,
                 flight_budget=budget,
                 starting_design=starting_design,
+                design_version=design_version,
                 track=inherited.get("track", "standard"),
                 split=inherited.get("split", "val"),
                 noisy_sensors=inherited.get("noisy_sensors", False),
@@ -374,6 +378,7 @@ class RunLauncher:
                                 "model": model,
                                 "mode": mode,
                                 "starting_design": starting_design,
+                                "design_version": design_version,
                                 "budget": budget,
                                 "max_turns": max_turns,
                                 "temperature": run_temperature,

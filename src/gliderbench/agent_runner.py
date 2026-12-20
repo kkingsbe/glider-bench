@@ -590,7 +590,7 @@ def _execute_tool(
             content = target.read_text(encoding="utf-8", errors="replace")
             # The workspace is writable. Only the simulator's own reference may bypass
             # the line and character caps, even if an agent replaces DESIGN_SCHEMA.md.
-            is_schema = target == workspace.schema_path and content == schema_docs.schema_markdown()
+            is_schema = target == workspace.schema_path and content == schema_docs.schema_markdown(workspace.design_version)
             all_lines = content.splitlines(keepends=is_schema)
             if is_schema:
                 max_lines = max(1, int(arguments.get("max_lines", len(all_lines))))
@@ -772,6 +772,7 @@ def run_openai_agent(
     noisy_sensors: bool = False,
     allowed_construction: str | None = None,
     starting_design: str = "starter",
+    design_version: int = 2,
     max_turns: int = 100,
     temperature: float = 0.6,
     max_tokens: int = 4096,
@@ -846,6 +847,7 @@ def run_openai_agent(
                 "noisy_sensors": noisy_sensors,
                 "construction_class": allowed_construction or "open",
                 "starting_design": starting_design,
+                "design_version": design_version,
                 "python_sandbox": python_sandbox,
                 "model_config": model_config,
             },
@@ -889,6 +891,7 @@ def run_openai_agent(
             "base_url": root_url,
             "mode": mode_cur,
             "starting_design": starting_cur,
+            "design_version": design_version,
             "flight_budget": budget_cur,
             "flights_used": flights_used,
             "submitted": submitted_now,
@@ -1064,6 +1067,7 @@ def run_openai_agent(
             allow_python=allow_python,
             max_turns=max_turns,
             starting_design=starting_design,
+            design_version=design_version,
         )
         # Fails now, not after an hour of agent time, if the private test split is not available.
         eval_fp = evaluation_fingerprint(cfg.track, cfg.split)
@@ -1345,6 +1349,7 @@ def run_openai_agent(
 
         card, sim_artifacts = evaluate_design(
             target_design,
+            expected_version=cfg.design_version,
             track=cfg.track,  # type: ignore[arg-type]
             split=cfg.split,  # type: ignore[arg-type]
             allowed_construction=cfg.allowed_construction,
@@ -1367,6 +1372,7 @@ def run_openai_agent(
                 print("[gliderbench] Evaluating the designs held after 1, 5, 10 and 20 test flights...", flush=True)
             flight_designs = _flight_design_paths(ws, ledger)
             starter_card = starter_scorecard(
+                design_version=cfg.design_version,
                 track=cfg.track, split=cfg.split, allowed_construction=cfg.allowed_construction
             )
 
@@ -1374,6 +1380,7 @@ def run_openai_agent(
                 _check_stop()
                 return evaluate_design(  # type: ignore[return-value]
                     path,
+                    expected_version=cfg.design_version,
                     track=cfg.track,  # type: ignore[arg-type]
                     split=cfg.split,  # type: ignore[arg-type]
                     allowed_construction=cfg.allowed_construction,

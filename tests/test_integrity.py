@@ -68,21 +68,24 @@ def test_starting_design_is_an_independent_condition() -> None:
         resolve_run_config(starting_design="none")
 
 
-def test_schema_reference_is_provisioned_for_both_starting_points(tmp_path: Path) -> None:
-    from soarsim.schema import GliderDesign
+@pytest.mark.parametrize("version", [1, 2])
+def test_schema_reference_is_provisioned_for_both_starting_points(tmp_path: Path, version) -> None:
+    from soarsim.schema import GliderDesign, GliderDesignV2
     from soarsim.schema_docs import schema_markdown
 
-    schema = GliderDesign.model_json_schema()
-    models = {"GliderDesign": schema, **(schema.get("$defs") or {})}
+    cls = GliderDesignV2 if version == 2 else GliderDesign
+    schema = cls.model_json_schema()
+    models = {cls.__name__: schema, **(schema.get("$defs") or {})}
     for starting in ("starter", "blank"):
         ws = provision_workspace(
             tmp_path / starting / "workspace",
             starting_design=starting,
+            design_version=version,
             ledger_dir=tmp_path / starting / "ledger",
         )
         assert ws.schema_path.exists() and ws.schema_path.name == "DESIGN_SCHEMA.md"
         text = ws.schema_path.read_text(encoding="utf-8")
-        assert text == schema_markdown()
+        assert text == schema_markdown(version)
         assert ws.prompt_text.count(text) == 1
         reply = ar._execute_tool("read_file", {"path": "DESIGN_SCHEMA.md"}, ws, _ctx(ws))
         assert reply.split("\n", 1)[1] == text
@@ -90,10 +93,16 @@ def test_schema_reference_is_provisioned_for_both_starting_points(tmp_path: Path
             section = text.split(f"## `{model_name}`", 1)[1].split("\n## ", 1)[0]
             fields = [row.split("`")[1] for row in section.splitlines() if row.startswith("| `")]
             assert fields == list(model["properties"]), model_name
-        assert "| `pods` | list of PodSpec | no | `[]` |" in text
-        assert "| `ballast` | list of BallastSpec | no | `[]` |" in text
-        assert "structure.spar_width_m" in text
-        assert "schema_version" not in text
+        if version == 1:
+            assert "| `pods` | list of PodSpec | no | `[]` |" in text
+            assert "| `ballast` | list of BallastSpec | no | `[]` |" in text
+            assert "structure.spar_width_m" in text
+            assert "schema_version" not in text
+        else:
+            assert "| `bodies` | ID map to BodySpec | no | `{}` |" in text
+            assert "schema_version: 2" in text
+            assert "bridged_tips" not in ws.prompt_text and "starter_glider" not in ws.prompt_text
+            assert "BoomSpec" not in text and "parent_station" not in text
         assert "DESIGN_SCHEMA.md" in ws.prompt_text
         assert "DESIGN_SCHEMA.md" in ws.readme_path.read_text(encoding="utf-8")
         assert json.loads(ws.ledger_path.read_text(encoding="utf-8"))["starting_design"] == starting
@@ -112,7 +121,7 @@ def test_schema_read_survives_both_tool_limits_and_respects_ranges(tmp_path: Pat
     # Exercise a future reference larger than both the 500-line and 8,000-character caps.
     lines = [f"reference field {i:04d}\n" for i in range(600)]
     document = "".join(lines)
-    monkeypatch.setattr(schema_docs, "schema_markdown", lambda: document)
+    monkeypatch.setattr(schema_docs, "schema_markdown", lambda version: document)
     ws = _workspace(tmp_path)
     assert ws.prompt_text.count(document) == 1
     ctx = _ctx(ws)
@@ -657,7 +666,8 @@ def test_sweep_resume_requires_matching_fingerprints() -> None:
 
 
 @pytest.mark.parametrize("construction", ["open", "foamboard", "printed_pla", "balsa_rib"])
-def test_sweep_fingerprint_matches_what_a_run_records(tmp_path: Path, construction: str) -> None:
+@pytest.mark.parametrize("version", [1, 2])
+def test_sweep_fingerprint_matches_what_a_run_records(tmp_path: Path, construction: str, version: int) -> None:
     from gliderbench.sweep import _entry_config, expected_fingerprints
 
     for starting in ("starter", "blank"):
@@ -668,6 +678,7 @@ def test_sweep_fingerprint_matches_what_a_run_records(tmp_path: Path, constructi
             "noisy_sensors": True,
             "starting_design": starting,
             "construction_class": construction,
+            "design_version": version,
         }
         cfg = _entry_config(entry)
         ws = provision_workspace(
