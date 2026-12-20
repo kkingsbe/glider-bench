@@ -1,0 +1,32 @@
+/* Runs home. Density follows the approved sketch: 13px body, 12px captions, 18px key numbers, 50px rows. */
+.home {
+  padding: 0 var(--s4) var(--s4);
+}
+.homeError {
+  margin-top: var(--s3);
+  padding: var(--s2) var(--s3);
+  border: 1px solid var(--break);
+  border-radius: var(--r);
+  color: var(--break-text);
+}
+.homeError[hidden] {
+  display: none;
+}
+/* the page's h1: read by assistive tech, not drawn */
+.home > .vh {
+  position: absolute;
+  width: 1px;
+  height: 1px;
+  margin: -1px;
+  padding: 0;
+  border: 0;
+  overflow: hidden;
+  clip: rect(0 0 0 0);
+  clip-path: inset(50%);
+  white-space: nowrap;
+}
+@media (max-width: 760px) {
+  .home {
+    padding: 0 var(--s3) var(--s3);
+  }
+}
