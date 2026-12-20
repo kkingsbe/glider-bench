@@ -1,0 +1,517 @@
+/* runs table */
+.tool {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  height: 40px;
+  margin-top: var(--s2);
+}
+.tool :global(.input) {
+  width: 240px;
+}
+.tool h2 :global(.dim) {
+  font-weight: 400;
+}
+.delBox {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.delBox:empty {
+  display: none;
+}
+.delQ {
+  font-weight: 600;
+  white-space: nowrap;
+}
+.tool .lg {
+  margin-left: auto;
+  display: flex;
+  gap: var(--s4);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  align-items: center;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+}
+.lg svg {
+  vertical-align: -2px;
+  margin-right: 5px;
+}
+.tableArea {
+  position: relative;
+}
+.tableWrap {
+  overflow-x: auto;
+}
+.runsTable {
+  table-layout: fixed;
+  min-width: 1142px;
+} /* the compact tier's minimum sum (fitCols); below it the wrapper scrolls */
+.runsTable td {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.runsTable th:global(.n) {
+  text-align: right;
+}
+.runsTable th button .sortInd {
+  color: var(--ink-3);
+  opacity: 0.6;
+  transition:
+    opacity 0.12s ease-out,
+    color 0.12s ease-out,
+    transform 0.12s ease-out;
+} /* every sortable column shows its arrow at rest, quieter than hovered or sorted */
+.runsTable th button:hover .sortInd,
+.runsTable th button:focus-visible .sortInd {
+  color: var(--ink-2);
+  opacity: 1;
+}
+.runsTable th.sorted button .sortInd {
+  color: var(--ink);
+  opacity: 1;
+}
+.runsTable th.sorted {
+  color: var(--ink);
+}
+.runsTable th button:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+/* hit area: a 6px halo of padding makes the 12px sort button 24px tall; the equal negative margin leaves the label and the header row where they were, and the outline offset keeps the focus ring on the label */
+table:global(.data).runsTable th button {
+  padding: 6px;
+  margin: -6px;
+}
+table:global(.data).runsTable th button:focus-visible {
+  outline-offset: -4px;
+}
+/* checkbox hit area: a 24px label around the unchanged 14px box (click toggles it; the row handler ignores labels) */
+.runsTable label.hit {
+  display: block;
+  box-sizing: content-box;
+  width: 14px;
+  height: 14px;
+  padding: 5px;
+  margin: -5px;
+  cursor: pointer;
+}
+.runsTable th label.hit {
+  margin-bottom: -7px;
+} /* the select-all box sat 2px low in its cell: -5 - 2 */
+.runsTable tbody tr {
+  cursor: pointer;
+}
+.runsTable .rid {
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  font-weight: 500;
+  text-decoration: none;
+}
+.runsTable .rid:hover {
+  text-decoration: underline;
+}
+.runsTable tr.rowLive td {
+  box-shadow:
+    inset 0 1px 0 var(--live),
+    inset 0 -1px 0 var(--live);
+}
+.runsTable tr.rowLive td:first-child {
+  box-shadow:
+    inset 0 1px 0 var(--live),
+    inset 0 -1px 0 var(--live),
+    inset 1px 0 0 var(--live);
+}
+.runsTable tr.rowLive td:last-child {
+  box-shadow:
+    inset 0 1px 0 var(--live),
+    inset 0 -1px 0 var(--live),
+    inset -1px 0 0 var(--live);
+}
+.runsTable td.sc {
+  font: 500 var(--fs-l) var(--font-mono);
+  color: var(--ink);
+}
+table:global(.data).runsTable th {
+  height: 40px;
+  vertical-align: bottom;
+  padding-bottom: 7px;
+}
+.runsTable td.sc:has(> :global(.dim):only-child) {
+  font-size: var(--fs-xs);
+  font-weight: 400;
+} /* an empty score looks like the empty cells beside it */
+.runsTable th.sigH {
+  color: var(--ink-2);
+}
+.runsTable th .pickAll {
+  display: block;
+  margin: 0;
+}
+.sigH span {
+  display: block;
+  line-height: 12px;
+  margin-bottom: 4px;
+}
+.sigAxis {
+  display: block;
+}
+.runsTable .err {
+  color: var(--ink-2);
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow: hidden;
+  white-space: normal;
+  overflow-wrap: anywhere;
+  font-size: 11px;
+  line-height: 14px;
+} /* the red status mark already says "failed"; the message only explains the empty plot. It stays in the plot column (the number columns keep their placeholders), two lines at most, inside the 50px row */
+.runsTable td :global(.dim) {
+  font-family: inherit;
+  color: var(--ink-3);
+} /* "—" placeholders sit below real values */
+.runsTable tr.queued .rid,
+.runsTable tr.queued .m2,
+.runsTable tr.queued td[data-k="flights"],
+.runsTable tr.queued td[data-k="updated"] {
+  color: var(--ink-2);
+} /* not started yet: waits quietly (the status cell and the "—" placeholders keep their own) */
+/* results first: a finished run with no score (stopped, interrupted, failed) recedes, so the scored runs are what the eye lands on. The Status and plot cells are untouched; "-" placeholders keep --ink-3; hovering the row brings the id back, it still opens a run page */
+.runsTable tr.noscore .rid {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.runsTable tr.noscore:hover .rid {
+  color: var(--ink);
+}
+.runsTable tr.noscore .m2,
+.runsTable tr.noscore td[data-k="flights"],
+.runsTable tr.noscore td[data-k="turns"],
+.runsTable tr.noscore td[data-k="elapsed"],
+.runsTable tr.noscore td[data-k="updated"] {
+  color: var(--ink-2);
+}
+.runsTable tr.fresh td {
+  animation: fresh 2.4s ease-out;
+}
+@media (prefers-reduced-motion: reduce) {
+  table:global(.data).runsTable tr.fresh td {
+    background: var(--active-row);
+    box-shadow:
+      inset 0 1px 0 var(--live),
+      inset 0 -1px 0 var(--live);
+  }
+} /* no animation: hold the highlight while the row is new, then drop it with the class */
+@keyframes fresh {
+  from {
+    background: var(--active-row);
+    box-shadow:
+      inset 0 1px 0 var(--live),
+      inset 0 -1px 0 var(--live);
+  }
+  to {
+    background: transparent;
+    box-shadow: none;
+  }
+}
+.runsTable td[data-k="sig"] {
+  vertical-align: top;
+}
+.runsTable td[data-k="sig"] > * {
+  position: relative;
+  top: 0.5px;
+} /* the collapsed row line leaves the content box half a pixel low: put the plot on whole pixels so its lines and dashes are crisp */
+/* the live row's amber top and bottom lines are inset shadows on its cells, which the plot would cover: redraw them over it */
+.runsTable tr.rowLive td[data-k="sig"] {
+  position: relative;
+}
+.runsTable tr.rowLive td[data-k="sig"]::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  box-shadow:
+    inset 0 1px 0 var(--live),
+    inset 0 -1px 0 var(--live);
+  pointer-events: none;
+}
+.emptyNote {
+  color: var(--ink-2);
+  padding: var(--s4) var(--s2);
+  margin: 0;
+}
+.foot .keyline {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+}
+.foot .skU {
+  display: inline-flex;
+  align-items: center;
+  white-space: nowrap;
+} /* one status = mark, 5px, word, then its separator; a wrap falls between units */
+.foot .sk {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.foot .sep {
+  white-space: pre;
+}
+.foot svg {
+  flex: none;
+}
+.foot {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s1) var(--s4); /* tight row gap: a status key that wraps stays with the sentence above it */
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  min-height: 30px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+@media (max-width: 1250px) {
+  .tool {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: 0;
+  }
+  .tool h2 {
+    height: 40px;
+    line-height: 40px;
+    margin: 0;
+  }
+  .tool .lg {
+    flex: 1 0 100%;
+    margin: -6px 0 0;
+    height: 24px;
+    justify-content: flex-start;
+    row-gap: 2px;
+  }
+}
+@media (max-width: 760px) {
+  .tool {
+    flex-wrap: wrap;
+    height: auto;
+    row-gap: var(--s2);
+    padding: var(--s2) 0;
+  }
+  .tool :global(.input) {
+    width: auto;
+    flex: 1 1 160px;
+  }
+  .tool h2 {
+    height: auto;
+    line-height: inherit;
+  }
+  .tool .lg {
+    display: none;
+  }
+}
+table:global(.data).runsTable th:global(.n) {
+  font-family: var(--font-ui);
+  font-size: var(--fs-xs);
+}
+.runsTable td input[type="checkbox"] {
+  display: block;
+}
+.runsTable .m2 {
+  display: block;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  line-height: 17px;
+}
+.runsTable .m2 small {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  line-height: 15px;
+}
+/* compact tier (fitCols): the table is narrower than its regular minimum, so cells tighten and long headers may take two lines */
+.runsTable.tight th,
+.runsTable.tight td {
+  padding-left: 6px;
+  padding-right: 6px;
+}
+.runsTable.tight th:first-child,
+.runsTable.tight td:first-child {
+  padding-left: 8px;
+  padding-right: 8px;
+}
+.runsTable.tight th {
+  white-space: normal;
+  line-height: 12px;
+}
+.runsTable.tight th button {
+  max-width: 100%;
+  text-align: right;
+}
+.runsTable.tight th:not(:global(.n)) button {
+  text-align: left;
+}
+/* compact tier: the numeric columns have no room for a resting arrow, so it shows only on hover/focus and when sorted (inline, free to shrink, as before); elsewhere it keeps its size */
+.runsTable:not(.tight) th button .sortInd {
+  flex: none;
+}
+.runsTable.tight th:global(.n) .sortInd {
+  opacity: 0;
+}
+.runsTable.tight th:global(.n) button:hover .sortInd,
+.runsTable.tight th:global(.n) button:focus-visible .sortInd,
+.runsTable.tight th:global(.n).sorted button .sortInd {
+  opacity: 1;
+}
+/* compact tier, sorted numeric column: the arrow is squeezed to nothing beside the label, so it keeps its slot (net width 0) but is drawn 8px wide on the free line above the label, ending where the label ends */
+.runsTable.tight th:global(.n).sorted button .sortInd {
+  flex: none;
+  width: 8px;
+  margin-right: -8px;
+  align-self: flex-start;
+  position: relative;
+  left: -12px;
+  top: -8px;
+}
+/* more columns to the right: an overlay fades the last 36px of the rows until the wrapper is scrolled to the end (.more toggled by fitCols and a scroll listener); it stops above the wrapper's scrollbar (--sbh) and passes clicks through */
+.tableArea.more::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: var(--sbh, 0px);
+  width: 36px;
+  background: linear-gradient(to right, transparent, var(--ground));
+  pointer-events: none;
+}
+/* regular tier, numeric headers: the label ends exactly where the values below it end; the sort arrow hangs to its right in the gutter (taking no width from the label), inside the button's hit area and focus ring. The last column gets the padding the hanging arrow needs so it stays inside the wrapper */
+.runsTable:not(.tight) th:global(.n) button {
+  position: relative;
+  padding-right: 10px;
+  margin-right: -10px;
+}
+.runsTable:not(.tight) th:global(.n) button .sortInd {
+  position: absolute;
+  left: calc(100% - 8px);
+  top: 50%;
+  margin-top: -4.5px;
+}
+.runsTable:not(.tight) th:last-child,
+.runsTable:not(.tight) td:last-child {
+  padding-right: 12px;
+}
+.runsTable:not(.tight) th.sigH,
+.runsTable:not(.tight) td[data-k="sig"] {
+  padding-left: 14px;
+}
+
+/* narrow window (round 4): a wrapper that scrolls sideways keeps the checkbox and Run columns at its left edge (.pin, toggled with .more by paintMore; not below 520px wide), and a rule marks the edge once the rest has scrolled under it (.away). The cells need an opaque ground: hover, the live row and a fresh row bring their own (tokens.css), the rest gets --ground */
+.tableWrap {
+  isolation: isolate;
+  scroll-padding-right: 36px;
+} /* keyboard focus clears the 36px right fade ... */
+.tableArea.pin .tableWrap {
+  scroll-padding-left: 188px;
+} /* ... and the pinned pair (28 + 160px) */
+.tableArea.pin .runsTable :is(th, td):nth-child(-n + 2):not([colspan]) {
+  position: sticky;
+  z-index: 1;
+  left: 0;
+}
+.tableArea.pin .runsTable :is(th, td):nth-child(2):not([colspan]) {
+  left: 28px;
+}
+:where(.tableArea.pin .runsTable :is(th, td):nth-child(-n + 2):not([colspan])) {
+  background: var(--ground);
+}
+.tableArea.pin .runsTable tr.fresh td:nth-child(-n + 2) {
+  animation-name: fresh-pin;
+}
+@keyframes fresh-pin {
+  from {
+    background: var(--active-row);
+    box-shadow:
+      inset 0 1px 0 var(--live),
+      inset 0 -1px 0 var(--live);
+  }
+  to {
+    background: var(--ground);
+    box-shadow: none;
+  }
+}
+.tableArea.pin.away .runsTable :is(th, td):nth-child(2):not([colspan])::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  right: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+.tableArea.pin.away .runsTable tr.rowLive td:nth-child(2)::after {
+  top: 1px;
+  bottom: 1px;
+} /* the live outline keeps its corner */
+
+/* narrow window (round 5): the Primary score column also stays in view, pinned to the right edge while its natural place is off to the right (.stuck, toggled by paintMore; it sits in place once the scroll brings it in). Same opaque ground as the left pair; a rule marks its left edge while stuck, and the fade moves to the plot's side of it */
+.tableArea.pin .runsTable :is(th, td):nth-child(8):not([colspan]) {
+  position: sticky;
+  z-index: 1;
+  right: 0;
+}
+:where(.tableArea.pin .runsTable :is(th, td):nth-child(8):not([colspan])) {
+  background: var(--ground);
+}
+.tableArea.pin .runsTable tr.fresh td:nth-child(8) {
+  animation-name: fresh-pin;
+}
+.tableArea.pin.stuck .runsTable :is(th, td):nth-child(8):not([colspan])::after {
+  content: "";
+  position: absolute;
+  top: 0;
+  left: 0;
+  bottom: 0;
+  width: 1px;
+  background: var(--line);
+}
+.tableArea.pin.stuck .runsTable tr.rowLive td:nth-child(8)::after {
+  top: 1px;
+  bottom: 1px;
+}
+.tableArea.pin.stuck.more::after {
+  right: var(--scw, 80px);
+}
+/* a queued run: the empty field, its ground line dashed */
+.sigEmpty {
+  position: relative;
+  height: 49px;
+}
+/* a run that failed before its first flight: the message sits on the plate */
+.sigFail {
+  position: relative;
+  height: 49px;
+  background: var(--plate);
+  display: flex;
+  align-items: center;
+  padding: 0 6px;
+  box-sizing: border-box;
+}
+.sigFail .err {
+  position: relative;
+  color: var(--ink-2);
+}
+/* the message has its own ground, so the field's lines never cross a glyph */
+.sigFail .knock {
+  background: var(--plate);
+  padding: 0 3px;
+  margin: 0 -3px;
+  box-decoration-break: clone;
+  -webkit-box-decoration-break: clone;
+}
+.sigFail > .fieldOnly {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
