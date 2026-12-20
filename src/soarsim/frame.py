@@ -65,6 +65,20 @@ class Layer:
                    j, t / j, offset=offset)
 
     @classmethod
+    def solid(cls, material, area, thickness, chord, i_flap, i_chord, offset, name="core"):
+        """Solid section from its outline. The torsion constant 4 If Ic / (If + Ic) is exact for an
+        ellipse and an approximation for any other outline."""
+        c_flap = thickness / 2
+        return cls(name, material, area, c_flap, chord / 2, i_flap, i_chord,
+                   4 * i_flap * i_chord / (i_flap + i_chord), 2 / (area * c_flap), 1.5, offset=offset)
+
+    @classmethod
+    def cell(cls, name, material, perimeter, wall, enclosed, c_flap, c_chord, i_flap, i_chord, offset):
+        """Closed thin-walled single cell (Bredt) of one wall thickness around `perimeter`."""
+        return cls(name, material, perimeter * wall, c_flap, c_chord, i_flap, i_chord,
+                   4 * enclosed**2 * wall / perimeter, 1 / (2 * enclosed * wall), 2.0, offset=offset)
+
+    @classmethod
     def shell(cls, material, wall, chord, thickness, offset):
         """Closed thin-walled airfoil shell. Flap stiffness keeps the 0.045 box coefficient."""
         area, enclosed = 2.1 * chord * wall, 0.68 * chord * thickness

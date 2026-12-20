@@ -21,6 +21,23 @@ from soarsim.schema import Design, PlateSection
 from soarsim.structure import BoomModel, StructuralModel, SurfaceSideModel, ValidationResult, validate_design
 
 
+# Trim tabs. Plain-flap thin-airfoil theory (Glauert) with an effectiveness factor for low
+# Reynolds number. 0.8 is an assumption, not a measurement.
+TAB_EFFECTIVENESS = 0.8
+
+
+def tab_increments(chord_frac: float, deflection_deg: float) -> tuple[float, float, float]:
+    """Section increments of a plain flap of chord fraction `cf` deflected `delta`, trailing edge
+    toward the lower face when positive: (lift shift in angle of attack, pitching moment about the
+    quarter chord, profile drag), the first in radians. The zero-lift angle moves by minus the first."""
+    cf, delta = chord_frac, math.radians(deflection_deg)
+    theta_f = math.acos(2.0 * cf - 1.0)
+    d_alpha = TAB_EFFECTIVENESS * delta * (1.0 - (theta_f - math.sin(theta_f)) / math.pi)
+    d_cm = -TAB_EFFECTIVENESS * delta * math.sin(theta_f) * (1.0 - math.cos(theta_f)) / 2.0
+    d_cd = 1.7 * cf**1.38 * math.sin(delta)**2
+    return d_alpha, d_cm, d_cd
+
+
 @dataclass(frozen=True)
 class AeroCoefficients:
     """Nondimensional aerodynamic coefficients at a uniform flight condition."""
@@ -76,6 +93,11 @@ class _StripBatch:
     # Wake influence from each other source surface: source_surface_name -> (N, 3) FRD velocity/(V*CL)
     wake_from_surface: dict[str, NDArray[np.float64]] = field(default_factory=dict)
     roughness: Optional[NDArray[np.float64]] = None  # (N,) profile-drag factor of the surface's build method
+    # (N,) fixed trim tab of each strip: shift of the lift angle of attack, pitching moment, profile drag.
+    # None for a surface with no tab. `alpha0_rad` already includes the shift.
+    tab_d_alpha: Optional[NDArray[np.float64]] = None
+    tab_d_cm: Optional[NDArray[np.float64]] = None
+    tab_d_cd: Optional[NDArray[np.float64]] = None
 
 
 def _cross3_batch(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -202,6 +224,13 @@ class AeroModel:
         self._flat_rough = np.concatenate([np.ones(len(b.chords)) if b.roughness is None else b.roughness
                                            for b in self._batches])
         self._n_strips = len(self._flat_chords)
+        # Tab arrays exist only if some strip has a tab, so an untabbed design runs the original code.
+        self._flat_tab = None
+        if any(b.tab_d_alpha is not None for b in self._batches):
+            self._flat_tab = tuple(
+                np.concatenate([np.zeros(len(b.chords)) if getattr(b, key) is None else getattr(b, key)
+                                for b in self._batches])
+                for key in ("tab_d_alpha", "tab_d_cm", "tab_d_cd"))
 
         self._batch_slices: list[tuple[_StripBatch, int, int]] = []
         offset = 0
@@ -285,6 +314,7 @@ class AeroModel:
                                         if isinstance(foil, PlateSection) else parse_airfoil(foil, validate=False).polar())
                 polars.append(polar_cache[key])
             batch = cls._discretize_side(side_model, polars)
+            cls._apply_tabs(batch, design, s_name, side_model)
             # Roughness belongs to the surface's build method, which is the design's unless the surface names its own.
             batch.roughness = np.full(len(batch.chords), get_construction_profile(
                 side_model.build_method or getattr(design, "construction", "balsa_rib")).roughness_cd_factor)
@@ -334,6 +364,24 @@ class AeroModel:
             aero._calibrate_lifting_line_fallback(model)
         aero._build_flat_cache()
         return aero
+
+    @staticmethod
+    def _apply_tabs(batch: _StripBatch, design: Design, surface_name: str, side_model: SurfaceSideModel) -> None:
+        """Give the strips of a tabbed v2 segment their tab increments and move their zero-lift angle."""
+        spec = getattr(design, "surfaces", None)
+        spec = spec.get(surface_name) if isinstance(spec, dict) else None
+        if spec is None or not spec.tabs:
+            return
+        path = design.surface_path(surface_name)
+        for tab in spec.tabs:
+            if int(side_model.side) in design.tab_segments(path, tab):
+                d_alpha, d_cm, d_cd = tab_increments(tab.chord_frac, tab.deflection_deg)
+                n = len(batch.chords)
+                batch.tab_d_alpha = np.full(n, d_alpha)
+                batch.tab_d_cm = np.full(n, d_cm)
+                batch.tab_d_cd = np.full(n, d_cd)
+                batch.alpha0_rad = batch.alpha0_rad - d_alpha
+                return
 
     @staticmethod
     def _discretize_side(
@@ -679,6 +727,7 @@ class AeroModel:
             k_ind = self._flat_k_ind
             alpha0 = self._flat_alpha0
             rough = self._flat_rough
+            tab = self._flat_tab
         else:
             centers = self._flat_centers[idx_mask]
             e_fwd = self._flat_e_fwd[idx_mask]
@@ -691,6 +740,7 @@ class AeroModel:
             k_ind = self._flat_k_ind[idx_mask]
             alpha0 = self._flat_alpha0[idx_mask]
             rough = self._flat_rough[idx_mask]
+            tab = None if self._flat_tab is None else tuple(t[idx_mask] for t in self._flat_tab)
 
         r_cg = centers - cg_body[None, :]
         v_rel = vel_body[None, :] + _cross3_batch(omega_body[None, :], r_cg)
@@ -710,14 +760,22 @@ class AeroModel:
         alpha_geom = np.arctan2(v_down, v_fwd)
         blend_stall = ((np.abs(alpha_geom) - 0.244346095) / 0.13962634).clip(0.0, 1.0)
         eta_eff = eta_l * (1.0 - blend_stall) + blend_stall
-        alpha_lookup = alpha0 + eta_eff * (alpha_geom - alpha0)
+        # A trim tab raises the angle the section polar is read at, not the geometric angle that fixes the
+        # force directions. It fades out with the stall blend. `alpha0` already holds the tab's shift, so the
+        # coupled solve below sees the tab's lift once, through the incidence.
+        alpha_tab = alpha_geom if tab is None else alpha_geom + tab[0] * (1.0 - blend_stall)
+        if tab is None:
+            alpha_lookup = alpha0 + eta_eff * (alpha_geom - alpha0)
+        else:
+            alpha0_bare = alpha0 + tab[0]
+            alpha_lookup = alpha0_bare + eta_eff * (alpha_tab - alpha0_bare)
         if self._coupling is not None:
             incidence = (alpha_geom - alpha0) * (1 - blend_stall)
             induced = self._coupling @ incidence
             if strip_alt_m is not None:
                 g = 16 * np.maximum(strip_alt_m, 0.02) / self.ref_span_m
                 induced *= g*g / (1 + g*g)
-            alpha_lookup = alpha_geom + induced * (1 - blend_stall)
+            alpha_lookup = alpha_tab + induced * (1 - blend_stall)
         re = np.maximum(v2d * chords / AIR_KINEMATIC_VISCOSITY_M2_S, 1.5e4)
 
         n = len(chords)
@@ -763,6 +821,10 @@ class AeroModel:
         # Apply each strip's build-method roughness factor to profile drag
         if np.any(rough != 1.0):
             cd_p = cd_p * rough
+        if tab is not None:
+            # The flap's moment fades with the stall blend like the attached-flow lift. Its drag does not.
+            cm = cm + tab[1] * (1.0 - blend_stall)
+            cd_p = cd_p + tab[2]
 
         # Ground-effect modeling (McCormick / Wieselsberger induced-drag reduction + slight lift boost for h < b/2)
         if strip_alt_m is not None:
@@ -779,7 +841,7 @@ class AeroModel:
         if self._coupling is not None:
             # Lift tilts aft by the induced angle. This replaces the isolated
             # aspect-ratio term, so induced drag is counted only once.
-            cd = cd_p + np.maximum(0., (alpha_geom - alpha_lookup) * cl)
+            cd = cd_p + np.maximum(0., (alpha_tab - alpha_lookup) * cl)
         q_dyn = 0.5 * AIR_DENSITY_KG_M3 * v2d_sq
         lift_mag = q_dyn * areas * cl
         drag_mag = q_dyn * areas * cd

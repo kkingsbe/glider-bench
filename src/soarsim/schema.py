@@ -34,12 +34,17 @@ StockMaterialName = Literal[tuple(STOCK_MATERIALS)]  # type: ignore[valid-type]
 CoveringName = Literal[tuple(COVERINGS)]  # type: ignore[valid-type]
 BalsaGrade = Literal["balsa_light", "balsa", "balsa_hard"]
 ConstructionType = Literal["balsa_rib", "foamboard", "printed_pla"]
-BuildMethod = Literal["balsa_rib", "foamboard", "printed_pla", "plate"]
+BuildMethod = Literal["balsa_rib", "foamboard", "printed_pla", "plate", "foam_core"]
 PlateMaterial = Literal["balsa_light", "balsa", "balsa_hard", "basswood", "xps", "foamboard"]
 PLATE_THICKNESS_RANGE_M = (0.0008, 0.012)
 PLATE_CAMBER_MAX = 0.08
 PLATE_RATIO_RANGE = (0.01, 0.10)
 FOAMBOARD_PLATE_THICKNESS_M = 0.005
+CORE_MATERIALS = ("xps",)  # the only foam with sourced properties
+CORE_SHEETING_THICKNESS_RANGE_M = (0.0004, 0.002)
+DBOX_SHEET_THICKNESS_RANGE_M = (0.0006, 0.003)
+TAB_CHORD_FRAC_RANGE = (0.05, 0.35)
+TAB_DEFLECTION_MAX_DEG = 15.0
 PrintedShellMaterial = Literal["pla", "lw_pla"]
 CrossSectionShape = Literal["solid_rect", "hollow_rect", "solid_circle", "hollow_circle"]
 SymmetryMode = Literal["mirrored", "single"]
@@ -414,6 +419,29 @@ class PanelStructure(_GraphSpec):
     plate_material: PlateMaterial | None = None
     plate_thickness_m: float | None = Field(None, ge=PLATE_THICKNESS_RANGE_M[0], le=PLATE_THICKNESS_RANGE_M[1])
     plate_camber_frac: float = Field(0.0, ge=0.0, le=PLATE_CAMBER_MAX)
+    # `foam_core` only. `core_material` is a plain string so that the error can say why other foams are refused.
+    core_material: str | None = None
+    core_sheeting_thickness_m: float | None = Field(None, ge=CORE_SHEETING_THICKNESS_RANGE_M[0],
+                                                    le=CORE_SHEETING_THICKNESS_RANGE_M[1])
+    # `balsa_rib` with a `spar` member only.
+    dbox_sheet_thickness_m: float | None = Field(None, ge=DBOX_SHEET_THICKNESS_RANGE_M[0],
+                                                 le=DBOX_SHEET_THICKNESS_RANGE_M[1])
+
+
+class TabSpec(_GraphSpec):
+    """A fixed trim tab: a bend of the trailing edge, set at build time, over the whole segments
+    between two points of the surface's path. A positive deflection bends the trailing edge toward
+    the lower face (opposite the upper normal), which adds lift toward the upper normal."""
+
+    between: tuple[ID, ID]
+    chord_frac: float = Field(ge=TAB_CHORD_FRAC_RANGE[0], le=TAB_CHORD_FRAC_RANGE[1])
+    deflection_deg: float = Field(ge=-TAB_DEFLECTION_MAX_DEG, le=TAB_DEFLECTION_MAX_DEG)
+
+    @model_validator(mode="after")
+    def check_between(self) -> TabSpec:
+        if self.between[0] == self.between[1]:
+            raise ValueError("A tab's `between` needs two different points")
+        return self
 
 
 class SurfaceSpec(_GraphSpec):
@@ -424,6 +452,7 @@ class SurfaceSpec(_GraphSpec):
     path: list[ID] | None = Field(None, min_length=2)
     stations: dict[ID, ID] = Field(min_length=2)
     structure: PanelStructure
+    tabs: list[TabSpec] = Field(default_factory=list)
 
     @model_validator(mode="after")
     def check_support(self) -> SurfaceSpec:
@@ -517,6 +546,52 @@ class GliderDesignV2(_GraphSpec):
                                  f"({st.plate_thickness_m:g} m over {self.sections[key].chord_m:g} m), outside the "
                                  f"allowed {lo:g} to {hi:g}")
 
+    def _check_foam_core(self, name: str, surface: SurfaceSpec, method: str) -> None:
+        st = surface.structure
+        core_fields = [f for f in ("core_material", "core_sheeting_thickness_m") if getattr(st, f) is not None]
+        if method != "foam_core":
+            if core_fields:
+                raise ValueError(f"Surface {name!r}: {', '.join(f'`{f}`' for f in core_fields)} apply only to a "
+                                 f"surface whose method is `foam_core`, not {method}")
+        else:
+            if st.core_material is None:
+                raise ValueError(f"Surface {name!r}: a `foam_core` surface needs `core_material`")
+            if st.core_material not in CORE_MATERIALS:
+                raise ValueError(f"Surface {name!r}: `core_material` {st.core_material!r} is not accepted. Only "
+                                 f"{', '.join(CORE_MATERIALS)} is: the other foams (eps, epp, depron) have no sourced "
+                                 f"modulus and strength")
+            if st.balsa_grade != "balsa" and st.core_sheeting_thickness_m is None:
+                raise ValueError(f"Surface {name!r}: `balsa_grade` on a `foam_core` surface needs "
+                                 f"`core_sheeting_thickness_m`, because the grade is the wood of the sheeting")
+        if st.dbox_sheet_thickness_m is not None:
+            if method != "balsa_rib":
+                raise ValueError(f"Surface {name!r}: `dbox_sheet_thickness_m` applies only to a surface whose "
+                                 f"method is `balsa_rib`, not {method}")
+            if surface.spar is None:
+                raise ValueError(f"Surface {name!r}: `dbox_sheet_thickness_m` needs a `spar` member, because the "
+                                 f"spar and the shear web close the box (a spar-less surface cannot have a D-box)")
+
+    @staticmethod
+    def tab_segments(path: list[str], tab: TabSpec) -> range | None:
+        """Indices of the path segments a tab covers, or None if a point is not on the path."""
+        if tab.between[0] not in path or tab.between[1] not in path:
+            return None
+        lo, hi = sorted(path.index(p) for p in tab.between)
+        return range(lo, hi)
+
+    def _check_tabs(self, name: str, surface: SurfaceSpec, path: list[str]) -> None:
+        taken: dict[int, int] = {}
+        for n, tab in enumerate(surface.tabs):
+            segments = self.tab_segments(path, tab)
+            if segments is None:
+                bad = next(p for p in tab.between if p not in path)
+                raise ValueError(f"Surface {name!r} tab {n}: point {bad!r} is not on the surface's path {path}")
+            for k in segments:
+                if k in taken:
+                    raise ValueError(f"Surface {name!r}: tabs {taken[k]} and {n} overlap on the segment "
+                                     f"{path[k]!r} to {path[k + 1]!r}")
+                taken[k] = n
+
     def surface_path(self, name: str) -> list[str]:
         surface = self.surfaces[name]
         return surface.path if surface.path is not None else self.members[surface.spar].path
@@ -547,9 +622,10 @@ class GliderDesignV2(_GraphSpec):
             else:
                 spars.add(surface.spar)
             st, method = surface.structure, self.surface_method(name)
-            if method != "balsa_rib" and ((st.covering is not None and method != "plate") or st.balsa_grade != "balsa"):
+            if method not in ("balsa_rib", "foam_core") and (
+                    (st.covering is not None and method != "plate") or st.balsa_grade != "balsa"):
                 raise ValueError(f"Surface {name!r}: `covering` and `balsa_grade` apply only to a balsa_rib "
-                                 f"surface, not {method}")
+                                 f"surface, not {method} (a foam_core surface takes them too)")
             path = self.surface_path(name)
             if set(surface.stations) != set(path) or len(path) != len(surface.stations):
                 raise ValueError(f"Surface {name!r} stations must exactly cover its spar path without repeats")
@@ -557,6 +633,8 @@ class GliderDesignV2(_GraphSpec):
                 if key not in self.sections:
                     raise ValueError(f"Surface {name!r} references unknown section {key!r}")
             self._check_plate(name, surface, method)
+            self._check_foam_core(name, surface, method)
+            self._check_tabs(name, surface, path)
         for point, joint in self.joints.items():
             if point not in points:
                 raise ValueError(f"Joint {point!r} needs a point on a member")
@@ -705,6 +783,10 @@ def design_to_yaml(design: Design) -> str:
     data = design.model_dump(mode="json", exclude_none=True)
     if isinstance(design, GliderDesignV2):
         data = _flip_graph_points(data)
+        # An untabbed surface dumps as it always did.
+        for surface in data["surfaces"].values():
+            if not surface.get("tabs"):
+                surface.pop("tabs", None)
     elif design.frame == STATION_FRAME:
         data = _flip_raw_coordinates(data)
     return yaml.safe_dump(data, sort_keys=False)

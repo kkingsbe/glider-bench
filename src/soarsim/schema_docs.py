@@ -12,8 +12,9 @@ from typing import Any
 
 from . import materials as mat
 from .schema import (
-    DEFAULT_DESIGN_VERSION, FOAMBOARD_PLATE_THICKNESS_M, PLATE_CAMBER_MAX, PLATE_RATIO_RANGE,
-    PLATE_THICKNESS_RANGE_M, STATION_FRAME, GliderDesign, GliderDesignV2,
+    CORE_SHEETING_THICKNESS_RANGE_M, DBOX_SHEET_THICKNESS_RANGE_M, DEFAULT_DESIGN_VERSION,
+    FOAMBOARD_PLATE_THICKNESS_M, PLATE_CAMBER_MAX, PLATE_RATIO_RANGE, PLATE_THICKNESS_RANGE_M,
+    STATION_FRAME, TAB_CHORD_FRAC_RANGE, TAB_DEFLECTION_MAX_DEG, GliderDesign, GliderDesignV2,
 )
 
 _MODEL_ORDER = (
@@ -126,10 +127,11 @@ _V2_RULES = f"""\
   and a mass may name it or its points. `members` may be empty if at least one
   surface has a `path`. Its stations must cover `path` exactly.
 - Every load-carrying layer of a surface is checked for stress, not only the
-  spar: the `balsa_rib` leading and trailing edge strips, the `foamboard` sheet
-  and the `printed_pla` shell. All layers of a segment share its curvature, so
+  spar: the `balsa_rib` leading and trailing edge strips and D-box, the `foamboard` sheet,
+  the `printed_pla` shell and the `foam_core` core and sheeting. All layers of a segment share its curvature, so
   each carries stress in proportion to its stiffness and fails at its own
-  material's strength. Ribs and covering film carry no spanwise load. A
+  material's strength. Ribs carry no spanwise load, and neither does any covering (film,
+  tissue, tape or paper): by rule only balsa sheeting is a structural skin. A
   segment breaks when its most stressed layer does.
 - Span follows path order projected into y-z (minimum projection 0.00001 m).
   Normalize each projected direction. At a bend normalize the sum of both adjacent
@@ -147,6 +149,32 @@ _V2_RULES = f"""\
   Its long axis follows the member. Length must be at least 1.5 times diameter
   and wall thickness below 45% of diameter. A mass attaches via `at` to a point
   on a member. Each mass and each shell contributes separately.
+- Ballast must fit. Lead takes `mass_kg / {mat.BALLAST_DENSITY_KG_M3:g}` m3, and all masses at one point share
+  that point's space. A pod centred on the point offers half its internal volume,
+  `0.5 * 4/3 * pi * (L/2 - w) * (D/2 - w)^2` (a rule of this design space: the member passes through and the
+  tapered ends cannot be filled). Otherwise the members through the point offer, each, the bore area of
+  hollow stock or half the cross section of solid stock (lead let into drilled holes or a slot), times
+  `min({mat.BALLAST_MEMBER_LENGTH_M:g} m, the member's total length)`; the members add up. A spar-less
+  surface has no stock and offers nothing. A point with a pod and members offers the larger of the two. Too
+  much lead is an error naming the point, the lead volume, the space and where it comes from. The
+  strength lost to the holes is not modelled.
+- A surface may carry fixed trim tabs, `tabs: [{{between: [point, point], chord_frac, deflection_deg}}]`:
+  a bend of the trailing edge, set at build time, over every segment of the surface's path between the
+  two points (any order; they need not be adjacent). Tabs on one surface must not overlap. `chord_frac` is
+  the tab chord over the local chord, {TAB_CHORD_FRAC_RANGE[0]:g} to {TAB_CHORD_FRAC_RANGE[1]:g}.
+  `deflection_deg` is -{TAB_DEFLECTION_MAX_DEG:g} to {TAB_DEFLECTION_MAX_DEG:g}. Positive bends the trailing edge
+  toward the lower face (opposite the surface's upper normal), which adds lift toward the upper normal.
+  Tailplane example: its upper normal is up, so `deflection_deg: -5` is trailing edge up, less lift on
+  the tail, nose-up trim. Fin example: a fin on a path running upward has its upper normal toward -y
+  (port, in the station frame), so `deflection_deg: 5` bends the trailing edge to starboard, pushes the
+  fin to port and yaws the nose to starboard. Tabs work on every build method and add no mass and no
+  structure. The aerodynamics is thin-airfoil plain-flap theory (Glauert) with a flap effectiveness of
+  0.8, an assumption for low Reynolds number: the section is read at an angle of attack raised by
+  `0.8 * delta * (1 - (theta_f - sin theta_f) / pi)`, its pitching moment about the quarter chord
+  changes by `-0.8 * delta * sin theta_f * (1 - cos theta_f) / 2` and its profile drag rises by
+  `1.7 * cf^1.38 * sin(delta)^2` (a textbook correlation quoted from memory, not verified against
+  its source), with `cf` the chord fraction, `delta` the deflection in radians and
+  `theta_f = acos(2 cf - 1)`. The lift and moment fade out as the strip stalls, the drag does not.
 
 ### Construction and launch
 
@@ -162,10 +190,10 @@ _V2_RULES = f"""\
   a {mat.FOAMBOARD_SHEET_THICKNESS_M:g} m sheet at maximum thickness (0.0001 m tolerance).
 - `printed_pla` uses shell walls {mat.MIN_PRINT_WALL_M:g}–{mat.MAX_PRINT_WALL_M:g} m thick, ribs at least
   {mat.CONSTRUCTION_PROFILES["printed_pla"].min_rib_thickness_m:g} m thick and spacing >= {mat.MIN_RIB_SPACING_M:g} m.
-- Each surface is built by one method: `balsa_rib`, `foamboard`, `printed_pla` or `plate`. Set it
+- Each surface is built by one method: `balsa_rib`, `foamboard`, `printed_pla`, `plate` or `foam_core`. Set it
   with `structure.method`. When omitted the surface uses the design's `construction`, which stays
   required and is the default. The method decides the surface's mass and layers, its construction
-  checks above, whether `covering` and `balsa_grade` apply (`balsa_rib` only) and its profile-drag
+  checks above, whether `covering` and `balsa_grade` apply (`balsa_rib` and `foam_core` only) and its profile-drag
   roughness factor. One glider may mix methods, for example a `foamboard` wing and a `balsa_rib`
   tail on a carbon boom. When the run restricts the construction class, every surface's method must
   equal that class.
@@ -186,6 +214,25 @@ _V2_RULES = f"""\
   drag come from Balla and Vad (2022) for alpha 0 to 8 degrees, camber 0 to 8 %, Re 4e4 to 1.4e5 and
   3 % thickness. Outside that the thickness drag factor, the pitching moment, the behaviour below zero
   angle and the post-stall behaviour are assumptions. See `docs/design-v2/plate-polar.md`.
+- A `foam_core` surface is a foam block hot-wire cut to the station airfoils (ordinary airfoils, so
+  the usual polar). `core_material` is required and only `xps` is accepted, because the other foams
+  have no sourced properties. `core_sheeting_thickness_m` ({CORE_SHEETING_THICKNESS_RANGE_M[0]:g} to
+  {CORE_SHEETING_THICKNESS_RANGE_M[1]:g} m) adds balsa sheeting of the surface's `balsa_grade`
+  (allowed only together with the sheeting) around the whole core. `covering` is optional and means
+  bare foam when omitted. The core fields are errors on any other method. It may carry a `spar` member
+  embedded in it (the fit check applies) or be spar-less. Every station must be at least
+  {mat.FOAM_CORE_MIN_THICKNESS_M:g} m thick. Mass: core density x section area, sheeting density x thickness x
+  outline arc, covering twice its areal density x planform area, no ribs or strips. The roughness factor
+  is {mat.CONSTRUCTION_PROFILES["foam_core"].roughness_cd_factor:g}, an assumption equal to `foamboard`'s.
+  The `core` layer is the solid section from the airfoil outline, with torsion constant
+  4 I_flap I_chord / (I_flap + I_chord), an approximation. The `sheeting` layer is a closed thin
+  shell. Local buckling is not modelled.
+- `dbox_sheet_thickness_m` ({DBOX_SHEET_THICKNESS_RANGE_M[0]:g} to {DBOX_SHEET_THICKNESS_RANGE_M[1]:g} m)
+  adds a sheeted D-box to a `balsa_rib` surface that has a `spar` member (an error otherwise): balsa
+  sheeting of the surface's `balsa_grade` on the upper and lower face from the leading edge back to the
+  spar line, plus a shear web of the same thickness at the spar, as tall as the section there. It is
+  one closed cell (`dbox` layer) that adds bending and torsional stiffness and is strength checked.
+  The covering still wraps the whole surface. Local buckling of the sheeting is not modelled.
 - Length <= {mat.MAX_LENGTH_M:g} m. Span and height each <= {mat.MAX_SPAN_M:g} m. For the static 1g check
   the node nearest the CG is held fixed. At distances >= 0.15 m vertical
   deflection must be <= 50% of that distance.
@@ -206,12 +253,14 @@ def _v2_materials_text() -> str:
         "takes only `pla` or `lw_pla`. Each value is a fixed nominal value, and the failure stress is",
         "the strength named in its basis. The full sources are in `docs/design-v2/materials.md`.", "",
         mat.stock_table_markdown(), "",
-        "A `balsa_rib` surface is covered on both sides. `structure.covering` names the covering, and",
+        "A `balsa_rib` surface is covered on both sides, and a `foam_core` surface may be. `structure.covering` names the covering, and",
         "when omitted it is `film_light`. `structure.balsa_grade` (`balsa_light`, `balsa` or",
         "`balsa_hard`, default `balsa`) sets the wood of that surface's ribs and leading and trailing",
-        "edge strips, for both mass and stiffness and strength. `covering` and a non-default",
-        "`balsa_grade` are errors on a `foamboard` or `printed_pla` design. Covering mass is twice",
-        "the areal density below times the surface area.", "",
+        "edge strips, for both mass and stiffness and strength (on a `foam_core`, of its sheeting). `covering`",
+        "and a non-default `balsa_grade` are errors on a `foamboard`, `printed_pla` or `plate` surface. A",
+        "`foam_core` has no covering unless it names one. Covering mass is twice the areal density below",
+        "times the surface area. A covering adds mass only, by rule: balsa sheeting is the only skin that",
+        "carries load.", "",
         mat.covering_table_markdown(), ""])
 
 

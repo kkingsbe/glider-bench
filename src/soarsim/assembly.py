@@ -11,6 +11,7 @@ from . import materials as mat
 from .frame import Beam, Frame, Layer, PAD_MASS_FACTOR
 from .schema import AirfoilSpec, GliderDesignV2, LiftingSurfaceSpec, PlateSection, SectionSpec, StructureSpec
 from .structure import (
+    PartGeometry, SectionProps, section_geometry,
     BallastModel, BoomModel, MassElement, PodModel, StructuralModel, ValidationResult,
     _build_surface_side_model, _check_surface, _orthonormal_basis_from_x,
     _rod_inertia_world, aggregate_mass_properties, compute_cross_section,
@@ -59,6 +60,35 @@ def _arc_factor(camber_frac):
     return 1.0 + 8.0 / 3.0 * camber_frac**2
 
 
+def _foam_core_layers(st, chord, front, geometries):
+    """The solid core and, if given, the balsa sheeting around it. Unit-chord outlines of the two end
+    stations are averaged and scaled by the mean chord."""
+    solid = SectionProps.mean([g.props for g in geometries]).scaled(chord)
+    layers = [Layer.solid(mat.stock_material(st.core_material), solid.area, solid.max_thickness, chord,
+                          solid.i_flap, solid.i_chord, solid.centroid_x - front * chord)]
+    if st.core_sheeting_thickness_m is not None:
+        t = st.core_sheeting_thickness_m
+        whole = PartGeometry.mean([g.ahead(1.0) for g in geometries]).scaled(chord)
+        layers.append(Layer.cell("sheeting", mat.stock_material(st.balsa_grade), whole.arc, t, whole.area,
+                                 whole.max_thickness / 2, chord / 2, t * whole.y2,
+                                 t * (whole.x2 - whole.x1**2 / whole.arc), whole.x1 / whole.arc - front * chord))
+    return layers
+
+
+def _dbox_layer(st, chord, front, geometries, fractions):
+    """The sheeted D-box: sheeting from the leading edge to the spar line plus a web there, one cell."""
+    t = st.dbox_sheet_thickness_m
+    x_f = float(np.mean(fractions))
+    part = PartGeometry.mean([g.ahead(f) for g, f in zip(geometries, fractions)]).scaled(chord)
+    web = part.thickness
+    perimeter = part.arc + web
+    x1 = part.x1 + web * x_f * chord
+    x2 = part.x2 + web * (x_f * chord)**2
+    return Layer.cell("dbox", mat.stock_material(st.balsa_grade), perimeter, t, part.area, part.max_thickness / 2,
+                      x_f * chord / 2, t * (part.y2 + web**3 / 12), t * (x2 - x1**2 / perimeter),
+                      x1 / perimeter - front * chord)
+
+
 def _layers(construction, st, pair, summaries):
     """Load-carrying layers of one segment, from the mean of its two end stations.
 
@@ -71,10 +101,16 @@ def _layers(construction, st, pair, summaries):
     thickness = float(np.mean([a.max_thickness_frac for a in summaries])) * chord
     if construction == "balsa_rib":
         balsa = mat.stock_material(st.balsa_grade)
-        return [Layer.plate("le_strip", balsa, st.le_width_m, st.le_height_m,
-                            st.le_width_m / 2 - front * chord),
-                Layer.plate("te_strip", balsa, st.te_width_m, st.te_height_m,
-                            (1 - front) * chord - st.te_width_m / 2)]
+        layers = [Layer.plate("le_strip", balsa, st.le_width_m, st.le_height_m,
+                              st.le_width_m / 2 - front * chord),
+                  Layer.plate("te_strip", balsa, st.te_width_m, st.te_height_m,
+                              (1 - front) * chord - st.te_width_m / 2)]
+        if st.dbox_sheet_thickness_m is not None:
+            layers.append(_dbox_layer(st, chord, front, [section_geometry(a) for a in summaries],
+                                      [s.spar_x_frac for s in pair]))
+        return layers
+    if construction == "foam_core":
+        return _foam_core_layers(st, chord, front, [section_geometry(a) for a in summaries])
     if construction == "foamboard":
         sheet = mat.FOAMBOARD_SHEET_THICKNESS_M * (1.5 if st.foam_layers == 2 else 1.0)
         return [Layer.plate("sheet", mat.stock_material("foamboard"), chord, sheet, (0.5 - front) * chord)]
@@ -96,7 +132,8 @@ def _skin(design, frame, name, path, stock, check_airfoil, errors):
     # `has_spar` stops them from using it.
     structure = StructureSpec(
         **spec.structure.model_dump(exclude={"covering", "balsa_grade", "method", "plate_material",
-                                             "plate_thickness_m", "plate_camber_frac"}),
+                                             "plate_thickness_m", "plate_camber_frac", "core_material",
+                                             "core_sheeting_thickness_m", "dbox_sheet_thickness_m"}),
         spar_material="spruce",
         spar_shape=stock.shape if stock else "solid_rect", spar_width_m=stock.width_m if stock else 0.001,
         spar_height_m=stock.height_m if stock else None,
@@ -120,6 +157,16 @@ def _skin(design, frame, name, path, stock, check_airfoil, errors):
     if errors:
         raise ValueError(f"Cannot assemble surface {name!r}")
     panels, layers = [], []
+    st_v2 = spec.structure
+    foam_core = ((mat.stock_material(st_v2.core_material).density_kg_m3,
+                  mat.stock_material(st_v2.balsa_grade).density_kg_m3 * (st_v2.core_sheeting_thickness_m or 0.0))
+                 if method == "foam_core" else None)
+    dbox_areal = (mat.stock_material(st_v2.balsa_grade).density_kg_m3 * st_v2.dbox_sheet_thickness_m
+                  if st_v2.dbox_sheet_thickness_m is not None else None)
+    # A bare foam core has no covering, unlike a balsa_rib surface, which defaults to film.
+    covering_kg_m2 = (mat.COVERINGS[st_v2.covering].areal_density_kg_m2 if st_v2.covering
+                      else 0.0 if method == "foam_core"
+                      else mat.COVERINGS[mat.DEFAULT_BALSA_COVERING].areal_density_kg_m2)
     plate_areal = (mat.stock_material(spec.structure.plate_material).density_kg_m3 * spec.structure.plate_thickness_m
                    * _arc_factor(spec.structure.plate_camber_frac)) if plate else None
     for i, (a, b) in enumerate(zip(path, path[1:])):
@@ -130,9 +177,10 @@ def _skin(design, frame, name, path, stock, check_airfoil, errors):
             np.array([s.incidence_deg for s in pair]), summaries[i:i+2],
             include_root_rib=(i == 0), construction=method, spar_points=points,
             has_spar=stock is not None, lookup=mat.stock_material,
-            covering_kg_m2=mat.COVERINGS[spec.structure.covering or mat.DEFAULT_BALSA_COVERING].areal_density_kg_m2,
+            covering_kg_m2=covering_kg_m2,
             edge_material=spec.structure.balsa_grade, spar_name=stock.material if stock else None,
-            plate_areal_kg_m2=plate_areal,
+            plate_areal_kg_m2=plate_areal, foam_core=foam_core, dbox_areal_kg_m2=dbox_areal,
+            section_fractions=[s.spar_x_frac for s in pair],
         )
         cid = f"segment:{name if stock is None else spec.spar}:{i}"
         layers.append(_layers(method, spec.structure, pair, summaries[i:i+2]))
@@ -166,6 +214,56 @@ def _body(name, body, design, frame):
     frame.vertices[key] = list(np.vstack((center+offsets, center-offsets)))
     return PodModel(key, name, body.member, center, axis, body.length_m, body.max_diameter_m,
                     body.wall_thickness_m, body.material, area, np.pi*r*r, mass, inertia)
+
+
+def _bore_area_m2(stock) -> float:
+    """Room for lead in the cross section: the bore of hollow stock, half of solid stock (lead let into
+    drilled holes or a slot). The strength lost to the holes is not modelled."""
+    w, h, t = stock.width_m, stock.height_m or stock.width_m, stock.wall_thickness_m
+    if stock.shape == "hollow_rect":
+        return max(0.0, w - 2 * t) * max(0.0, h - 2 * t)
+    if stock.shape == "hollow_circle":
+        return np.pi * max(0.0, w / 2 - t)**2
+    return 0.5 * compute_cross_section(stock.shape, w, h).area_m2
+
+
+def ballast_space(design: GliderDesignV2, point: str, points) -> tuple[float, str]:
+    """Volume (m3) available to lead at a point, and where it comes from.
+
+    A pod centred on the point offers half its internal volume; the members through the point offer
+    `BALLAST_MEMBER_LENGTH_M` (or the member's whole length if shorter) of their room for lead; a point with
+    both takes the larger. A spar-less surface has no stock and offers nothing."""
+    bodies = [(n, b) for n, b in sorted(design.bodies.items()) if b.center == point]
+    pod = sum(mat.BALLAST_POD_FILL_FRACTION * 4 / 3 * np.pi * (b.length_m / 2 - b.wall_thickness_m)
+              * (b.max_diameter_m / 2 - b.wall_thickness_m)**2 for _, b in bodies)
+    members, member = [], 0.0
+    for name, path in sorted(design.paths().items()):
+        if point not in path or name not in design.members:
+            continue
+        stock = design.stock[design.members[name].stock]
+        total = float(sum(np.linalg.norm(points[b] - points[a]) for a, b in zip(path, path[1:])))
+        room = _bore_area_m2(stock) * min(mat.BALLAST_MEMBER_LENGTH_M, total)
+        members.append(f"{name!r} ({room * 1e6:.2f} cm3)")
+        member += room
+    if pod >= member and bodies:
+        return pod, (f"half the internal volume of pod {', '.join(repr(n) for n, _ in bodies)} centred there")
+    if members:
+        return member, f"the stock of member {', '.join(members)}, up to {mat.BALLAST_MEMBER_LENGTH_M:g} m of each"
+    return 0.0, "nothing: no pod is centred there and no member with stock passes through it"
+
+
+def _check_ballast(design: GliderDesignV2, points, errors) -> None:
+    """Every point's lead must fit in the space there. All masses at a point share it."""
+    at = defaultdict(list)
+    for name, spec in sorted(design.masses.items()):
+        at[spec.at].append((name, spec.mass_kg))
+    for point, items in sorted(at.items()):
+        volume = sum(m for _, m in items) / mat.BALLAST_DENSITY_KG_M3
+        space, source = ballast_space(design, point, points)
+        if volume > space * (1 + 1e-9):
+            names = ", ".join(repr(n) for n, _ in items)
+            errors.append(f"Ballast at point {point!r} ({names}) is {volume * 1e6:.2f} cm3 of lead "
+                          f"({sum(m for _, m in items) * 1000:.1f} g) but only {space * 1e6:.2f} cm3 fits there: {source}")
 
 
 def assemble(design: GliderDesignV2, check_airfoil, errors) -> ValidationResult:
@@ -267,6 +365,7 @@ def assemble(design: GliderDesignV2, check_airfoil, errors) -> ValidationResult:
         ballasts.append(BallastModel(key, name, spec.at, spec.mass_kg, center, 0., inertia))
         elements.append(MassElement(key, spec.mass_kg, center, inertia))
         frame.vertices[key] = list(np.vstack((center + radius*np.eye(3), center - radius*np.eye(3))))
+    _check_ballast(design, points, errors)
     vertices = [tuple(map(float, v)) for group in frame.vertices.values() for v in group]
     length, span, height = map(float, np.ptp(vertices, axis=0))
     if max(span, height) > mat.MAX_SPAN_M + 1e-6 or length > mat.MAX_LENGTH_M + 1e-6:
