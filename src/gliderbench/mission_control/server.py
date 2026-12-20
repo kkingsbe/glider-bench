@@ -47,8 +47,30 @@ _CONTENT_TYPES = {
     ".svg": "image/svg+xml",
     ".png": "image/png",
     ".woff2": "font/woff2",
+    ".woff": "font/woff",
+    ".ico": "image/x-icon",
+    ".map": "application/json; charset=utf-8",
     ".json": "application/json; charset=utf-8",
 }
+
+# The UI is built from frontend/ into STATIC_DIR (never committed); without it `/` explains how.
+_NOT_BUILT_PAGE = """<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mission Control's UI is not built</title>
+<style>body{font:16px/1.5 system-ui,sans-serif;max-width:40rem;margin:4rem auto;padding:0 1rem}
+pre{background:#eee;color:#111;padding:.75rem 1rem;border-radius:6px}</style></head>
+<body><h1>Mission Control's UI is not built</h1>
+<p>The server is running and the API works, but the web interface has not been built yet.
+From the repository root (Node 24 required), run:</p>
+<pre>cd frontend
+npm ci
+npm run build</pre>
+<p>Then reload this page. Docker images already include the built UI.</p>
+</body></html>
+"""
+
+_IMMUTABLE = "public, max-age=31536000, immutable"
 
 
 def _split_host(value: str) -> str:
@@ -148,11 +170,12 @@ def _make_handler(
 
         # -- responses ------------------------------------------------------
 
-        def _send_bytes(self, body: bytes, content_type: str, status: int = 200, close: bool = False) -> None:
+        def _send_bytes(self, body: bytes, content_type: str, status: int = 200, close: bool = False,
+                        cache_control: str = "no-store") -> None:
             self.send_response(status)
             self.send_header("Content-Type", content_type)
             self.send_header("Content-Length", str(len(body)))
-            self.send_header("Cache-Control", "no-store")
+            self.send_header("Cache-Control", cache_control)
             if close:
                 self.send_header("Connection", "close")
                 self.close_connection = True
@@ -351,6 +374,9 @@ def _make_handler(
             path = parsed.path
 
             if path in ("/", "/index.html"):
+                if not (STATIC_DIR / "index.html").is_file():
+                    self._send_bytes(_NOT_BUILT_PAGE.encode("utf-8"), _CONTENT_TYPES[".html"], status=503)
+                    return
                 self._send_static("index.html")
                 return
             if path.startswith("/static/"):
@@ -447,7 +473,9 @@ def _make_handler(
                 self._error(404, "Not found")
                 return
             ctype = _CONTENT_TYPES.get(target.suffix.lower()) or mimetypes.guess_type(target.name)[0] or "application/octet-stream"
-            self._send_bytes(target.read_bytes(), ctype)
+            # Vite content-hashes everything under assets/, so those files never change.
+            hashed = root == STATIC_DIR.resolve() and target.parent.name == "assets" and target.parent.parent == root
+            self._send_bytes(target.read_bytes(), ctype, cache_control=_IMMUTABLE if hashed else "no-store")
 
         # -- SSE ------------------------------------------------------------
 
