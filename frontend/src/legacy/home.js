@@ -275,7 +275,7 @@ export function mount(el, params, ctx) {
         <div class="tool">
           <h2 id="runs-heading">All runs <span class="dim" id="run-count"></span></h2>
           <input id="filter" class="input" type="search" placeholder="Filter runs" aria-label="Filter runs" autocomplete="off">
-          <button id="compare" class="btn" type="button" disabled title="Comparing runs arrives in Phase 2">Compare</button>
+          <button id="compare" class="btn" type="button" title="Compare the ticked runs, or every scored run when none is ticked">Compare</button>
           <span id="del-box" class="del-box"></span>
           <div class="lg" role="group" aria-label="Legend">
             <span><svg width="14" height="10" aria-hidden="true"><path d="M1,8C5,1 9,1 13,8" fill="none" stroke="var(--ink)" stroke-opacity=".4"/><path d="M1,8C4,3 9,2 13,8" fill="none" stroke="var(--ink)" stroke-opacity=".4"/></svg>test-flight paths</span>
@@ -424,6 +424,12 @@ export function mount(el, params, ctx) {
     const id = cb.closest("tr").dataset.id;
     cb.checked ? S.selected.add(id) : S.selected.delete(id);
     paintSelection();
+  });
+
+  /* ---- compare the ticked runs (every scored run when none is ticked) ---- */
+  $("#compare").addEventListener("click", () => {
+    const ids = [...S.selected];
+    ctx.navigate(ids.length ? `#/compare?runs=${ids.map(encodeURIComponent).join(",")}` : "#/compare");
   });
 
   /* ---- delete the selected runs ---- */
