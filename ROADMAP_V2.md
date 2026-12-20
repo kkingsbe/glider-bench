@@ -3,7 +3,8 @@
 Agreed on 2026-12-20. [ROADMAP.md](ROADMAP.md) is kept unchanged as the history of
 Phases 1 to 5. This file covers what comes next.
 
-Nothing here is built yet. Numbers that are still to be proposed are marked as such.
+Items that are built say so, with the date. Everything else is still to do. Numbers that
+are still to be proposed are marked as such.
 
 ## Why a second roadmap
 
@@ -72,17 +73,25 @@ starter flies within about 4% of the v1 starter) raised three items.
    - The v2 starter and the box wing example put the nose at x = 0. Their flights are
      unchanged by the conversion.
 
-2. **Spar-less surfaces (open).** Every v2 surface must name a spar member that fits inside
-   the airfoil. Solid sheet balsa, plates and bare foam cores have no spar: the sheet
-   or core is the structure. Three of the four build methods below cannot be expressed
-   until a surface can carry its own load.
-   - Proposed shape: `spar` becomes optional on a surface. Without it, the surface
-     lists its stations as an ordered point path, and the assembler derives the
-     load-carrying beam (bending and torsional stiffness, and strength) from the
-     surface's own sheet or core cross-section.
-   - This is additive to the v2 format. Until it is built, nothing new in v2 should
-     assume every surface has a spar member.
-   - It is the first item of the physics step.
+2. **Spar-less surfaces (done 2026-12-20).** Every v2 surface used to name a spar member
+   that fits inside the airfoil. Solid sheet balsa, plates and bare foam cores have no
+   spar: the sheet or core is the structure. A surface can now carry its own load.
+   - A surface gives either `spar` or a `path` of point IDs, never both. With `path` it is
+     an implicit member named after the surface, and the spar size and fit checks are
+     skipped. `members` may be empty, and `reference_member` may name such a surface.
+   - A beam section is now a stack of layers (spar, `le_strip` and `te_strip`, `sheet`,
+     `shell`). Each adds to the section's axial, flap, chord and torsional stiffness, and
+     each is checked against its own material, so the sheet or a strip can fail before
+     the spar. The failure event names the governing layer.
+   - Chordwise bending is taken about the section's stiffness-weighted centroid, with the
+     ribs and covering assumed to tie the layers into one section.
+   - Consequence: peak stress on the v2 starters dropped. Before, the spar was assumed to
+     carry the whole bending moment. On the balsa starter's tail the edge strips are about
+     three times as stiff in bending as its 4 by 2 mm spar, so the spar now carries about a
+     quarter of the moment and the leading edge strip governs. The `gusty` peak went from
+     1.21 to 0.40, and no v2 starter breaks at release any more.
+   - Not modelled: local buckling of a thin sheet or shell, which is how a printed shell
+     usually fails. Listed under Hardening.
 
 3. **Launch-instant break (done 2026-12-20).** The structural check at t = 0 recorded
    the stress but never applied a break; breaks were only applied from the first
@@ -99,6 +108,8 @@ starter flies within about 4% of the v1 starter) raised three items.
      validation seeds. The v1 starter is unaffected in `gusty` (peak 0.65). Whether
      the starter's tail bond should be stronger belongs with the joint bond
      assumptions under Hardening.
+   - Superseded in part by item 2: with the surface layers sharing load, the starters no
+     longer break in `gusty`.
 
 ## Scope
 
@@ -143,17 +154,23 @@ Each surface chooses its own build method and covering, so one glider can mix th
 ### Hardening
 
 - Strength checks for foam sheets, printed shells and solid sheets, so every build
-  method can fail structurally. In v2 a sheet or shell adds bending stiffness to its
-  spar but still has no strength check of its own.
-- Torsion. The v2 beam solver already carries torsion in each member and feeds
-  aerodynamic pitching moments into it. Still missing: the torsional stiffness a skin
-  or sheeted D-box adds, which today only counts in bending.
+  method can fail structurally. Done in v2 for the three constructions that exist: the
+  balsa strips, the foamboard sheet and the printed shell are layers of the beam
+  section, share its strain and are checked against their own material. Still missing:
+  local buckling and crippling of a thin sheet, and the strength of a covering skin or
+  D-box sheeting, which has no layer yet.
+- Torsion. The v2 beam solver carries torsion in each member and feeds aerodynamic
+  pitching moments into it. The strips, sheet and shell now add torsional stiffness
+  (open layers as b t³/3, a closed shell by Bredt) and a torsional shear check. Still
+  missing: the stiffness a covering skin or sheeted D-box adds, which is not part of
+  this stage, and shear-centre offset, since the elastic axis is taken at the member
+  line.
 - Class rules enforced inside the workspace. Done in v2: `soarsim validate`, `fly`
   and `submit` read the run's class from the ledger.
 - The launch-instant break. Done (see "Raised by the v2 review").
 - Joint bond mass, compliance and strength are engineering assumptions in v2. Source
-  them, or state them as rules of the benchmark. The v2 starter's tail bond is the
-  part that fails at release in gusty wind.
+  them, or state them as rules of the benchmark. The v2 starter's tail bond used to fail
+  at release in gusty wind and no longer does since the surface layers share load.
 - v2 versions of the tooling that is v1-only today: the red-team optimizer,
   cross-validation of the new v2 lifting-line aero path, calibration, and the example
   gliders.

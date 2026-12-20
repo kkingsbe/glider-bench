@@ -448,6 +448,7 @@ def simulate_flight(
             )
             lost = _collect_cascade_detachments(design, model, failed_c.component, detached)
             if model.frame is not None:
+                events[-1]["layer"] = failed_c.layer
                 events[-1]["detached"] = lost
             detached.update(lost)
         if not any_new:

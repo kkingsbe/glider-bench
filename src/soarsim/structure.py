@@ -580,6 +580,7 @@ class ComponentLoad:
     shear_stress_pa: float
     stress_ratio: float
     failure_mode: str  # "ok" | "bending" | "shear"
+    layer: str = "spar"  # v2 only: which section layer governed
 
 
 @dataclass
@@ -712,6 +713,7 @@ def _build_surface_side_model(
     include_root_rib: bool = True,
     construction: str = "balsa_rib",
     spar_points: np.ndarray | None = None,
+    has_spar: bool = True,
 ) -> SurfaceSideModel:
     """Discretize one side of a lifting surface into exact structural elements."""
     st = surface.structure
@@ -793,7 +795,7 @@ def _build_surface_side_model(
         # 1. Spar segment (subdivided into 4 sub-segments for accurate distributed inertia)
         n_sub = 4
         spar_basis = _orthonormal_basis_from_x(span_axis, normal_up)
-        for j in range(n_sub):
+        for j in range(n_sub if has_spar else 0):
             u_mid = (j + 0.5) / n_sub
             sub_len = panel_span / n_sub
             sub_mass = spar_mat.density_kg_m3 * spar_cs.area_m2 * sub_len
@@ -996,17 +998,19 @@ def _airfoil_checker(ext_validator):
     return _check_airfoil
 
 
-def _check_surface(s, construction, _check_airfoil, errors, fractions=None):
-    """Shared construction and station checks for both input formats."""
+def _check_surface(s, construction, _check_airfoil, errors, fractions=None, has_spar=True):
+    """Shared construction and station checks for both input formats.
+
+    A v2 surface without a spar skips every check on the spar member itself."""
     c_prof = get_construction_profile(construction)
     st = s.structure
     spar_h = st.spar_height_m or st.spar_width_m
-    if st.spar_width_m < MIN_SPAR_DIM_M or spar_h < MIN_SPAR_DIM_M:
+    if has_spar and (st.spar_width_m < MIN_SPAR_DIM_M or spar_h < MIN_SPAR_DIM_M):
         errors.append(
             f"Surface {s.name!r} spar dimensions ({st.spar_width_m:.4f} x {spar_h:.4f} m) "
             f"below minimum {MIN_SPAR_DIM_M} m"
         )
-    if st.spar_wall_thickness_m is not None and st.spar_wall_thickness_m < MIN_WALL_THICKNESS_M:
+    if has_spar and st.spar_wall_thickness_m is not None and st.spar_wall_thickness_m < MIN_WALL_THICKNESS_M:
         errors.append(
             f"Surface {s.name!r} spar_wall_thickness_m={st.spar_wall_thickness_m:.4f} m "
             f"below minimum {MIN_WALL_THICKNESS_M} m"
@@ -1057,13 +1061,13 @@ def _check_surface(s, construction, _check_airfoil, errors, fractions=None):
                     f"is thinner than 5.0 mm foamboard sheet"
                 )
         avail_h = local_t - 2.0 * SKIN_CLEARANCE_M
-        if spar_h > avail_h:
+        if has_spar and spar_h > avail_h:
             errors.append(
                 f"Surface {s.name!r} section {idx}: spar_height_m={spar_h*1e3:.2f} mm "
                 f"exceeds available internal airfoil thickness {max(0.0, avail_h)*1e3:.2f} mm "
                 f"at x/c={fraction:.2f} (local t={local_t*1e3:.2f} mm, clearance={2*SKIN_CLEARANCE_M*1e3:.2f} mm)"
             )
-        if st.spar_width_m > 0.4 * sec.chord_m:
+        if has_spar and st.spar_width_m > 0.4 * sec.chord_m:
             errors.append(
                 f"Surface {s.name!r} section {idx}: spar_width_m={st.spar_width_m:.4f} m "
                 f"exceeds 40% of local chord ({sec.chord_m:.4f} m)"

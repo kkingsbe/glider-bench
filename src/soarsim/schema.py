@@ -386,9 +386,19 @@ class PanelStructure(_GraphSpec):
 
 
 class SurfaceSpec(_GraphSpec):
-    spar: ID
+    """A skin around a `spar` member, or with `path` instead, a spar-less surface that is its own
+    member: the sheet, shell or strips are then the whole structure."""
+
+    spar: ID | None = None
+    path: list[ID] | None = Field(None, min_length=2)
     stations: dict[ID, ID] = Field(min_length=2)
     structure: PanelStructure
+
+    @model_validator(mode="after")
+    def check_support(self) -> SurfaceSpec:
+        if (self.spar is None) == (self.path is None):
+            raise ValueError("A surface needs exactly one of `spar` and `path`")
+        return self
 
 
 class BodySpec(_GraphSpec):
@@ -425,33 +435,50 @@ class GliderDesignV2(_GraphSpec):
     construction: ConstructionType
     reference_member: ID
     points_m: dict[ID, tuple[float, float, float]] = Field(min_length=2)
-    stock: dict[ID, StockSpec] = Field(min_length=1)
+    stock: dict[ID, StockSpec] = Field(default_factory=dict)
     sections: dict[ID, StationSpec] = Field(min_length=1)
-    members: dict[ID, MemberSpec] = Field(min_length=1)
+    members: dict[ID, MemberSpec] = Field(default_factory=dict)
     joints: dict[ID, JointSpec]
     surfaces: dict[ID, SurfaceSpec] = Field(min_length=1)
     bodies: dict[ID, BodySpec] = Field(default_factory=dict)
     masses: dict[ID, PointMassSpec] = Field(default_factory=dict)
     launch: GraphLaunch
 
+    def paths(self) -> dict[str, list[str]]:
+        """Point path of every member, plus every spar-less surface as an implicit member."""
+        return {**{name: member.path for name, member in self.members.items()},
+                **{name: s.path for name, s in self.surfaces.items() if s.path is not None}}
+
+    def surface_path(self, name: str) -> list[str]:
+        surface = self.surfaces[name]
+        return surface.path if surface.path is not None else self.members[surface.spar].path
+
     @model_validator(mode="after")
     def check_references(self) -> GliderDesignV2:
-        if self.reference_member not in self.members:
+        paths = self.paths()
+        if not paths:
+            raise ValueError("A design needs at least one member or spar-less surface")
+        if self.reference_member not in paths:
             raise ValueError("Unknown reference_member")
         points = set()
         for name, member in self.members.items():
             if member.stock not in self.stock:
                 raise ValueError(f"Member {name!r} references unknown stock {member.stock!r}")
-            for key in member.path:
+        for name, path in paths.items():
+            for key in path:
                 if key not in self.points_m:
                     raise ValueError(f"Member {name!r} references unknown point {key!r}")
                 points.add(key)
         spars = set()
         for name, surface in self.surfaces.items():
-            if surface.spar not in self.members or surface.spar in spars:
+            if surface.path is not None:
+                if name in self.members:
+                    raise ValueError(f"Spar-less surface {name!r} shares its name with a member")
+            elif surface.spar not in self.members or surface.spar in spars:
                 raise ValueError(f"Surface {name!r} needs a known, unshared spar member")
-            spars.add(surface.spar)
-            path = self.members[surface.spar].path
+            else:
+                spars.add(surface.spar)
+            path = self.surface_path(name)
             if set(surface.stations) != set(path) or len(path) != len(surface.stations):
                 raise ValueError(f"Surface {name!r} stations must exactly cover its spar path without repeats")
             for key in surface.stations.values():
@@ -466,11 +493,11 @@ class GliderDesignV2(_GraphSpec):
                 for name in joint.seam:
                     if name not in self.surfaces:
                         raise ValueError(f"Seam {point!r} references unknown surface {name!r}")
-                    path = self.members[self.surfaces[name].spar].path
+                    path = self.surface_path(name)
                     if point not in (path[0], path[-1]):
                         raise ValueError(f"Seam {point!r} must join surface endpoints")
         for name, body in self.bodies.items():
-            if body.member not in self.members or body.center not in self.members[body.member].path:
+            if body.member not in paths or body.center not in paths[body.member]:
                 raise ValueError(f"Body {name!r} needs a center on its member")
         for name, mass in self.masses.items():
             if mass.at not in points:

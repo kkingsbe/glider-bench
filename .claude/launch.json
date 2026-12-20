@@ -109,6 +109,36 @@
       "runtimeArgs": ["--prefix", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\frontend", "run", "dev"],
       "env": {"MC_API_URL": "http://127.0.0.1:8786"},
       "port": 5173
+    },
+    {
+      "name": "mc-stage2-demo",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\.pytest_tmp_claude\\compare_demo\\runs", "--port", "8787"],
+      "env": {
+        "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\.pytest_tmp_claude\\compare_demo\\home",
+        "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\src"
+      },
+      "port": 8787
+    },
+    {
+      "name": "mc-stage2-stage1fixture",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs", "--port", "8789"],
+      "env": {
+        "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\home-stage2",
+        "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\src"
+      },
+      "port": 8789
+    },
+    {
+      "name": "mc-stage2-real",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\.pytest_tmp_claude\\real_copy\\runs", "--port", "8788"],
+      "env": {
+        "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\.pytest_tmp_claude\\real_copy\\home",
+        "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\src"
+      },
+      "port": 8788
     }
   ]
 }

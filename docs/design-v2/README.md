@@ -55,13 +55,13 @@ collection regardless of declaration order. Only `path` order is geometric.
 | --- | --- |
 | `schema_version`, `name`, `construction` | Required. Integer 2, a nonempty label and the construction class. This example covers `balsa_rib`. |
 | `frame` | Optional. Only `station` is accepted. |
-| `reference_member` | Required member ID for connectivity checks and tracking the surviving airframe. It confers no special support or stiffness. |
+| `reference_member` | Required member ID, or spar-less surface ID, for connectivity checks and tracking the surviving airframe. It confers no special support or stiffness. |
 | `points_m` | Named finite [x, y, z] positions in the station frame. A point alone contributes no material. |
 | `stock` | Named beam cross sections using the existing boom materials, shapes and wall rules. Circular width is outside diameter. The rectangular stock here is square. |
 | `sections` | Named chord, spar fraction, absolute incidence and inline [airfoil](../../src/soarsim/schema.py) definition. Require positive chord, 0.08 < spar fraction < 0.75 and incidence from −30° to +30°. |
-| `members` | Each references one stock and an ordered path of at least two point IDs. Consecutive points define straight beam segments. |
+| `members` | Each references one stock and an ordered path of at least two point IDs. Consecutive points define straight beam segments. May be empty when a spar-less surface exists. |
 | `joints` | Keyed by point ID. A `bonded` joint connects all incident segments there. A `seam`, if present, names two distinct surfaces ending there. |
-| `surfaces` | One spar member, a point-to-section `stations` map and construction details. Stations exactly cover the spar path. Each member carries at most one surface. |
+| `surfaces` | Either a `spar` member or a spar-less `path` of at least two point IDs (exactly one of the two), a point-to-section `stations` map and construction details. Stations exactly cover the spar or path. Each member carries at most one surface. A `path` surface must not share a name with a member. |
 | `bodies` | Optional. An ellipsoidal shell centres on a named point along a straight portion of its member. The long axis follows the member. This retains the current pod model. |
 | `masses` | Optional. A positive, concentrated mass at a connected point. The ballast and shell in this example share a location and have separate masses. |
 | `launch` | Existing speed and elevation fields. Apply the existing mass-dependent speed limit after assembly. |
@@ -92,6 +92,35 @@ trailing edge       = P − (1 − f) c (forward along chord)
 Interpolate leading and trailing edges between stations. Sweep and
 dihedral follow from the resulting geometry. Twist is the change in
 incidence between stations. These quantities have no second input fields.
+
+### Spar-less surfaces and section layers
+
+A solid balsa sheet, a foamboard plate or a printed shell has no spar. Give
+the surface a `path` instead of a `spar`. The surface then acts as an
+implicit member named after itself, with segments `segment:<surface>:<i>`.
+Its structure is only the layers its construction provides. Joints, seams,
+bodies, masses and `reference_member` treat it like any other member, and the
+spar checks (size, fit inside the airfoil) are skipped.
+
+Every beam section is a stack of layers, each with its own material:
+
+| Construction | Layers beside the spar |
+| --- | --- |
+| `balsa_rib` | `le_strip` and `te_strip`, centred on the leading and trailing edges. Ribs and film carry no spanwise load. |
+| `foamboard` | `sheet`, one 5 mm layer (7.5 mm for two) across the mean chord. An open section. |
+| `printed_pla` | `shell`, a closed thin-walled airfoil shell. |
+
+Each layer adds to the section's EA, flap and chord bending stiffness and
+torsion stiffness, using the mean of a segment's two end stations. All layers
+share one strain field, so each carries stress in proportion to its modulus.
+Each is checked against its own material's yield and shear strength, and the
+segment fails at its most stressed layer. Open layers resist torsion as
+b·t³/3. A closed shell uses the Bredt thin-wall formula. Chordwise bending is
+taken about the section's stiffness-weighted centroid, with ribs and covering
+assumed to tie the layers into one section. Axial force and torque act at the
+member line, so no shear-centre offset is modelled. A failure
+event names the governing layer. The stiffness a covering skin or D-box adds
+is not modelled.
 
 ### Validation and scoring boundaries
 
@@ -124,7 +153,7 @@ six rigid-motion constraints give the free frame a unique displacement.
 The reference member never acts as a support.
 
 Each incident end at a joint gets a modelled pad. Its gauge is the larger
-stock dimension. It adds 10% of the mass of one gauge length of stock and
+stock dimension, or for a spar-less beam twice the section thickness. It adds 10% of the mass of one gauge length of section and
 spring compliance equivalent to half a gauge length in each axial, shear,
 bending and torsional mode. Its failure load is 80% of the incident stock
 capacity under the same combination of loads. The material model uses
