@@ -11,7 +11,6 @@
   display: flex; align-items: center; justify-content: space-between; gap: var(--s5); flex-wrap: wrap; }
 .compact h2 { font-size: var(--fs-m); }
 .compact p { margin: 2px 0 0; max-width: 72ch; }
-.compact.idle .q { flex-basis: 100%; border-top: 1px solid var(--line); padding-top: var(--s2); }
 .compact.first { padding: var(--s4); justify-content: flex-start; align-items: flex-start; gap: var(--s4) 40px; }
 .compact.first .first-text { flex: 0 1 52ch; min-width: 0; }
 .compact.first h2 { font-size: var(--fs-l); }
@@ -22,9 +21,80 @@
 .first-sig { width: 100%; height: 108px; }
 .first-sig .a-tick.lo { transform: translateX(.5px); }
 .first-sig .a-tick.hi { transform: translateX(-.5px); }
-.first-ref { position: absolute; top: 12px; left: 0; width: calc(16px + (100% - 32px) * .5866 - 6px); text-align: right; color: var(--ink-3); font-size: var(--fs-xs); line-height: 14px; white-space: nowrap; }
-.compact.first .first-cap { max-width: none; margin: var(--s2) 0 0; color: var(--ink-3); font-size: var(--fs-xs); }
+.first-ref { position: absolute; top: 12px; left: 0; width: calc(16px + (100% - 32px) * .5866 - 6px); text-align: right; color: var(--ink-2); font-size: var(--fs-xs); line-height: 14px; white-space: nowrap; }
+.compact.first .first-cap { max-width: none; margin: var(--s2) 0 0; color: var(--ink-2); font-size: var(--fs-xs); }
 @media (max-width: 860px) { .first-fig { flex-basis: 100%; max-width: none; } }
+
+/* idle panel: the field so far. The in-flight panel's plate | column split, without the amber strip: one long-exposure plate of every flight every run has made (plain SVG, drawn by fieldPlateSVG at the plate's measured size), and the best run's standing beside it */
+.fld { margin-top: var(--s3); border: 1px solid var(--line); border-radius: var(--r); overflow: hidden; display: grid; grid-template-columns: 56% minmax(0, 1fr); height: 220px; }
+.fld-plate { position: relative; background: var(--plate); border-right: 1px solid var(--line); min-width: 0; overflow: hidden; }
+.fld-plate > svg { position: absolute; left: 0; top: 0; }
+.fld-sig { --flight-a: .4; overflow: hidden; }
+:root[data-theme="light"] .sig.fld-sig { --flight-a: .4; }
+.fld-sig .s-path.best:not(.brk) { stroke-opacity: 1; }
+.fld-sig .s-path.best.brk { stroke-opacity: 1; }
+.fld-sig .a-tick { stroke: var(--ink-3); fill: none; shape-rendering: crispEdges; }
+.fld-sig .fp-n { font: 11px var(--font-mono); fill: var(--ink-3); }
+.fld-sig .fp-u { font: 500 12px var(--font-ui); }
+.fld-sig .fp-ref { font: 12px var(--font-ui); fill: var(--ink-2); }
+.fld-sig .fp-best { font: 500 12px var(--font-mono); fill: var(--ink); }
+.fld-sig .fp-stem { stroke: var(--ink-2); stroke-width: 1; fill: none; shape-rendering: crispEdges; }
+.fld-sig .fp-tri { fill: var(--ink-2); }
+.fld-side { padding: 8px var(--s4) 8px; display: flex; flex-direction: column; min-width: 0; min-height: 0; overflow: hidden; }
+.fld-side > * { flex: none; }
+.fld-side > small { display: block; color: var(--ink-2); font-size: var(--fs-xs); }
+.fld-num { display: block; font: 500 36px/38px var(--font-mono); white-space: nowrap; }
+.fld-num .u { font-size: var(--fs-s); color: var(--ink-2); }
+.fld-num.none { font-size: var(--fs-l); line-height: 28px; }
+.fld-who { margin: 0; display: flex; align-items: baseline; gap: 6px; min-width: 0; font-size: var(--fs-s); }
+.fld-who .rid { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-s); font-weight: 500; text-decoration: none; }
+.fld-who .rid:hover { text-decoration: underline; }
+.fld-who .dim { flex: none; }
+.fld-who .fld-m { flex: 0 10 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.fld-gap { margin: 2px 0 0; color: var(--ink-2); font-size: var(--fs-s); }
+.fld-side > small, .fld .fld-facts small, .fld-who, .fld-gap { line-height: 16px; }
+.fld .fld-facts b { line-height: 20px; }
+.fld-facts { margin-top: 8px; padding-top: 6px; border-top: 1px solid var(--line); }
+.fld .fld-facts b .miss { white-space: normal; }   /* the note on a failed paths request is quiet (the unit's ink-2) and wraps in its column rather than clipping */
+.fld-act { margin-top: auto; flex: 0 1 auto; min-height: 0; padding-top: 8px; display: grid; grid-template-columns: minmax(0, 1fr) auto; grid-template-rows: auto auto; column-gap: var(--s3); align-items: center; }
+.fld-say { display: contents; }
+.fld-say h2 { grid-area: 1 / 1; }
+.fld-say p { grid-area: 2 / 1; margin: 0; }
+.fld-act > .btn { grid-area: 1 / 2 / 3 / 3; }
+.fld-act.has-q { grid-template-columns: minmax(0, 0.55fr) minmax(0, 1fr); grid-template-rows: auto; align-items: start; }
+.fld-act.has-q .fld-say { display: block; grid-area: 1 / 1; }
+.fld-q { grid-column: 1 / -1; min-height: 0; overflow: auto; margin-top: 6px; }   /* max-height is set by renderPanel: the heading plus three whole rows */
+.fld-act.has-q .fld-q { grid-area: 1 / 2; margin-top: 0; }
+.fld .q li { height: 28px; min-height: 28px; box-sizing: border-box; }
+.fld.q-on { height: auto; min-height: 260px; }
+.fld-q .q { border-top: 0; padding-top: 0; }
+@media (min-width: 1500px) {
+  .fld { grid-template-columns: 54% minmax(0, 1fr); height: 260px; }
+  .fld-side { padding: 14px var(--s5) 12px; }
+  .fld-num { font-size: 56px; line-height: 46px; margin-top: 4px; }
+  .fld-facts { margin-top: 10px; padding-top: 8px; }
+}
+@media (min-width: 1251px) and (max-width: 1499px) {
+  .fld { height: 232px; }
+  .fld.q-on { min-height: 232px; }
+  .fld-act.has-q { grid-template-columns: minmax(0, 1.1fr) minmax(0, 1fr); }
+  .fld-side { padding: 12px var(--s4) 10px; }
+  .fld-num { font-size: 44px; line-height: 42px; }
+}
+@media (max-width: 1250px) {
+  .fld, .fld.q-on { height: auto; min-height: 220px; }
+  .fld-act { padding-top: 6px; }
+  .fld-say p { grid-area: 2 / 1 / 3 / 3; }
+  .fld-act > .btn { grid-area: 1 / 2; }
+  .fld-act.has-q { grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; }
+  .fld-act.has-q .fld-q { grid-area: 2 / 1; margin-top: 6px; }
+}
+@media (max-width: 760px) {
+  .fld { display: block; height: auto; }
+  .fld-plate { height: 150px; border-right: 0; border-bottom: 1px solid var(--line); }
+  .fld-side { overflow: visible; }
+  .fld-act { margin-top: var(--s3); }
+}
 
 /* in-flight panel */
 .live { margin-top: var(--s3); border: 1px solid var(--live); border-radius: var(--r); overflow: hidden; }
@@ -38,6 +108,11 @@
 .strip .elapsed { color: var(--live-ink-2); white-space: nowrap; }
 .strip .grow { flex: 1 1 0; min-width: 8px; }
 .strip .acts { display: flex; gap: var(--s2); }
+/* when the strip is short of room the buttons and elapsed keep their size and the text before them gives way in order: the command first (hidden below 880px of strip, see the 761-980 block), then model and mode, then the run id (never under 12 characters); weights make the shrink near-sequential */
+.strip .elapsed, .strip .acts { flex: none; }
+.strip .activity { flex-shrink: 10000; }
+.strip .who { flex: 0 100 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.strip .rid { flex: 0 0.001 auto; min-width: 12ch; overflow: hidden; text-overflow: ellipsis; }
 .strip a.btn { text-decoration: none; }
 .strip .pulse { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--live-ink); animation: pulse 2s ease-in-out infinite; }
 @keyframes pulse { 50% { opacity: .35; } }
@@ -51,15 +126,25 @@
 .plate .plate-host { position: absolute; inset: 0; }
 .plate .plate-fallback { position: absolute; inset: 0; width: 100%; height: 100%; }
 .plate .plate-note { position: absolute; right: 12px; top: 10px; margin: 0; color: var(--ink-2); font-size: var(--fs-xs); }
-.side { padding: 10px var(--s4); display: flex; flex-direction: column; gap: var(--s2); min-width: 0; overflow: hidden; }
-.nums { display: grid; grid-template-columns: 1fr 1fr; gap: 10px var(--s5); }
-.nums .hl b { font-size: 28px; line-height: 32px; }
-.nums > div { border-top: 1px solid var(--line); padding-top: 6px; min-width: 0; overflow: hidden; }
+.side { padding: 8px var(--s4); display: flex; flex-direction: column; gap: var(--s2); min-width: 0; overflow: hidden; }
+/* the numbers: Best and Latest are the hero pair (one rule under them), then Turn and Test flights as two meters on one row; columns line up (Best over Turn, Latest over Test flights) */
+.nums { display: grid; grid-template-columns: 1fr 1fr; }
+.nums > div { min-width: 0; overflow: hidden; }
+.nums > div:nth-child(even) { padding-left: var(--s4); }
+.nums > .hl { padding-bottom: 10px; border-bottom: 1px solid var(--line); }
+.nums > .pg { padding-top: 10px; }
+.nums .hl b { display: block; font-size: 44px; line-height: 44px; }
+.nums .hl b .u { font-size: var(--fs-s); }
+.nums .hl b .dim { font-size: 28px; }
+.tmeter { display: block; position: relative; height: 3px; margin-top: 8px; --p: 0; }
+.tmeter[hidden] { display: none; }
+.tmeter::before { content: ""; position: absolute; left: 0; right: 0; top: 1px; height: 1px; background: var(--line-strong); }
+.tmeter::after { content: ""; position: absolute; left: 0; top: 0; height: 3px; width: calc(var(--p) * 1%); background: var(--ink); }
 .nums small { display: block; color: var(--ink-2); font-size: var(--fs-xs); }
 .nums b { font: 500 var(--fs-l)/22px var(--font-mono); white-space: nowrap; }
 .nums b span { font-size: var(--fs-xs); color: var(--ink-2); }
 .nums b i { font-style: normal; }
-.nums .hl b .mt { display: block; white-space: normal; overflow-wrap: anywhere; line-height: 16px; font-weight: 400; }
+.nums .hl b .mt { display: block; margin-top: -2px; white-space: normal; overflow-wrap: anywhere; line-height: 16px; font-weight: 400; }
 .nums .hl b .mt i { display: none; }
 .slots { display: flex; gap: 3px; margin-top: 5px; flex-wrap: wrap; }
 .slots u { width: 9px; height: 9px; border: 1px solid var(--line-strong); }
@@ -75,8 +160,8 @@
 .q li { display: flex; align-items: center; gap: 10px; min-height: 28px; }
 .q li b { font-weight: 500; width: 176px; flex: none; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .q .q-desc { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.compact.idle .q .q-desc { flex: 0 1 auto; }   /* Remove follows its run, not the far edge of the panel */
-.compact.idle .q li .btn { margin-left: 8px; }   /* 10px gap + 8px */
+.fld .q .q-desc { flex: 0 1 auto; }   /* Remove follows its run, not the far edge of the panel */
+.fld .q li .btn { margin-left: 8px; }   /* 10px gap + 8px */
 .q h2 .dim { font-weight: 400; }
 /* a queue longer than its slot scrolls: .scrolls adds 8px under the last row, .more fades the bottom edge until the end (overlay inside the scroller, so the scrollbar stays clear) */
 .q-slot.scrolls .q ul { padding-bottom: 8px; }
@@ -127,23 +212,40 @@ table.data.runs-table th { height: 40px; vertical-align: bottom; padding-bottom:
 .runs-table .err { color: var(--ink-2); display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; white-space: normal; overflow-wrap: anywhere; font-size: 11px; line-height: 14px; }   /* the red status mark already says "failed"; the message only explains the empty plot. It stays in the plot column (the number columns keep their placeholders), two lines at most, inside the 50px row */
 .runs-table td .dim { font-family: inherit; color: var(--ink-3); }   /* "—" placeholders sit below real values */
 .runs-table tr.queued .rid, .runs-table tr.queued .m2, .runs-table tr.queued td[data-k="flights"], .runs-table tr.queued td[data-k="updated"] { color: var(--ink-2); }   /* not started yet: waits quietly (the status cell and the "—" placeholders keep their own) */
+/* results first: a finished run with no score (stopped, interrupted, failed) recedes, so the scored runs are what the eye lands on. The Status and plot cells are untouched; "-" placeholders keep --ink-3; hovering the row brings the id back, it still opens a run page */
+.runs-table tr.noscore .rid { font-weight: 400; color: var(--ink-2); }
+.runs-table tr.noscore:hover .rid { color: var(--ink); }
+.runs-table tr.noscore .m2, .runs-table tr.noscore td[data-k="flights"], .runs-table tr.noscore td[data-k="turns"], .runs-table tr.noscore td[data-k="elapsed"], .runs-table tr.noscore td[data-k="updated"] { color: var(--ink-2); }
 .runs-table tr.fresh td { animation: fresh 2.4s ease-out; }
 @media (prefers-reduced-motion: reduce) { table.data.runs-table tr.fresh td { background: var(--active-row); box-shadow: inset 0 1px 0 var(--live), inset 0 -1px 0 var(--live); } }   /* no animation: hold the highlight while the row is new, then drop it with the class */
 @keyframes fresh { from { background: var(--active-row); box-shadow: inset 0 1px 0 var(--live), inset 0 -1px 0 var(--live); } to { background: transparent; box-shadow: none; } }
+/* the plot column is one landing field: every plot fills its cell from row line to row line (the cell has no vertical padding), so the plates touch and read as one band. Grid verticals, the dashed reference and the ground line run the full row; flights are translucent bone ink that builds where they overlap; the mean is the strongest line */
+.runs-table td[data-k="sig"] { vertical-align: top; }
+.runs-table td[data-k="sig"] > * { position: relative; top: .5px; }   /* the collapsed row line leaves the content box half a pixel low: put the plot on whole pixels so its lines and dashes are crisp */
 .sig { display: block; background: var(--plate); }
-.sig-empty { position: relative; width: 308px; height: 38px; }   /* a queued run: only the ground it will fly over, one dashed line where a real plot draws its axis (GROUND_Y) */
-.sig-empty::before { content: ""; position: absolute; left: 0; right: 0; top: 29px; border-top: 1px dashed var(--line-field); }
-.sig .s-axis { stroke: var(--line-strong); fill: none; }
-.sig .s-rule { fill: var(--ink-3); }
+.sig-empty { position: relative; width: 308px; height: 49px; }   /* a queued run: the empty field, its ground line dashed */
+.sig-fail { position: relative; height: 49px; background: var(--plate); display: flex; align-items: center; padding: 0 6px; box-sizing: border-box; }   /* a run that failed before its first flight: the message sits on the plate */
+.sig-fail .err { position: relative; color: var(--ink-2); }
+.sig-fail .knock { background: var(--plate); padding: 0 3px; margin: 0 -3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; }   /* the message has its own ground, so the field's lines never cross a glyph */
+.sig-fail > svg { position: absolute; left: 0; top: 0; }
+.sig .s-grid { stroke: var(--line-strong); stroke-opacity: .7; fill: none; shape-rendering: crispEdges; }
+:root[data-theme="light"] .sig .s-grid { stroke: var(--line); stroke-opacity: 1; }
+:root[data-theme="light"] .sig { --flight-a: .4; }   /* dark ink on the light plate needs less to read the same */
+.sig .s-axis { stroke: var(--line-strong); fill: none; shape-rendering: crispEdges; }
+.sig .s-axis.dashed { stroke: var(--line-field); stroke-dasharray: 3 3; }
 .sig .s-ref { stroke: var(--ink-3); stroke-dasharray: 2 3; fill: none; }
-.sig .s-path { fill: none; stroke: var(--path-old); stroke-width: 1; }
-.sig .s-path.latest { stroke: var(--ink); }
-.sig .s-path.brk { stroke: var(--break); }
+.sig .s-path { fill: none; stroke: var(--ink); stroke-opacity: var(--flight-a, .5); stroke-width: 1; stroke-linejoin: round; stroke-linecap: round; }
+.sig .s-path.latest { stroke-opacity: 1; }
+.sig .s-path.brk { stroke: var(--break); stroke-opacity: .8; }
 .sig .s-tick { stroke: var(--ink); stroke-width: 1.5; }
 .sig.wide .s-tick { stroke-width: 2; }
-.sig .s-stem { stroke: var(--ink); stroke-width: 1; fill: none; }
+.sig .s-stem { stroke: var(--ink); stroke-width: 1; fill: none; shape-rendering: crispEdges; }
 .sig .s-tick.brk { stroke: var(--break); }
 .sig .s-mark { fill: var(--ink); }
+.first-sig { background: transparent; }
+/* the live row's amber top and bottom lines are inset shadows on its cells, which the plot would cover: redraw them over it */
+.runs-table tr.live td[data-k="sig"] { position: relative; }
+.runs-table tr.live td[data-k="sig"]::after { content: ""; position: absolute; inset: 0; box-shadow: inset 0 1px 0 var(--live), inset 0 -1px 0 var(--live); pointer-events: none; }
 .empty-note { color: var(--ink-2); padding: var(--s4) var(--s2); margin: 0; }
 .foot .keyline { display: flex; flex-wrap: wrap; align-items: center; }
 .foot .sk-u { display: inline-flex; align-items: center; white-space: nowrap; }   /* one status = mark, 5px, word, then its separator; a wrap falls between units */
@@ -155,15 +257,26 @@ table.data.runs-table th { height: 40px; vertical-align: bottom; padding-bottom:
 /* wide: plate | right column (numbers, design, queue) */
 @media (min-width: 1500px) {
   .live-body { grid-template-columns: 54% minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 380px; }
-  .live-body > .side { padding: var(--s4) var(--s5) 0; gap: var(--s4); overflow: visible; }
+  .live-body > .side { padding: 18px var(--s5) 0; gap: 0; overflow: visible; }
   .live-body > .q-slot { max-height: none; padding: var(--s4) var(--s5); }
-  .nums { grid-template-columns: minmax(96px, .6fr) minmax(244px, 1.2fr) minmax(0, 1fr) minmax(0, 1fr); gap: var(--s4); }
+  .nums .hl b { font-size: 56px; line-height: 48px; }
+  .nums .hl b .mt { margin-top: -6px; }
+  .nums > div:nth-child(even) { padding-left: var(--s5); }
+  .nums .hl b .dim { font-size: 28px; }
+  .nums > .hl { padding-bottom: 20px; }
+  .nums > .pg { padding-top: 20px; }
+  .live-body > .side .des { margin-top: 14px; }
   .live-body .q li b { width: 176px; }
   .live .q-desc { flex: 0 1 auto; }
 }
+@media (min-width: 1251px) and (max-width: 1299px) { .slots { gap: 2px; } }   /* 20 slots stay on one row where the right column is narrowest */
 @media (max-width: 1250px) {
   .live-body { height: 356px; }
   .nums .hl b { font-size: 22px; line-height: 28px; }
+  .nums .hl b .dim { font-size: 22px; }
+  .nums > div:nth-child(even) { padding-left: var(--s3); }
+  .nums > .hl { padding-bottom: 6px; }
+  .nums > .pg { padding-top: 6px; }
   .side { padding: 8px var(--s4); gap: 6px; }
   .slots { gap: 2px; }
   .slots u { width: 8px; height: 8px; }
@@ -172,11 +285,23 @@ table.data.runs-table th { height: 40px; vertical-align: bottom; padding-bottom:
   .tool .lg { flex: 1 0 100%; margin: -6px 0 0; height: 24px; justify-content: flex-start; row-gap: 2px; }
   .des .ok, .des .bad { grid-column: 1 / 3; }
 }
+/* 761-980: two columns that work. The side column keeps at least 340px (the plate takes the rest), the 20 flight slots share one row as squares that grow with the column, a long design line wraps instead of cutting, and the strip lets the command go when it has no room */
+@media (min-width: 761px) and (max-width: 980px) {
+  .strip { container-type: inline-size; }
+  .live-body { grid-template-columns: minmax(0, 1fr) minmax(340px, 44%); height: 372px; }
+  .side { padding: 8px var(--s3) 8px 14px; }
+  .live-body > .q-slot { padding: 0 var(--s3) var(--s2) 14px; }
+  .slots { display: grid; grid-template-columns: repeat(20, minmax(0, 9px)); gap: 1px; }
+  .slots u { width: auto; height: auto; aspect-ratio: 1; box-sizing: border-box; }
+  .des .mono { white-space: normal; overflow-wrap: anywhere; text-wrap: balance; }
+}
+@container (max-width: 879px) { .strip .activity { display: none; } }
+@container (max-width: 879px) { .strip:has([data-act="confirm"]) .who { display: none; } }   /* armed: three buttons need the room, and a model name clipped to a fragment says nothing */
 @media (max-width: 760px) {
   .home { padding: 0 var(--s3) var(--s3); }
   .strip { height: auto; min-height: 32px; flex-wrap: wrap; padding: 6px; row-gap: 4px; }
   .strip .grow { display: none; }
-  .strip .acts { margin-left: auto; }
+  .strip .acts { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; max-width: 100%; }   /* three buttons that do not fit on the row (Stop armed, 320 px) wrap inside the strip instead of running past it */
   .live-body { grid-template-columns: 1fr; height: auto; }
   .live-body > .plate, .live-body > .side, .live-body > .q-slot { grid-column: auto; grid-row: auto; }
   .plate { height: 220px; border-right: 0; border-bottom: 1px solid var(--line); }
@@ -238,5 +363,6 @@ table.data.runs-table th.n { font-family: var(--font-ui); font-size: var(--fs-xs
   .q li b { grid-area: 1 / 1; width: auto; min-width: 0; }
   .q li .btn { grid-area: 1 / 2; }
   .q li .q-desc { grid-area: 2 / 1 / 3 / 3; line-height: 15px; }
-  .compact.idle .q li .btn { margin-left: 0; }
+  .fld .q li .btn { margin-left: 0; }
+  .fld .q li { height: 38px; }
 }
