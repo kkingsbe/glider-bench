@@ -469,6 +469,35 @@ def test_wildcard_bind_accepts_lan_hosts(env):
     assert not (env.runs / "evil").exists()
 
 
+def test_public_url_allows_tunnel_host_and_origin(env, monkeypatch):
+    monkeypatch.setenv("GLIDERBENCH_PUBLIC_URL", "https://glider-bench.concept-quest.com/")
+    env.start()
+    host = "glider-bench.concept-quest.com"
+    origin = f"https://{host}"
+    assert env.get("/api/runs", host=host)[0] == 200
+    assert env.post("/api/runs", {"endpoint": "local", "name": "tunnel"},
+                    host=host, origin=origin)[0] == 201
+    # Only the configured public scheme, host, and origin are trusted.
+    assert env.post("/api/runs", {"endpoint": "local", "name": "wrong-scheme"},
+                    host=host, origin=f"http://{host}")[0] == 403
+    assert env.post("/api/runs", {"endpoint": "local", "name": "wrong-origin"},
+                    host=host, origin="https://evil.example")[0] == 403
+    assert env.get("/api/runs", host="evil.example")[0] == 403
+    assert not (env.runs / "wrong-scheme").exists()
+    assert not (env.runs / "wrong-origin").exists()
+
+
+def test_public_url_requires_origin(monkeypatch):
+    from gliderbench.mission_control.server import _public_origins
+
+    monkeypatch.setenv("GLIDERBENCH_PUBLIC_URL", "glider-bench.concept-quest.com")
+    with pytest.raises(ValueError, match="http:// or https://"):
+        _public_origins()
+    monkeypatch.setenv("GLIDERBENCH_PUBLIC_URL", "https://glider-bench.concept-quest.com/path")
+    with pytest.raises(ValueError, match="without credentials"):
+        _public_origins()
+
+
 # ---------------------------------------------------------------------------
 # queue / scheduler
 # ---------------------------------------------------------------------------
@@ -597,7 +626,10 @@ def test_endpoints_default_local_without_file(env):
     env.start()
     st, body = env.get("/api/endpoints")
     assert st == 200
-    assert body == {"profiles": [{"name": "local", "base_url": "http://localhost:8888/v1", "default_model": None, "has_key": False}]}
+    assert body == {
+        "profiles": [{"name": "local", "base_url": "http://localhost:8888/v1", "default_model": None, "has_key": False, "cost": None}],
+        "settings": {"usd_per_kwh": None},
+    }
     assert not (env.tmp / "endpoints.json").exists()
 
 
@@ -1028,3 +1060,127 @@ def test_model_settings_route_reads_unsloth_studio(env):
 
     assert env.post("/api/endpoints/model-settings", {"endpoint": "nope"})[0] == 404
     assert env.post("/api/endpoints/model-settings", {"endpoint": "plain", "model": 3})[0] == 400
+
+
+# ---------------------------------------------------------------------------
+# delete (to the trash) / restore, and Run again
+# ---------------------------------------------------------------------------
+
+def _deletable_fixture(env):
+    make_run(env.runs, "fin", live={"status": "completed", "updated_at": time.time()})
+    make_run(env.runs, "bad", live={"status": "failed", "updated_at": time.time(), "error": "x"})
+    make_run(env.runs, "gone", live={"status": "running", "updated_at": time.time() - 100}, heartbeat_age=100)
+    make_run(env.runs, "live1", live={"status": "running", "updated_at": time.time()}, heartbeat_age=0)
+    env.post("/api/runs", {"endpoint": "local", "name": "qq"})
+
+
+def test_delete_moves_finished_and_interrupted_runs_to_trash(env):
+    env.start()
+    _deletable_fixture(env)
+    listing = {r["run_id"]: r for r in env.get("/api/runs")[1]["runs"]}
+    assert {k: v["can_delete"] for k, v in listing.items()} == {
+        "fin": True, "bad": True, "gone": True, "live1": False, "qq": False}
+
+    st, body = env.post("/api/runs/delete", {"run_ids": ["fin", "bad", "gone", "live1", "qq", "missing", "../fin", "fin"]})
+    assert st == 200
+    assert [d["run_id"] for d in body["deleted"]] == ["fin", "bad", "gone"]
+    reasons = {s["run_id"]: s["reason"] for s in body["skipped"]}
+    assert reasons["live1"].startswith("running") and reasons["qq"].startswith("queued")
+    assert reasons["missing"] == "not found" and reasons["../fin"] == "not found"
+    for d in body["deleted"]:
+        assert d["trash_id"].startswith(d["run_id"] + "__")
+        assert (env.runs / "_trash" / d["trash_id"] / "live_state.json").exists()
+        assert not (env.runs / d["run_id"]).exists()
+    assert {r["run_id"] for r in env.get("/api/runs")[1]["runs"]} == {"live1", "qq"}
+    assert env.get("/api/run/fin/state")[0] == 404
+
+
+def test_restore_puts_runs_back_unless_the_id_was_taken(env):
+    env.start()
+    _deletable_fixture(env)
+    trash = {d["run_id"]: d["trash_id"] for d in env.post("/api/runs/delete", {"run_ids": ["fin", "bad"]})[1]["deleted"]}
+    make_run(env.runs, "bad", live={"status": "completed", "updated_at": time.time()})   # a new run took the name
+    st, body = env.post("/api/runs/restore", {"trash_ids": [trash["fin"], trash["bad"], "nope__20260101-000000", "../x"]})
+    assert st == 200 and body["restored"] == ["fin"]
+    reasons = {s["trash_id"]: s["reason"] for s in body["skipped"]}
+    assert reasons[trash["bad"]] == "a run called bad exists again"
+    assert reasons["nope__20260101-000000"] == "not in the trash" and reasons["../x"] == "not in the trash"
+    assert env.status_of("fin") == "completed" and (env.runs / "_trash" / trash["bad"]).is_dir()
+    # deleting the same run twice in one second gets two trash folders
+    first = env.post("/api/runs/delete", {"run_ids": ["fin"]})[1]["deleted"][0]["trash_id"]
+    make_run(env.runs, "fin", live={"status": "stopped", "updated_at": time.time()})
+    second = env.post("/api/runs/delete", {"run_ids": ["fin"]})[1]["deleted"][0]["trash_id"]
+    assert first != second and (env.runs / "_trash" / first).is_dir() and (env.runs / "_trash" / second).is_dir()
+
+
+@pytest.mark.parametrize("body", [{}, {"run_ids": []}, {"run_ids": "fin"}, {"run_ids": [1]}, [1]])
+def test_delete_and_restore_validation_400(env, body):
+    env.start()
+    assert env.post("/api/runs/delete", body)[0] == 400
+    assert env.post("/api/runs/restore", {"trash_ids": body.get("run_ids")} if isinstance(body, dict) else body)[0] == 400
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows refuses to rename a folder with a file open in it")
+def test_delete_skips_a_run_whose_files_are_open(env, monkeypatch):
+    import gliderbench.mission_control.launcher as launcher_mod
+
+    monkeypatch.setattr(launcher_mod, "_MOVE_RETRY_S", 0.1)
+    env.start()
+    d = make_run(env.runs, "fin", live={"status": "completed", "updated_at": time.time()})
+    with open(d / "live_state.json", "rb"):
+        st, body = env.post("/api/runs/delete", {"run_ids": ["fin"]})
+    assert st == 200 and body["deleted"] == [] and body["skipped"] == [{"run_id": "fin", "reason": "in use by another program"}]
+    assert d.is_dir()
+
+
+def test_run_again_records_source_and_inherited_settings(env):
+    env.start()
+    src = make_run(env.runs, "cli_run", live={"status": "completed", "updated_at": time.time()})
+    st, body = env.post("/api/runs", {
+        "endpoint": "local", "mode": "sample_efficient", "copied_from": "cli_run",
+        "track": "thermal", "split": "val", "noisy_sensors": True, "construction_class": "balsa_rib", "python_sandbox": "jail",
+    })
+    assert st == 201 and body == {"run_ids": ["auto_sampleeff_01"]}
+    rj = json.loads((env.runs / "auto_sampleeff_01" / "run.json").read_text())
+    assert rj["copied_from"] == "cli_run"
+    p = rj["params"]
+    assert p["mode"] == "sample_efficient" and p["track"] == "thermal" and p["split"] == "val"
+    assert p["noisy_sensors"] is True and p["construction_class"] == "balsa_rib" and p["python_sandbox"] == "jail"
+
+    meta = env.get("/api/run/auto_sampleeff_01/state")[1]["meta"]
+    assert meta["copied_from"] == "cli_run" and meta["copied_from_exists"] is True and meta["can_delete"] is False
+    env.post("/api/runs/delete", {"run_ids": ["cli_run"]})
+    assert src.exists() is False
+    assert env.get("/api/run/auto_sampleeff_01/state")[1]["meta"]["copied_from_exists"] is False
+
+    # a plain New run records none of it
+    assert "copied_from" not in json.loads((env.runs / env.post("/api/runs", {"endpoint": "local"})[1]["run_ids"][0] / "run.json").read_text())
+
+
+@pytest.mark.parametrize("patch", [
+    {"copied_from": "../x"}, {"copied_from": 3}, {"track": "lunar"}, {"track": "thermal", "split": "test"},
+    {"construction_class": "steel"}, {"python_sandbox": "vm"}, {"noisy_sensors": "yes"}, {"split": 5},
+    {"mode": "sample_efficient", "budget": 0},
+])
+def test_run_again_validation_400(env, patch):
+    env.start()
+    assert env.post("/api/runs", {"endpoint": "local", **patch})[0] == 400
+    assert not env.runs.exists() or not any(env.runs.iterdir())
+
+
+def test_default_command_passes_inherited_settings(tmp_path):
+    from gliderbench.mission_control.launcher import default_command
+
+    rj = {"params": {"base_url": "http://h/v1", "model": "m", "mode": "sample_efficient", "budget": None, "max_turns": 9,
+                     "temperature": 0.5, "max_tokens": 600, "track": "storm", "split": "val", "noisy_sensors": True,
+                     "construction_class": "foamboard", "python_sandbox": "docker"}}
+    cmd = default_command(tmp_path, rj)
+    assert cmd[cmd.index("--mode") + 1] == "sample_efficient"
+    assert cmd[cmd.index("--track") + 1] == "storm" and cmd[cmd.index("--split") + 1] == "val"
+    assert "--noisy-sensors" in cmd and cmd[cmd.index("--class") + 1] == "foamboard"
+    assert cmd[cmd.index("--python-sandbox") + 1] == "docker"
+    rj["params"].update(noisy_sensors=False)
+    for k in ("track", "split", "construction_class", "python_sandbox"):
+        del rj["params"][k]
+    cmd = default_command(tmp_path, rj)
+    assert not {"--track", "--split", "--noisy-sensors", "--class", "--python-sandbox"} & set(cmd)

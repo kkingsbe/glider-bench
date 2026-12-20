@@ -1,0 +1,138 @@
+# Design v2 draft · A box wing
+
+[Open the example design.yaml](design.yaml). This is a proposed input format.
+The current [SoarSim loader](../../src/soarsim/schema.py) accepts v1. The example
+has no flight score or structural certification.
+
+The glider spans 1.20 m. The upper spar sits 180 mm above the lower one.
+At the centreline, the lower spar is 240 mm forward of the upper spar. The
+two spars converge in plan view at each tip, where a short vertical panel
+joins them. A central mast connects the upper spar to the keel.
+
+The important design choice is to **locate the spar first**. A beam, an
+airfoil section and a joint can refer to the same location. Moving that
+point changes every part that uses it. The names carry no aerodynamic
+meaning. There is no aircraft type, wing role or implicit mirror operation.
+
+## Follow the right tip
+
+1. `points_m.upper_right` fixes one position at `[0, 0.60, -0.18]`.
+2. `upper_spar` ends there and `right_post` starts there. The post runs down
+   to `lower_right`. Their material and cross section come from `stock`.
+3. `joints.upper_right` bonds the incident beam segments. Its optional
+   `seam` also requires the end chords of `upper_wing` and `right_panel`
+   to coincide.
+4. Both surfaces use the `corner` section there. The spar lies 30% of
+   90 mm behind the leading edge, so the chord runs from x = +27 mm to
+   x = −63 mm. At zero incidence those positions agree even though the
+   surfaces meet at a right angle.
+
+Changing `sections.corner.chord_m` once changes both sides of all four
+seams. To test a bare right strut, remove `right_panel` and the two
+right-hand `seam` fields. Keep `right_post` and its bonds. The structural
+loop remains, while the panel's ribs, covering and lifting area disappear.
+The exposed post still contributes mass and drag.
+
+## Proposed field contract
+
+Coordinates use the existing body axes in metres, with +x forward, +y
+right and +z down. Angles are degrees, mass is kg and speed is m/s.
+Maps use unique, case-sensitive IDs. References resolve within the named
+collection regardless of declaration order. Only `path` order is geometric.
+
+| Field | Meaning |
+| --- | --- |
+| `schema_version`, `name`, `construction` | Required. Integer 2, a nonempty label and the construction class. This example covers `balsa_rib`. |
+| `reference_member` | Required member ID for connectivity checks and tracking the surviving airframe. It confers no special support or stiffness. |
+| `points_m` | Named finite [x, y, z] positions. A point alone contributes no material. |
+| `stock` | Named beam cross sections using the existing boom materials, shapes and wall rules. Circular width is outside diameter. The rectangular stock here is square. |
+| `sections` | Named chord, spar fraction, absolute incidence and inline [airfoil](../../src/soarsim/schema.py) definition. Require positive chord, 0.08 < spar fraction < 0.75 and incidence from −30° to +30°. |
+| `members` | Each references one stock and an ordered path of at least two point IDs. Consecutive points define straight beam segments. |
+| `joints` | Keyed by point ID. A `bonded` joint connects all incident segments there. A `seam`, if present, names two distinct surfaces ending there. |
+| `surfaces` | One spar member, a point-to-section `stations` map and construction details. Stations exactly cover the spar path. Each member carries at most one surface in this draft. |
+| `bodies` | Optional. An ellipsoidal shell centres on a named point along a straight portion of its member. The long axis follows the member. This retains the current pod model. |
+| `masses` | Optional. A positive, concentrated mass at a connected point. The ballast and shell in this example share a location and have separate masses. |
+| `launch` | Existing speed and elevation fields. Apply the existing mass-dependent speed limit after assembly. |
+
+### From points to surfaces
+
+For each spar segment, project its ordered direction into the y–z plane
+and normalize it to obtain the local span direction **s**. Reject zero
+projected length on a surface. A longitudinal keel is fine as a bare member.
+At an interior station use the normalized sum of the two adjacent unit
+span directions. Reject a reversal that leaves the direction undefined.
+
+Let **x** be the forward unit vector. The upper-face direction at zero
+incidence is **n** = **s** × **x**. Both main spars run left to right so
+their upper faces point up. The two posts run in opposite directions so
+their upper faces point outboard. This ordering matters for cambered
+sections. A geometry preview should display these normals.
+
+For station position **P**, chord length *c*, spar fraction *f* and
+incidence *i*, resolve the chord as follows.
+
+```text
+forward along chord = cos(i) x + sin(i) n
+leading edge        = P + f c (forward along chord)
+trailing edge       = P − (1 − f) c (forward along chord)
+```
+
+Interpolate leading and trailing edges between stations. Sweep and
+dihedral follow from the resulting geometry. Twist is the change in
+incidence between stations. These quantities have no second input fields.
+
+### Validation and scoring boundaries
+
+- Reject duplicate YAML keys, unknown fields, unresolved references,
+  nonfinite numbers, zero-length segments and duplicate beam segments.
+  Preserve the v1 parser for unversioned files and reject unknown versions.
+- Every shared point and every bend in a member needs a joint. A straight
+  subdivision within one member, such as `trim`, stays continuous.
+  Crossing paths or coincident coordinates alone create no bond.
+- Check reachability from the reference member. Cycles are legal.
+  This fixture has 9 points, 10 segments and 2 independent cycles. With
+  either tip post removed, the remainder still connects through the mast.
+- Check both endpoints of every declared seam in 3D. A suggested tolerance
+  is 0.1 mm. This tests chord alignment. Skin offset, corner mitres and
+  adhesive geometry still need a manufacturing model.
+- Count beam mass and stiffness once, even when a surface uses that beam.
+  A balsa surface adds ribs, leading and trailing strips and covering.
+  Retain the existing strip defaults, spar clearance, rib, envelope and
+  launch checks. The evaluator must supply bond mass, stiffness and
+  strength from calibrated rules before this can be scored.
+
+The current [structural model](../../src/soarsim/structure.py) integrates
+loads toward a root. A closed frame needs a coupled structural solve to
+determine how the two paths share load. After a break, remove the failed
+connection, recompute connectivity and solve the remaining structure.
+The current [parent-based detachment logic](../../src/soarsim/sim.py)
+cannot establish which parts remain attached through the other path.
+Joined surfaces also need aerodynamic checks at the seams before treating
+any predicted range as a benchmark result.
+
+## Agent delivery requirements for v2
+
+The [current delivery guarantee](../../README.md#design-schema-and-starting-design)
+must hold before enabling v2 runs.
+
+1. Select the design version before provisioning. Generate the reference from
+   the same models used by the selected loader and validator. A v2 run must
+   describe `schema_version: 2` and use a v2 starter when one is requested.
+   Preserve the unversioned v1 reference for v1 runs.
+2. Cover every field and nested type, required and optional keys, defaults,
+   units, bounds, enums, ID namespaces and reference targets. Include rules
+   for path order, incidence, station coverage, joints, seam tolerances,
+   connectivity, materials, construction classes and launch limits. State
+   the run's construction restriction separately.
+3. Include the full reference once in the first model request for both
+   starting conditions. Write identical text to `DESIGN_SCHEMA.md`. A default
+   `read_file` must return all of it, including the middle, as the schema
+   grows. Preserve explicit line ranges and normal limits for other content.
+   No tool call or flight credit is needed to obtain the schema.
+4. Keep the box wing as a validator fixture. A blank run receives no example
+   airframe, starter file, suggested layout or evaluation data.
+5. Include the selected version and reference in the prompt fingerprint
+   used for sweep resume. Reject stale references. Test field coverage
+   against the selected models and compare the first request, workspace
+   copy and tool result with the generated text for both starting conditions,
+   including a document larger than both tool limits.

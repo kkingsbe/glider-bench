@@ -12,6 +12,13 @@ Scripts:
   python  turn 1 run_python (reads design.yaml with numpy and yaml, writes sandbox_check.txt in the
           workspace), then like submit: proves the analysis sandbox can see and write the workspace
 
+Token usage (`usage=`): "openai" (default) sends it on a final chunk with no choices when the
+request asks with `stream_options.include_usage`, "deepseek" puts it on the last choice chunk
+whether asked or not, "none" never reports it. Turn n reports 1000*n prompt tokens, of which
+500*(n-1) were cached, and 100 completion tokens (`usage_for`). `report_cost=True` adds an
+OpenRouter-style `usage.cost`; `reject_stream_options=True` answers a request that carries
+`stream_options` with HTTP 400, like a server that does not know the field.
+
 `studio=True` (or --studio) also answers the parts of Unsloth Studio's API that model configs use:
 POST /v1/load (recorded in `.loads`), saved per-model settings, chat presets, the VRAM budget,
 status and the llama-server flag catalog. Chat request bodies (minus messages) are kept in `.chats`.
@@ -64,10 +71,23 @@ print("sandbox ok:", numpy.__version__, sorted(design)[:3])
 
 class StubServer:
     def __init__(
-        self, script: str = "submit", port: int = 0, delay: float = 3.0, host: str = "127.0.0.1", studio: bool = False
+        self,
+        script: str = "submit",
+        port: int = 0,
+        delay: float = 3.0,
+        host: str = "127.0.0.1",
+        studio: bool = False,
+        usage: str = "openai",
+        report_cost: bool = False,
+        reject_stream_options: bool = False,
     ) -> None:
         if script not in SCRIPTS:
             raise ValueError(f"unknown script {script!r}")
+        if usage not in ("openai", "deepseek", "none"):
+            raise ValueError(f"unknown usage style {usage!r}")
+        self.usage = usage
+        self.report_cost = report_cost
+        self.reject_stream_options = reject_stream_options
         self.script = script
         self.delay = delay
         self.studio = studio
@@ -147,6 +167,9 @@ class StubServer:
                     self._json(404, {"error": "not found"})
                     return
                 stub.chats.append({k: v for k, v in req.items() if k not in ("messages", "tools")})
+                if stub.reject_stream_options and "stream_options" in req:
+                    self._json(400, {"error": {"message": "Unrecognized request argument supplied: stream_options"}})
+                    return
                 try:
                     stub._chat(self, req)
                 except (BrokenPipeError, ConnectionResetError, ConnectionAbortedError, OSError):
@@ -215,19 +238,33 @@ class StubServer:
             return "Design submitted.", []
         return "", [_tool_call("list_files", {"path": "."}, turn)]
 
+    def usage_for(self, turn: int) -> dict[str, Any]:
+        u: dict[str, Any] = {
+            "prompt_tokens": 1000 * turn,
+            "completion_tokens": 100,
+            "total_tokens": 1000 * turn + 100,
+            "prompt_tokens_details": {"cached_tokens": 500 * (turn - 1)},
+        }
+        if self.report_cost:
+            u["cost"] = round(0.001 * turn, 6)
+        return u
+
     def _chat(self, h: BaseHTTPRequestHandler, req: dict[str, Any]) -> None:
         stream = bool(req.get("stream"))
+        turn = sum(1 for m in req.get("messages", []) if m.get("role") == "assistant") + 1
         if self.script == "hang":
             self._shutdown.wait()
             return
 
-        def sse(delta: dict[str, Any], finish: str | None = None) -> None:
-            chunk = {
+        def sse(delta: dict[str, Any] | None, finish: str | None = None, usage: dict[str, Any] | None = None) -> None:
+            chunk: dict[str, Any] = {
                 "id": "chatcmpl-stub",
                 "object": "chat.completion.chunk",
                 "model": MODEL_ID,
-                "choices": [{"index": 0, "delta": delta, "finish_reason": finish}],
+                "choices": [] if delta is None else [{"index": 0, "delta": delta, "finish_reason": finish}],
             }
+            if usage is not None:
+                chunk["usage"] = usage
             h.wfile.write(b"data: " + json.dumps(chunk).encode("utf-8") + b"\n\n")
             h.wfile.flush()
 
@@ -246,7 +283,11 @@ class StubServer:
                     sse({"content": content[i : i + 8]})
             for i, tc in enumerate(tool_calls):
                 sse({"tool_calls": [{"index": i, **tc}]})
-            sse({}, "tool_calls" if tool_calls else "stop")
+            asked = bool((req.get("stream_options") or {}).get("include_usage"))
+            last_usage = self.usage_for(turn) if self.usage == "deepseek" else None
+            sse({}, "tool_calls" if tool_calls else "stop", last_usage)
+            if self.usage == "openai" and asked:
+                sse(None, usage=self.usage_for(turn))
             h.wfile.write(b"data: [DONE]\n\n")
             h.wfile.flush()
             return
@@ -264,6 +305,7 @@ class StubServer:
                 "object": "chat.completion",
                 "model": MODEL_ID,
                 "choices": [{"index": 0, "message": message, "finish_reason": "tool_calls" if tool_calls else "stop"}],
+                **({"usage": self.usage_for(turn)} if self.usage != "none" else {}),
             },
         )
 

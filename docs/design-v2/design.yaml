@@ -1,0 +1,88 @@
+# Draft input for discussion. The current SoarSim CLI reads v1 only.
+schema_version: 2
+name: bridged_tips
+construction: balsa_rib
+reference_member: keel
+
+# Body coordinates [x, y, z] in metres. Forward, right, down.
+# These are spar centreline points. Each corner has one position.
+points_m:
+  nose:         [ 0.30,  0.00,  0.00]
+  trim:         [ 0.23,  0.00,  0.00]
+  foot:         [-0.12,  0.00,  0.00]
+  lower_left:   [ 0.00, -0.60,  0.00]
+  lower_mid:    [ 0.12,  0.00,  0.00]
+  lower_right:  [ 0.00,  0.60,  0.00]
+  upper_left:   [ 0.00, -0.60, -0.18]
+  upper_mid:    [-0.12,  0.00, -0.18]
+  upper_right:  [ 0.00,  0.60, -0.18]
+
+# Reusable parts. The evaluator supplies material properties.
+stock:
+  spine: {material: carbon, shape: hollow_circle, width_m: 0.008, wall_thickness_m: 0.0006}
+  main:  {material: carbon, shape: hollow_circle, width_m: 0.005, wall_thickness_m: 0.0005}
+  tip:   {material: spruce, shape: solid_rect, width_m: 0.004, height_m: 0.004}
+
+# A section locates its chord relative to the spar. Positive incidence
+# raises the leading edge toward the local upper face.
+sections:
+  corner:     {chord_m: 0.090, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {naca4: "0012"}}
+  lower_root: {chord_m: 0.140, spar_x_frac: 0.30, incidence_deg: 3, airfoil: {naca4: "2412"}}
+  upper_root: {chord_m: 0.120, spar_x_frac: 0.30, incidence_deg: 1, airfoil: {naca4: "2412"}}
+
+# Each adjacent pair in a path is one straight beam segment.
+members:
+  keel:       {stock: spine, path: [nose, trim, lower_mid, foot]}
+  mast:       {stock: spine, path: [foot, upper_mid]}
+  lower_spar: {stock: main,  path: [lower_left, lower_mid, lower_right]}
+  upper_spar: {stock: main,  path: [upper_left, upper_mid, upper_right]}
+  left_post:  {stock: tip,   path: [lower_left, upper_left]}
+  right_post: {stock: tip,   path: [upper_right, lower_right]}
+
+# A bond joins all incident segments. A seam also requires the two
+# surface end chords to coincide from leading edge to trailing edge.
+joints:
+  lower_mid:   {kind: bonded}
+  foot:        {kind: bonded}
+  upper_mid:   {kind: bonded}
+  lower_left:  {kind: bonded, seam: [lower_wing, left_panel]}
+  upper_left:  {kind: bonded, seam: [upper_wing, left_panel]}
+  lower_right: {kind: bonded, seam: [lower_wing, right_panel]}
+  upper_right: {kind: bonded, seam: [upper_wing, right_panel]}
+
+# The spar path orders the stations. Each station maps a point to a section.
+surfaces:
+  lower_wing:
+    spar: lower_spar
+    stations: {lower_left: corner, lower_mid: lower_root, lower_right: corner}
+    structure: {rib_thickness_m: 0.0015, rib_spacing_m: 0.060}
+
+  upper_wing:
+    spar: upper_spar
+    stations: {upper_left: corner, upper_mid: upper_root, upper_right: corner}
+    structure: {rib_thickness_m: 0.0015, rib_spacing_m: 0.060}
+
+  left_panel:
+    spar: left_post
+    stations: {lower_left: corner, upper_left: corner}
+    structure: {rib_thickness_m: 0.0015, rib_spacing_m: 0.060}
+
+  right_panel:
+    spar: right_post
+    stations: {upper_right: corner, lower_right: corner}
+    structure: {rib_thickness_m: 0.0015, rib_spacing_m: 0.060}
+
+bodies:
+  nose_pod:
+    shape: ellipsoid_shell
+    member: keel
+    center: trim
+    length_m: 0.120
+    max_diameter_m: 0.032
+    wall_thickness_m: 0.001
+    material: balsa
+
+masses:
+  nose_ballast: {at: trim, material: lead, mass_kg: 0.012}
+
+launch: {speed_mps: 10.5, elevation_deg: 5}

@@ -112,6 +112,69 @@ def _intact_score(sc: dict[str, Any]) -> float:
     return round(total / len(seeds), 4)
 
 
+def _entry_cost(summary: dict[str, Any]) -> dict[str, Any]:
+    """A run's cost fields for the leaderboard; usd is None unless the run was priced."""
+    c = summary.get("cost") if isinstance(summary.get("cost"), dict) else None
+    if not c:
+        return {"cost_usd": None, "cost_status": None, "cost_basis": None, "tokens": None, "llm_s": None}
+    tok = c.get("tokens") or {}
+    priced = c.get("status") in ("complete", "lower_bound") and c.get("usd") is not None
+    reported = int((c.get("calls_by_usage") or {}).get("reported") or 0)
+    return {
+        "cost_usd": float(c["usd"]) if priced else None,
+        "cost_status": c.get("status"),
+        "cost_basis": c.get("basis"),
+        # None, not 0, when the server never reported usage: a count nobody gave is unknown.
+        "tokens": int(tok.get("prompt") or 0) + int(tok.get("output") or 0) if reported else None,
+        "llm_s": c.get("llm_s"),
+    }
+
+
+def _cost_fields(runs: list[dict[str, Any]]) -> dict[str, Any]:
+    """Cost summary over one model's runs. Unpriced runs are left out of the dollar figures
+    (never counted as $0); ``n_priced`` says how many runs the figures cover."""
+    priced = [r for r in runs if r.get("cost_usd") is not None]
+    with_usage = [r for r in runs if r.get("tokens") is not None]
+    timed = [r for r in runs if r.get("llm_s") is not None]
+    bases = {r.get("cost_basis") for r in priced if r.get("cost_basis")}
+    out: dict[str, Any] = {
+        "n_priced": len(priced),
+        # runs whose endpoint tracks cost at all (priced or not): "0/N priced" only means something for these
+        "n_tracked": sum(1 for r in runs if r.get("cost_status") not in (None, "untracked")),
+        "mean_usd": None,
+        "score_per_usd": None,
+        "cost_lower_bound": any(r.get("cost_status") == "lower_bound" for r in priced),
+        "cost_basis": (bases.pop() if len(bases) == 1 else "mixed") if bases else None,
+        "mean_tokens": round(sum(r["tokens"] for r in with_usage) / len(with_usage)) if with_usage else None,
+        # model time is measured here, so it is known even when the server reported no token counts
+        "mean_llm_s": (
+            round(sum(float(r["llm_s"]) for r in timed) / len(timed), 1) if timed else None
+        ),
+        "pareto": False,
+    }
+    if priced:
+        mean_usd = sum(r["cost_usd"] for r in priced) / len(priced)
+        out["mean_usd"] = round(mean_usd, 6)
+        # Score per dollar over the same priced runs, so the two figures describe one set of runs.
+        mean_score = sum((r["primary_score_m"] if r["valid"] else 0.0) for r in priced) / len(priced)
+        out["mean_score_priced"] = round(mean_score, 4)
+        out["score_per_usd"] = round(mean_score / mean_usd, 2) if mean_usd > 0 else None
+    return out
+
+
+def _mark_pareto(rows: list[dict[str, Any]]) -> None:
+    """Flag the models no other model beats on both cost (lower) and score (higher)."""
+    pts = [r for r in rows if r.get("mean_usd") is not None and r.get("mean_score_priced") is not None]
+    for r in pts:
+        r["pareto"] = not any(
+            o is not r
+            and o["mean_usd"] <= r["mean_usd"]
+            and o["mean_score_priced"] >= r["mean_score_priced"]
+            and (o["mean_usd"] < r["mean_usd"] or o["mean_score_priced"] > r["mean_score_priced"])
+            for o in pts
+        )
+
+
 def _model_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
     """One row per model within a leaderboard: mean score and run-to-run spread over its runs."""
     by_model: dict[str, list[dict[str, Any]]] = {}
@@ -130,9 +193,11 @@ def _model_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
                 "mean_improvement": round(sum(improvements) / len(improvements), 4) if improvements else None,
                 "submit_rate": round(sum(1 for r in runs if r["submission_kind"] == "explicit") / len(runs), 4),
                 "valid_rate": round(sum(1 for r in runs if r["valid"]) / len(runs), 4),
+                **_cost_fields(runs),
             }
         )
     rows.sort(key=lambda r: r["mean"] if r["mean"] is not None else -1.0, reverse=True)
+    _mark_pareto(rows)
     return rows
 
 
@@ -194,6 +259,7 @@ def generate_leaderboard_dashboard(
                 "flights_used": summary.get("flights_used"),
                 "flight_budget": summary.get("flight_budget"),
                 "elapsed_s": summary.get("elapsed_s"),
+                **_entry_cost(summary),
                 "submission_kind": kind,
                 "submission_reason": submission.get("reason"),
                 "vs_starter": sc.get("vs_starter") if isinstance(sc.get("vs_starter"), dict) else None,
@@ -281,6 +347,10 @@ _DASHBOARD_HTML = r"""<!DOCTYPE html>
   .tag.warn { border-color:rgba(245,158,11,0.5); background:rgba(245,158,11,0.14); color:#fde68a; }
   .tag.err { border-color:rgba(239,68,68,0.5); background:rgba(239,68,68,0.14); color:#fca5a5; }
   .grid2 { display:grid; grid-template-columns:1fr 1fr; gap:18px; }
+  .basis { display:inline-block; padding:1px 5px; border-radius:4px; font-size:10px; font-weight:600; letter-spacing:0.03em; border:1px solid var(--border); color:var(--muted); margin-left:6px; vertical-align:1px; }
+  .basis.api { border-color:rgba(56,189,248,0.5); color:#7dd3fc; }
+  .basis.energy { border-color:rgba(245,158,11,0.5); color:#fcd34d; }
+  .basis.mixed { border-color:rgba(167,139,250,0.5); color:#c4b5fd; }
   svg { width:100%; height:240px; display:block; }
   @media (max-width:960px) { .grid2 { grid-template-columns:1fr; } }
 </style>
@@ -304,6 +374,16 @@ _DASHBOARD_HTML = r"""<!DOCTYPE html>
   const groups = DATA.groups || [];
   const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
   const num = (v, d = 2) => (v == null || Number.isNaN(Number(v)) ? "\u2014" : Number(v).toFixed(d));
+  const usd = (v) => {
+    if (v == null || Number.isNaN(Number(v))) return "\u2014";
+    v = Number(v);
+    if (v === 0) return "$0";
+    if (v < 0.0001) return "< $0.0001";
+    return v < 0.01 ? "$" + v.toFixed(4) : v < 10 ? "$" + v.toFixed(3) : "$" + v.toFixed(2);
+  };
+  const count = (n) => (n == null ? "\u2014" : n >= 1e6 ? (n / 1e6).toFixed(1) + "M" : n >= 1e4 ? (n / 1e3).toFixed(0) + "K" : String(n));
+  const BASIS = { api: "API", energy: "Energy", mixed: "Mixed" };
+  const basisTag = (b) => (b ? `<span class="basis ${esc(b)}" title="${b === "api" ? "Priced per API token" : b === "energy" ? "Priced by electricity: model time \u00d7 watts \u00d7 $/kWh" : "Some runs priced per token, some by electricity"}">${BASIS[b] || esc(b)}</span>` : "");
   const signed = (v, d = 2) => (v == null ? "\u2014" : (Number(v) >= 0 ? "+" : "") + Number(v).toFixed(d));
   const nRuns = groups.reduce((a, g) => a + g.entries.length, 0);
   document.getElementById("sub").textContent = `${nRuns} evaluated run${nRuns === 1 ? "" : "s"} in ${groups.length} leaderboard${groups.length === 1 ? "" : "s"}`;
@@ -325,13 +405,17 @@ _DASHBOARD_HTML = r"""<!DOCTYPE html>
       <td>${num(m.mean_intact)}</td>
       <td>${(m.submit_rate * 100).toFixed(0)}%</td>
       <td>${(m.valid_rate * 100).toFixed(0)}%</td>
+      <td>${m.mean_usd == null ? "\u2014" : (m.cost_lower_bound ? "\u2265 " : "") + usd(m.mean_usd)}${basisTag(m.cost_basis)}${m.n_priced && m.n_priced < m.n_runs ? ` <small>${m.n_priced}/${m.n_runs} priced</small>` : ""}${!m.n_priced && m.n_tracked ? ` <small>0/${m.n_runs} priced</small>` : ""}</td>
+      <td>${m.score_per_usd == null ? "\u2014" : num(m.score_per_usd, m.score_per_usd >= 100 ? 0 : 1)}</td>
+      <td>${count(m.mean_tokens)}</td>
+      <td>${m.mean_llm_s == null ? "\u2014" : num(m.mean_llm_s, 0) + " s"}</td>
     </tr>`).join("");
     const few = g.models.some((m) => m.n_runs < 5);
     return `<div class="panel">
       <div class="panel-title">Models (mean over independent runs)</div>
-      <table><thead><tr><th>#</th><th class="l">Model</th><th>Runs</th><th>Mean primary (m)</th><th>Run-to-run SD</th><th>95% CI of mean</th><th>Range</th><th>Mean vs starter (m)</th><th>Mean intact (m)</th><th>Submitted</th><th>Valid</th></tr></thead>
+      <table><thead><tr><th>#</th><th class="l">Model</th><th>Runs</th><th>Mean primary (m)</th><th>Run-to-run SD</th><th>95% CI of mean</th><th>Range</th><th>Mean vs starter (m)</th><th>Mean intact (m)</th><th>Submitted</th><th>Valid</th><th title="Mean cost per run over the runs that have a known cost">Mean $ / run</th><th title="Mean primary score of the priced runs divided by their mean cost">Score (m) per $</th><th>Mean tokens / run</th><th title="Time spent waiting on the model, per run">Mean model time</th></tr></thead>
       <tbody>${rows}</tbody></table>
-    </div>${few ? `<p class="note">Some models here have fewer than 5 runs. One run does not show run-to-run variation; treat single-run ranks as provisional.</p>` : ""}`;
+    </div>${g.models.some((m) => m.mean_tokens != null) ? `<p class="note">Cost: API models are charged for the tokens they used at the endpoint's prices; local models for the seconds the model spent answering \u00d7 watts \u00d7 $/kWh. A run with unknown cost (no price set, or the server did not report usage) is left out of the dollar figures, not counted as $0; \u201cn/N priced\u201d says how many runs they cover. \u201c\u2265\u201d marks a run cut off before its usage arrived.</p>` : ""}${few ? `<p class="note">Some models here have fewer than 5 runs. One run does not show run-to-run variation; treat single-run ranks as provisional.</p>` : ""}`;
   }
 
   function runTable(g) {
@@ -355,6 +439,7 @@ _DASHBOARD_HTML = r"""<!DOCTYPE html>
         <td>${num(e.median_distance_m)}</td>
         <td>${num(e.break_rate_pct, 1)}%</td>
         <td>${fl}</td>
+        <td>${e.cost_usd == null ? (e.cost_status && e.cost_status !== "untracked" ? `<small title="${esc(e.cost_status)}">unknown</small>` : "\u2014") : (e.cost_status === "lower_bound" ? "\u2265 " : "") + usd(e.cost_usd)}${basisTag(e.cost_basis)}</td>
         <td>${eff}</td>
         <td class="l">${sub}</td>
         <td class="l">${tagsHtml}</td>
@@ -362,7 +447,7 @@ _DASHBOARD_HTML = r"""<!DOCTYPE html>
     }).join("");
     return `<div class="panel">
       <div class="panel-title">Runs</div>
-      <table><thead><tr><th>#</th><th class="l">Run</th><th class="l">Model</th><th>Primary (m)</th><th>vs starter (m, 95% CI)</th><th>Intact (m)</th><th>Median (m)</th><th>Breaks</th><th>Flights</th><th>\u0394 vs starter after 1 / 5 / 10 / 20 flights</th><th class="l">Entry</th><th class="l">Diagnostics</th></tr></thead>
+      <table><thead><tr><th>#</th><th class="l">Run</th><th class="l">Model</th><th>Primary (m)</th><th>vs starter (m, 95% CI)</th><th>Intact (m)</th><th>Median (m)</th><th>Breaks</th><th>Flights</th><th>Cost</th><th>\u0394 vs starter after 1 / 5 / 10 / 20 flights</th><th class="l">Entry</th><th class="l">Diagnostics</th></tr></thead>
       <tbody>${rows}</tbody></table>
     </div>`;
   }
@@ -390,6 +475,44 @@ _DASHBOARD_HTML = r"""<!DOCTYPE html>
     return `<svg viewBox="0 0 ${W} ${H}">${rp.join("")}</svg>`;
   }
 
+  function costChart(models) {
+    const pts = models.filter((m) => m.mean_usd != null && m.mean_usd > 0 && m.mean_score_priced != null);
+    if (!pts.length) return "";
+    const xs = pts.map((m) => Math.log10(m.mean_usd));
+    let x0 = Math.floor(Math.min(...xs)), x1 = Math.ceil(Math.max(...xs));
+    if (x1 - x0 < 1) x1 = x0 + 1;
+    let maxY = 10;
+    pts.forEach((m) => { if (m.mean_score_priced > maxY) maxY = m.mean_score_priced; });
+    const sx = (v) => pad.l + 16 + ((Math.log10(v) - x0) / (x1 - x0)) * (W - pad.l - pad.r - 32);
+    const sy = (v) => H - pad.b - (v / (maxY * 1.15)) * (H - pad.t - pad.b);
+    const out = [];
+    for (let k = 0; k <= 4; k++) {
+      const val = (k / 4) * maxY * 1.15, y = sy(val);
+      out.push(`<line x1="${pad.l}" y1="${y}" x2="${W - pad.r}" y2="${y}" stroke="#1c2739" /><text x="${pad.l - 5}" y="${y + 3}" text-anchor="end" fill="#647996" font-size="10">${val.toFixed(0)}m</text>`);
+    }
+    for (let e = x0; e <= x1; e++) {
+      const x = sx(Math.pow(10, e));
+      out.push(`<line x1="${x}" y1="${pad.t}" x2="${x}" y2="${H - pad.b}" stroke="#1c2739" /><text x="${x}" y="${H - 10}" text-anchor="middle" fill="#647996" font-size="10">${usd(Math.pow(10, e))}</text>`);
+    }
+    const front = pts.filter((m) => m.pareto).sort((a, b) => a.mean_usd - b.mean_usd);
+    if (front.length > 1) {
+      const d = front.map((m, i) => `${i ? "L" : "M"}${sx(m.mean_usd).toFixed(1)},${sy(m.mean_score_priced).toFixed(1)}`).join(" ");
+      out.push(`<path d="${d}" fill="none" stroke="#22c55e" stroke-width="1.5" stroke-dasharray="4 3" opacity="0.8" />`);
+    }
+    pts.forEach((m, i) => {
+      const x = sx(m.mean_usd), y = sy(m.mean_score_priced), c = COLORS[i % COLORS.length];
+      const tip = `<title>${esc(m.model)}: ${usd(m.mean_usd)} per run, ${num(m.mean_score_priced)} m (${m.n_priced} priced run${m.n_priced === 1 ? "" : "s"})${m.pareto ? " \u00b7 on the cost/score front" : ""}</title>`;
+      const shape = m.cost_basis === "energy"
+        ? `<rect x="${x - 5}" y="${y - 5}" width="10" height="10" fill="${c}" stroke="${m.pareto ? "#22c55e" : "none"}" stroke-width="2">${tip}</rect>`
+        : m.cost_basis === "mixed"
+          ? `<path d="M${x},${y - 6.5}L${x + 6.5},${y}L${x},${y + 6.5}L${x - 6.5},${y}Z" fill="${c}" stroke="${m.pareto ? "#22c55e" : "none"}" stroke-width="2">${tip}</path>`
+          : `<circle cx="${x}" cy="${y}" r="5.5" fill="${c}" stroke="${m.pareto ? "#22c55e" : "none"}" stroke-width="2">${tip}</circle>`;
+      out.push(shape, `<text x="${x + 9}" y="${y + 3.5}" fill="#cdd9ea" font-size="10">${esc(String(m.model).split("/").pop().slice(0, 26))}</text>`);
+    });
+    out.push(`<text x="${pad.l}" y="13" fill="#93a7c2" font-size="10">\u25cf API \u00a0 \u25a0 Energy \u00a0 \u25c6 Mixed \u00a0 green outline and dashed line: cost/score front</text>`);
+    return `<div class="panel"><div class="panel-title">Cost vs score (mean $ per run, log scale)</div><div style="padding:10px;"><svg viewBox="0 0 ${W} ${H}">${out.join("")}</svg></div></div>`;
+  }
+
   function curveChart(entries) {
     let maxX = 5, maxY = 20;
     entries.forEach((e) => (e.learning_curve || []).forEach((pt) => { if (pt.idx > maxX) maxX = pt.idx; if (pt.x > maxY) maxY = pt.x; }));
@@ -415,6 +538,7 @@ _DASHBOARD_HTML = r"""<!DOCTYPE html>
     <h2>${esc(g.label)}</h2>
     <div class="cond">${g.entries.length} run${g.entries.length === 1 ? "" : "s"}${g.legacy ? " \u00b7 saved before conditions were recorded: track, split, mode and budget are reconstructed, the rest is unknown" : ""}</div>
     ${modelTable(g)}
+    ${costChart(g.models)}
     ${runTable(g)}
     <div class="grid2">
       <div class="panel"><div class="panel-title">Per-Regime Mean Distance (m)</div><div style="padding:10px;">${regimeChart(g.entries)}</div></div>
