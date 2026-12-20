@@ -1,3 +1,5 @@
+import { dialogs } from "../dialogs/store";
+import type { SourceMeta } from "../dialogs/types";
 import api from "../legacy/api.js";
 import { hashToPath } from "../lib/routes";
 import { deleteToast, restoreToastMessage } from "../lib/runMessages";
@@ -41,18 +43,12 @@ async function deleteRuns(ids: string[]): Promise<string[]> {
   return result.deleted.map((d) => d.run_id);
 }
 
-type NewRunModule = typeof import("../legacy/newrun.js");
-let newrunMod: Promise<NewRunModule> | null = null;
-const loadNewrun = () => (newrunMod ??= import("../legacy/newrun.js"));
-
 /** Builds the legacy `ctx` and the dialog openers; created once per shell. */
 export function createShell(deps: ShellDeps) {
   /** `from`: a run's meta, to queue it again with the same settings. */
-  async function openNewRun({ from = null }: { from?: unknown } = {}) {
-    const m = await loadNewrun();
-    m.openNewRun({
-      api,
-      from,
+  function openNewRun({ from = null }: { from?: unknown } = {}) {
+    dialogs.openNewRun({
+      from: from as SourceMeta | null,
       onCreated: (ids) => {
         showToast(ids.length === 1 ? `Queued ${ids[0]}` : `Queued ${ids.length} runs`);
         if (!deps.isHome()) ctx.navigate("#/");
@@ -62,9 +58,8 @@ export function createShell(deps: ShellDeps) {
     });
   }
 
-  async function openEndpoints() {
-    const m = await loadNewrun();
-    m.openEndpointManager({ api, onChange: deps.refreshEndpointStatus });
+  function openEndpoints() {
+    dialogs.openEndpoints({ onChange: deps.refreshEndpointStatus });
   }
 
   const ctx: LegacyCtx = {
@@ -76,7 +71,7 @@ export function createShell(deps: ShellDeps) {
     theme,
     toast: showToast,
     deleteRuns,
-    runAgain: (meta) => void openNewRun({ from: meta }),
+    runAgain: (meta) => openNewRun({ from: meta }),
   };
 
   return { ctx, openNewRun, openEndpoints };

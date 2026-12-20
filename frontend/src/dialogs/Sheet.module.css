@@ -1,0 +1,140 @@
+/* The sheet every Mission Control dialog opens in, and the form controls the dialogs share. */
+dialog.sheet form,
+dialog.sheet .body {
+  display: block;
+}
+.head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--s3) var(--s4);
+  border-bottom: 1px solid var(--line);
+}
+.head h2 {
+  font-size: var(--fs-m);
+}
+.body {
+  padding: var(--s4);
+  display: grid;
+  gap: var(--s4);
+  max-height: calc(100vh - 160px);
+  overflow: auto;
+}
+.foot {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  padding: var(--s3) var(--s4);
+  border-top: 1px solid var(--line);
+}
+.foot .summary {
+  margin-right: auto;
+  color: var(--ink-2);
+}
+.sheet .grid3 {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--s3);
+}
+.sheet .grid2 {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s3);
+}
+.sheet .row {
+  display: flex;
+  gap: var(--s2);
+  align-items: center;
+}
+.sheet .row > :global(.select),
+.sheet .row > :global(.input) {
+  flex: 1;
+  min-width: 0;
+}
+.sheet label.field > span.lbl {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+.sheet .field .hint {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+}
+.sheet .fieldErr {
+  color: var(--break-text);
+  font-size: var(--fs-xs);
+}
+.sheet .bannerErr {
+  color: var(--break-text);
+  border: 1px solid var(--break);
+  border-radius: var(--r);
+  padding: var(--s2) var(--s3);
+}
+.sheet .bannerErr:empty {
+  display: none;
+}
+.sheet :global(.input)[disabled],
+.sheet :global(.select)[disabled] {
+  opacity: 0.5;
+}
+.sheet fieldset {
+  border: 0;
+  margin: 0;
+  padding: 0;
+  min-width: 0;
+}
+.sheet legend {
+  padding: 0;
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  margin-bottom: var(--s1);
+}
+.seg {
+  display: inline-flex;
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  overflow: hidden;
+  height: var(--ctl-h);
+}
+.seg label {
+  display: flex;
+  align-items: center;
+  padding: 0 var(--s3);
+  cursor: pointer;
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.seg label + label {
+  border-left: 1px solid var(--line-strong);
+}
+.seg.segTight label {
+  padding: 0 var(--s2);
+  white-space: nowrap;
+} /* Run again of a sample-efficient run: three modes in one column */
+.seg input {
+  position: absolute;
+  opacity: 0;
+  pointer-events: none;
+}
+.seg label:has(input:checked) {
+  background: var(--ink);
+  color: var(--ground);
+}
+.seg label:has(input:focus-visible) {
+  outline: 2px solid var(--focus);
+  outline-offset: -3px;
+}
+.sheet .field {
+  display: grid;
+  gap: var(--s1);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  min-width: 0;
+}
+.sheet .field > .lbl {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+.sheet .check {
+  font-size: var(--fs-s);
+  color: var(--ink);
+}
