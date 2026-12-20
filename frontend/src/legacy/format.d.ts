@@ -1,2 +1,10 @@
 export function modelName(id: string | null | undefined): string;
 export function shortUrl(u: string | null | undefined): string;
+export function modelConfigSummary(c: Record<string, unknown> | null | undefined): string;
+export function modelConfigLines(c: Record<string, unknown> | null | undefined): string[];
+export function fmtMetres(x: number | null | undefined, digits?: number): string;
+export function fmtPercent(rate: number | null | undefined): string;
+export function fmtUsd(usd: number | null | undefined): string;
+export function fmtCount(n: number | null | undefined): string;
+export function fmtDuration(s: number | null | undefined): string;
+export function fmtTokens(n: number): string;
