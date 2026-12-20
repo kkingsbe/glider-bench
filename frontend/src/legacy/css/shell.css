@@ -176,3 +176,7 @@ textarea.ms-area { display: block; width: 100%; resize: vertical; font-size: var
   dialog.sheet.ms .sheet-foot .summary + .btn { margin-left: auto; }
 }
 [hidden] { display: none !important; }
+
+/* the note a page shows when its module could not be loaded */
+.page-note { padding: var(--s6) var(--s4); }
+.page-note p { margin: var(--s2) 0 0; }

@@ -14,6 +14,8 @@ import { Toast } from "./Toast";
 // The Compare page is React all the way down and is loaded on demand, so Observable Plot and d3
 // are not part of the runs home or run detail downloads.
 const ComparePage = lazy(() => import("../compare/ComparePage"));
+// The runs home carries the signature chart (Observable Plot) and is loaded on demand too.
+const HomePage = lazy(() => import("../home/HomePage"));
 
 /**
  * Renders React children into the shell's `main#view`, which legacy pages also draw into with
@@ -51,9 +53,20 @@ function CompareRoute() {
   );
 }
 
+function HomeRoute() {
+  const { nonce } = useShell(); // `ctx.navigate` to the current hash starts the page over
+  return (
+    <ViewPortal>
+      <Suspense fallback={null}>
+        <HomePage key={nonce} />
+      </Suspense>
+    </ViewPortal>
+  );
+}
+
 function RunRoute() {
   const { "*": runId } = useParams();
-  return runId ? <LegacyPage kind="run" runId={runId} /> : <Navigate to="/" replace />;
+  return runId ? <LegacyPage runId={runId} /> : <Navigate to="/" replace />;
 }
 
 export function AppShell() {
@@ -130,7 +143,7 @@ export function AppShell() {
       <main id="view" tabIndex={-1} ref={viewRef}></main>
       <Toast />
       <Routes>
-        <Route path="/" element={<LegacyPage kind="home" />} />
+        <Route path="/" element={<HomeRoute />} />
         <Route path="/run/*" element={<RunRoute />} />
         <Route path="/compare" element={<CompareRoute />} />
         <Route path="*" element={<Navigate to="/" replace />} />

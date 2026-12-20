@@ -1,0 +1,35 @@
+/* The look of the marks the signature plots draw (see signature.ts). Geometry, widths and the colour
+   roles are set by the marks themselves; what changes with the theme, or has to be one rule for a
+   whole kind of mark, is here. */
+
+/* flights are translucent bone ink that builds where they overlap; dark ink on the light plate needs less to read the same */
+.rowPlot {
+  --flight-a: 0.5;
+}
+:global(:root[data-theme="light"]) .rowPlot {
+  --flight-a: 0.4;
+}
+.fieldPlot {
+  --flight-a: 0.4;
+}
+
+.grid {
+  stroke-opacity: 0.7;
+}
+:global(:root[data-theme="light"]) .grid {
+  stroke: var(--line);
+  stroke-opacity: 1;
+}
+.faint {
+  stroke-opacity: var(--flight-a, 0.5);
+}
+.latest {
+  stroke-opacity: 1;
+}
+.break {
+  stroke-opacity: 0.8;
+}
+.best,
+.bestBreak {
+  stroke-opacity: 1;
+}
