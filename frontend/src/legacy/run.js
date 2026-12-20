@@ -1083,7 +1083,7 @@ export function mount(el, params, ctx) {
           ["t", `${f.t.toFixed(2)} s`],
           ["x / y / z", `${f.x.toFixed(2)} / ${f.y.toFixed(2)} / ${f.z.toFixed(2)} m`],
           ["Airspeed", `${f.airspeed.toFixed(2)} m/s`],
-          ["alpha / beta", `${f.alpha_deg.toFixed(1)}° / ${f.beta_deg.toFixed(1)}°`],
+          ["alpha / beta", [f.alpha_deg, f.beta_deg].map(v => v == null ? "—" : `${v.toFixed(1)}°`).join(" / ")],
           ["Roll / pitch / yaw", `${f.roll_deg.toFixed(0)}° / ${f.pitch_deg.toFixed(0)}° / ${f.yaw_deg.toFixed(0)}°`],
           ["Load / stress", `${f.load_factor_g.toFixed(2)} g / ${(f.peak_stress_ratio * 100).toFixed(0)}%`, stress],
           // Flights logged before airframes were recorded can only be shown with the current design.

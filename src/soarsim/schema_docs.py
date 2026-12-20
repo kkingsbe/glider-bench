@@ -11,7 +11,10 @@ from functools import cache
 from typing import Any
 
 from . import materials as mat
-from .schema import DEFAULT_DESIGN_VERSION, STATION_FRAME, GliderDesign, GliderDesignV2
+from .schema import (
+    DEFAULT_DESIGN_VERSION, FOAMBOARD_PLATE_THICKNESS_M, PLATE_CAMBER_MAX, PLATE_RATIO_RANGE,
+    PLATE_THICKNESS_RANGE_M, STATION_FRAME, GliderDesign, GliderDesignV2,
+)
 
 _MODEL_ORDER = (
     "GliderDesign",
@@ -89,7 +92,7 @@ point, the pitch static margin and the yaw stability derivative.
 """
 
 
-_V2_ORDER = ("GliderDesignV2", "StockSpec", "MemberSpec", "StationSpec", "GraphAirfoil",
+_V2_ORDER = ("GliderDesignV2", "StockSpec", "MemberSpec", "StationSpec", "GraphAirfoil", "PlateAirfoil",
              "JointSpec", "SurfaceSpec", "PanelStructure", "BodySpec", "PointMassSpec", "GraphLaunch")
 
 _V2_RULES = f"""\
@@ -159,6 +162,30 @@ _V2_RULES = f"""\
   a {mat.FOAMBOARD_SHEET_THICKNESS_M:g} m sheet at maximum thickness (0.0001 m tolerance).
 - `printed_pla` uses shell walls {mat.MIN_PRINT_WALL_M:g}–{mat.MAX_PRINT_WALL_M:g} m thick, ribs at least
   {mat.CONSTRUCTION_PROFILES["printed_pla"].min_rib_thickness_m:g} m thick and spacing >= {mat.MIN_RIB_SPACING_M:g} m.
+- Each surface is built by one method: `balsa_rib`, `foamboard`, `printed_pla` or `plate`. Set it
+  with `structure.method`. When omitted the surface uses the design's `construction`, which stays
+  required and is the default. The method decides the surface's mass and layers, its construction
+  checks above, whether `covering` and `balsa_grade` apply (`balsa_rib` only) and its profile-drag
+  roughness factor. One glider may mix methods, for example a `foamboard` wing and a `balsa_rib`
+  tail on a carbon boom. When the run restricts the construction class, every surface's method must
+  equal that class.
+- A `plate` surface is a flat or circular-arc cambered sheet of one material and constant thickness,
+  as the whole surface. It needs `plate_material` (`balsa_light`, `balsa`, `balsa_hard`, `basswood`,
+  `xps` or `foamboard`) and `plate_thickness_m` ({PLATE_THICKNESS_RANGE_M[0]:g} to
+  {PLATE_THICKNESS_RANGE_M[1]:g} m, and exactly {FOAMBOARD_PLATE_THICKNESS_M:g} m for `foamboard`).
+  `plate_camber_frac` is the maximum camber over chord (default 0, at most {PLATE_CAMBER_MAX:g}).
+  Every station of a plate surface uses the airfoil `{{name: plate}}` (nothing else is allowed there,
+  and no other surface may use it), and `plate_thickness_m` over the station's `chord_m` must be
+  {PLATE_RATIO_RANGE[0]:g} to {PLATE_RATIO_RANGE[1]:g}. The `plate_*` fields are errors on any other
+  method, and a plate takes no `covering` or `balsa_grade`. A plate may be spar-less (`path`) or carry
+  a `spar` member such as a taped-on rod: the rod keeps its size checks, and the fit check is skipped
+  because it sits on the sheet.
+- Plate mass is density x thickness x planform area x (1 + 8/3 camber^2), with no ribs, strips or
+  covering. Its one `sheet` layer counts only the sheet thickness: camber adds no structural depth
+  because a thin curved sheet flattens under load. Local buckling is not modelled. Plate lift and
+  drag come from Balla and Vad (2022) for alpha 0 to 8 degrees, camber 0 to 8 %, Re 4e4 to 1.4e5 and
+  3 % thickness. Outside that the thickness drag factor, the pitching moment, the behaviour below zero
+  angle and the post-stall behaviour are assumptions. See `docs/design-v2/plate-polar.md`.
 - Length <= {mat.MAX_LENGTH_M:g} m. Span and height each <= {mat.MAX_SPAN_M:g} m. For the static 1g check
   the node nearest the CG is held fixed. At distances >= 0.15 m vertical
   deflection must be <= 50% of that distance.
@@ -170,6 +197,22 @@ _V2_RULES = f"""\
     "the main wing's mean aerodynamic chord (MAC), the neutral point, the pitch static margin\n"
     "(positive is stable) and the yaw stability derivative `Cn_beta` (positive is stable)."
 )
+
+
+def _v2_materials_text() -> str:
+    return "\n".join([
+        "", "", "## Materials and coverings", "",
+        "`stock.material` and `bodies.material` take any name in the first table. `shell_material`",
+        "takes only `pla` or `lw_pla`. Each value is a fixed nominal value, and the failure stress is",
+        "the strength named in its basis. The full sources are in `docs/design-v2/materials.md`.", "",
+        mat.stock_table_markdown(), "",
+        "A `balsa_rib` surface is covered on both sides. `structure.covering` names the covering, and",
+        "when omitted it is `film_light`. `structure.balsa_grade` (`balsa_light`, `balsa` or",
+        "`balsa_hard`, default `balsa`) sets the wood of that surface's ribs and leading and trailing",
+        "edge strips, for both mass and stiffness and strength. `covering` and a non-default",
+        "`balsa_grade` are errors on a `foamboard` or `printed_pla` design. Covering mass is twice",
+        "the areal density below times the surface area.", "",
+        mat.covering_table_markdown(), ""])
 
 
 def _type_text(node: dict[str, Any], defs: dict[str, Any]) -> str:
@@ -312,5 +355,5 @@ def schema_markdown(version: int = DEFAULT_DESIGN_VERSION) -> str:
             )
         lines.append("")
 
-    lines += [_V2_RULES if version == 2 else _SEMANTIC_RULES]
+    lines += [_V2_RULES + _v2_materials_text() if version == 2 else _SEMANTIC_RULES]
     return "\n".join(lines).rstrip() + "\n"

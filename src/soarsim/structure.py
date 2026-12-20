@@ -472,6 +472,7 @@ class SurfaceSideModel:
     total_span_m: float
     elements: list[MassElement]
     extra_ei_bend_nm2: float = 0.0
+    build_method: str | None = None  # design v2: the surface's own method, None means the design's
 
 
 @dataclass(frozen=True)
@@ -714,13 +715,22 @@ def _build_surface_side_model(
     construction: str = "balsa_rib",
     spar_points: np.ndarray | None = None,
     has_spar: bool = True,
+    lookup: Callable[[str], Any] = get_material,
+    covering_kg_m2: float = COVERING_AREAL_DENSITY_KG_M2,
+    edge_material: str = "balsa",
+    spar_name: str | None = None,
+    plate_areal_kg_m2: float | None = None,
 ) -> SurfaceSideModel:
-    """Discretize one side of a lifting surface into exact structural elements."""
+    """Discretize one side of a lifting surface into exact structural elements.
+
+    The defaults are design v1. Design v2 passes its own material `lookup`, the `covering_kg_m2` per
+    side, the wood (`edge_material`) of the ribs and leading and trailing edge strips, and the stock
+    name of the spar (`spar_name`) because `StructureSpec` only holds the six v1 names."""
     st = surface.structure
-    balsa = get_material("balsa")
-    foam_mat = get_material("foamboard")
-    shell_mat = get_material(st.shell_material)
-    spar_mat = get_material(st.spar_material)
+    balsa = lookup(edge_material)
+    foam_mat = lookup("foamboard")
+    shell_mat = lookup(st.shell_material)
+    spar_mat = lookup(spar_name or st.spar_material)
     spar_cs = compute_cross_section(
         st.spar_shape,
         st.spar_width_m,
@@ -892,8 +902,10 @@ def _build_surface_side_model(
         elif construction == "printed_pla":
             # Closed top + bottom airfoil perimeter (~2.1x planform area) * wall thickness * density
             areal_density = 2.1 * st.shell_wall_thickness_m * shell_mat.density_kg_m3
+        elif construction == "plate":
+            areal_density = float(plate_areal_kg_m2)  # density x thickness x arc-length factor, one sheet
         else:
-            areal_density = 2.0 * COVERING_AREAL_DENSITY_KG_M2
+            areal_density = 2.0 * covering_kg_m2
 
         for j in range(n_sub):
             u0 = j / n_sub
@@ -953,7 +965,7 @@ def _build_surface_side_model(
         station_chords_m=chords,
         station_twists_deg=twists,
         spar_stations=spar_stations,
-        spar_material=st.spar_material,
+        spar_material=spar_name or st.spar_material,
         spar_cs=spar_cs,
         planform_area_m2=total_area,
         total_span_m=cum_s,
@@ -998,10 +1010,20 @@ def _airfoil_checker(ext_validator):
     return _check_airfoil
 
 
-def _check_surface(s, construction, _check_airfoil, errors, fractions=None, has_spar=True):
+def _flat_plate_summary(thickness_over_chord: float) -> AirfoilGeometrySummary:
+    """Geometry of a plate station: a rectangle of constant thickness. Camber is not part of it."""
+    x = np.linspace(0.0, 1.0, 41)
+    return AirfoilGeometrySummary(
+        valid=True, errors=[], x_grid=x, y_upper=np.full_like(x, thickness_over_chord / 2),
+        y_lower=np.full_like(x, -thickness_over_chord / 2), area_frac=thickness_over_chord,
+        max_thickness_frac=thickness_over_chord)
+
+
+def _check_surface(s, construction, _check_airfoil, errors, fractions=None, has_spar=True, plate_thickness_m=None):
     """Shared construction and station checks for both input formats.
 
-    A v2 surface without a spar skips every check on the spar member itself."""
+    A v2 surface without a spar skips every check on the spar member itself. A `plate` surface
+    (`plate_thickness_m` given) has no airfoil to check and no internal space for a spar to fit."""
     c_prof = get_construction_profile(construction)
     st = s.structure
     spar_h = st.spar_height_m or st.spar_width_m
@@ -1046,6 +1068,14 @@ def _check_surface(s, construction, _check_airfoil, errors, fractions=None, has_
     # Airfoils & spar-inside-airfoil check at every station
     sec_airfoils: list[AirfoilGeometrySummary] = []
     for idx, sec in enumerate(s.sections):
+        if construction == "plate":
+            sec_airfoils.append(_flat_plate_summary(plate_thickness_m / sec.chord_m))
+            if has_spar and st.spar_width_m > 0.4 * sec.chord_m:
+                errors.append(
+                    f"Surface {s.name!r} section {idx}: spar_width_m={st.spar_width_m:.4f} m "
+                    f"exceeds 40% of local chord ({sec.chord_m:.4f} m)"
+                )
+            continue
         af_sum = _check_airfoil(sec.airfoil)
         sec_airfoils.append(af_sum)
         if not af_sum.valid:
@@ -1090,6 +1120,13 @@ def validate_design(
             errors.append(
                 f"Construction {construction!r} is not allowed in class {allowed_construction!r}"
             )
+        for name, surface in (design.surfaces.items() if isinstance(design, GliderDesignV2) else ()):
+            method = surface.structure.method
+            if method is not None and method != allowed_construction:
+                errors.append(
+                    f"Surface {name!r} uses build method {method!r}, which is not allowed in class "
+                    f"{allowed_construction!r}"
+                )
 
     # Resolve airfoil validator (use external if provided; try default soarsim.airfoils if installed)
     ext_validator = airfoil_validator

@@ -9,7 +9,7 @@ import numpy as np
 
 from . import materials as mat
 from .frame import Beam, Frame, Layer, PAD_MASS_FACTOR
-from .schema import GliderDesignV2, LiftingSurfaceSpec, SectionSpec, StructureSpec
+from .schema import AirfoilSpec, GliderDesignV2, LiftingSurfaceSpec, PlateSection, SectionSpec, StructureSpec
 from .structure import (
     BallastModel, BoomModel, MassElement, PodModel, StructuralModel, ValidationResult,
     _build_surface_side_model, _check_surface, _orthonormal_basis_from_x,
@@ -54,6 +54,11 @@ def _chords(name, path, points, sections):
     return le, te
 
 
+# The arc of a circular-arc plate is longer than its chord by 1 + 8/3 * camber^2 (parabola approximation).
+def _arc_factor(camber_frac):
+    return 1.0 + 8.0 / 3.0 * camber_frac**2
+
+
 def _layers(construction, st, pair, summaries):
     """Load-carrying layers of one segment, from the mean of its two end stations.
 
@@ -65,26 +70,34 @@ def _layers(construction, st, pair, summaries):
     front = float(np.mean([s.spar_x_frac for s in pair]))
     thickness = float(np.mean([a.max_thickness_frac for a in summaries])) * chord
     if construction == "balsa_rib":
-        balsa = mat.get_material("balsa")
+        balsa = mat.stock_material(st.balsa_grade)
         return [Layer.plate("le_strip", balsa, st.le_width_m, st.le_height_m,
                             st.le_width_m / 2 - front * chord),
                 Layer.plate("te_strip", balsa, st.te_width_m, st.te_height_m,
                             (1 - front) * chord - st.te_width_m / 2)]
     if construction == "foamboard":
         sheet = mat.FOAMBOARD_SHEET_THICKNESS_M * (1.5 if st.foam_layers == 2 else 1.0)
-        return [Layer.plate("sheet", mat.get_material("foamboard"), chord, sheet, (0.5 - front) * chord)]
-    return [Layer.shell(mat.get_material(st.shell_material), st.shell_wall_thickness_m, chord,
+        return [Layer.plate("sheet", mat.stock_material("foamboard"), chord, sheet, (0.5 - front) * chord)]
+    if construction == "plate":
+        # Camber adds no structural depth: a thin curved sheet flattens under load, so only its thickness counts.
+        return [Layer.plate("sheet", mat.stock_material(st.plate_material), chord, st.plate_thickness_m,
+                            (0.5 - front) * chord)]
+    return [Layer.shell(mat.stock_material(st.shell_material), st.shell_wall_thickness_m, chord,
                         thickness, (0.5 - front) * chord)]
 
 
 def _skin(design, frame, name, path, stock, check_airfoil, errors):
     spec = design.surfaces[name]
+    method = design.surface_method(name)
     sections = [design.sections[spec.stations[p]] for p in path]
     le, te = _chords(name, path, frame.points, sections)
+    plate = method == "plate"
     # A spar-less surface has no stock. Placeholder spar fields keep the shared builders happy;
     # `has_spar` stops them from using it.
     structure = StructureSpec(
-        **spec.structure.model_dump(), spar_material=stock.material if stock else "spruce",
+        **spec.structure.model_dump(exclude={"covering", "balsa_grade", "method", "plate_material",
+                                             "plate_thickness_m", "plate_camber_frac"}),
+        spar_material="spruce",
         spar_shape=stock.shape if stock else "solid_rect", spar_width_m=stock.width_m if stock else 0.001,
         spar_height_m=stock.height_m if stock else None,
         spar_wall_thickness_m=stock.wall_thickness_m if stock else None,
@@ -94,29 +107,39 @@ def _skin(design, frame, name, path, stock, check_airfoil, errors):
     surf = LiftingSurfaceSpec(
         name=name, parent=spec.spar or name, symmetry="single", structure=structure,
         sections=[SectionSpec(length_m=0 if i == 0 else float(np.linalg.norm(
-            frame.points[p] - frame.points[path[i-1]])), chord_m=sec.chord_m, airfoil=sec.airfoil)
+            frame.points[p] - frame.points[path[i-1]])), chord_m=sec.chord_m,
+            # A plate station has no airfoil: this stand-in is never read, `_check_surface` skips it.
+            airfoil=AirfoilSpec(naca4="0012") if plate else sec.airfoil)
                   for i, (p, sec) in enumerate(zip(path, sections))],
     )
-    summaries = _check_surface(surf, design.construction, check_airfoil, errors,
-                               [sec.spar_x_frac for sec in sections], has_spar=stock is not None)
-    if design.construction == "printed_pla" and structure.rib_spacing_m < mat.MIN_RIB_SPACING_M:
+    summaries = _check_surface(surf, method, check_airfoil, errors,
+                               [sec.spar_x_frac for sec in sections], has_spar=stock is not None,
+                               plate_thickness_m=spec.structure.plate_thickness_m if plate else None)
+    if method == "printed_pla" and structure.rib_spacing_m < mat.MIN_RIB_SPACING_M:
         errors.append(f"Surface {name!r} printed rib spacing below {mat.MIN_RIB_SPACING_M} m")
     if errors:
         raise ValueError(f"Cannot assemble surface {name!r}")
     panels, layers = [], []
+    plate_areal = (mat.stock_material(spec.structure.plate_material).density_kg_m3 * spec.structure.plate_thickness_m
+                   * _arc_factor(spec.structure.plate_camber_frac)) if plate else None
     for i, (a, b) in enumerate(zip(path, path[1:])):
         pair = sections[i:i+2]
         points = np.array([frame.points[a], frame.points[b]])
         panel = _build_surface_side_model(
             surf, "single", le[i:i+2], te[i:i+2], np.array([s.chord_m for s in pair]),
             np.array([s.incidence_deg for s in pair]), summaries[i:i+2],
-            include_root_rib=(i == 0), construction=design.construction, spar_points=points,
-            has_spar=stock is not None,
+            include_root_rib=(i == 0), construction=method, spar_points=points,
+            has_spar=stock is not None, lookup=mat.stock_material,
+            covering_kg_m2=mat.COVERINGS[spec.structure.covering or mat.DEFAULT_BALSA_COVERING].areal_density_kg_m2,
+            edge_material=spec.structure.balsa_grade, spar_name=stock.material if stock else None,
+            plate_areal_kg_m2=plate_areal,
         )
         cid = f"segment:{name if stock is None else spec.spar}:{i}"
-        layers.append(_layers(design.construction, spec.structure, pair, summaries[i:i+2]))
-        frame.airfoils[cid] = tuple(s.airfoil for s in pair)
-        panels.append(replace(panel, component_id=cid, side=str(i),
+        layers.append(_layers(method, spec.structure, pair, summaries[i:i+2]))
+        frame.airfoils[cid] = tuple(
+            PlateSection(camber_frac=spec.structure.plate_camber_frac, thickness_frac=spec.structure.plate_thickness_m / s.chord_m)
+            if plate else s.airfoil for s in pair)
+        panels.append(replace(panel, component_id=cid, side=str(i), build_method=method,
                               elements=[replace(el, component_id=cid) for el in panel.elements]))
     return panels, {p: np.array([le[i], te[i]]) for i, p in enumerate(path)}, layers
 
@@ -132,7 +155,7 @@ def _body(name, body, design, frame):
     a, r = body.length_m / 2, body.max_diameter_m / 2
     p = 1.6075
     area = 4 * np.pi * ((2 * (a*r)**p + (r*r)**p) / 3)**(1/p)
-    mass = mat.get_material(body.material).density_kg_m3 * area * body.wall_thickness_m
+    mass = mat.stock_material(body.material).density_kg_m3 * area * body.wall_thickness_m
     basis = _orthonormal_basis_from_x(axis)
     inertia = basis @ (mass / 3 * np.diag([2*r*r, a*a+r*r, a*a+r*r])) @ basis.T
     key = f"body:{name}"
@@ -172,7 +195,7 @@ def assemble(design: GliderDesignV2, check_airfoil, errors) -> ValidationResult:
         if stock is not None:
             cs = compute_cross_section(stock.shape, stock.width_m, stock.height_m or stock.width_m,
                                        stock.wall_thickness_m)
-            material = mat.get_material(stock.material)
+            material = mat.stock_material(stock.material)
         else:
             cs = material = None
         for i, (a, b) in enumerate(zip(path, path[1:])):

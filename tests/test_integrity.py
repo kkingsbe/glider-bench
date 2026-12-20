@@ -8,6 +8,7 @@ import os
 import subprocess
 import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 from typer.testing import CliRunner
@@ -16,7 +17,7 @@ from gliderbench import agent_runner as ar
 from gliderbench.config import ConfigError, condition_label, infer_conditions, resolve_run_config
 from gliderbench.sandbox import DENIAL_MARKER, docker_image_available, run_agent_python
 from gliderbench.workspace import STARTER_DESIGN_YAML, provision_workspace
-from soarsim.cli import app as soarsim_app
+from soarsim.cli import TELEMETRY_COLUMNS, _write_flight_outputs, app as soarsim_app
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -232,6 +233,88 @@ def test_disabled_python_tool_is_neither_advertised_nor_executed(tmp_path: Path)
     assert ctx.rejected_tool_calls == 1
 
 
+@pytest.mark.parametrize("version", [1, 2])
+def test_telemetry_guide_fits_one_read(tmp_path: Path, version: int) -> None:
+    ws = _workspace(tmp_path, design_version=version, noisy_sensors=True)
+    text = ar._execute_tool("read_file", {"path": "README.md"}, ws, _ctx(ws))
+    assert "[truncated" not in text
+    assert all(f"`{col}`" in text for col in TELEMETRY_COLUMNS)
+    assert "Rz(-yaw) @ Ry(-pitch) @ Rx(roll)" in text
+    assert "query_telemetry" in text and "query_telemetry" in ws.prompt_text
+    assert "blank (unknown)" in text
+
+
+@pytest.mark.parametrize("allow_python", [True, False])
+def test_telemetry_query_pages_preserve_every_row(tmp_path: Path, allow_python: bool) -> None:
+    ws = _workspace(tmp_path)
+    ctx = _ctx(ws, allow_python=allow_python)
+    assert "query_telemetry" in ar.build_system_prompt(allow_python=allow_python)
+    assert any(t["function"]["name"] == "query_telemetry" for t in ar.tool_schemas(allow_python=allow_python))
+    directory = ws.workspace_dir / "runs/r1"
+    sim = SimpleNamespace(telemetry=[{"t": i / 50, "x": i * 0.1} for i in range(251)])
+    log, _, _ = _write_flight_outputs(directory, sim, "calm")
+    header, *rows = log.read_text(encoding="utf-8").splitlines()
+    got = []
+    while True:
+        args = {"path": "runs/r1", "offset": len(got)}
+        reply = ar._execute_tool("query_telemetry", args, ws, ctx)
+        assert len(reply) <= 8000 and "truncated" not in reply
+        meta, columns, *page = reply.splitlines()
+        assert columns == header and page
+        got.extend(page)
+        if "next_offset=" not in meta:
+            break
+        assert meta.endswith(f"next_offset={len(got)}") and len(got) < len(rows)
+    assert got == rows
+    assert ctx.guard.read()["flights_used"] == 0
+
+
+def test_telemetry_query_time_stride_and_missing_vanes(tmp_path: Path) -> None:
+    ws = _workspace(tmp_path, noisy_sensors=True)
+    ctx = _ctx(ws, allow_python=False)
+    directory = ws.workspace_dir / "trial"
+    sim = SimpleNamespace(telemetry=[{"t": t} for t in (0, .02, .04, .06, .07)])
+    _write_flight_outputs(directory, sim, "calm", noisy_sensors=True)
+    args = dict(path="trial/telemetry.csv", columns=["beta_deg", "t", "alpha_deg"],
+                start_s=.02, end_s=.07, stride=2, limit=2)
+    reply = ar._execute_tool("query_telemetry", args, ws, ctx)
+    assert reply.splitlines() == ["# rows=2 total=3 next_offset=2", "t,beta_deg,alpha_deg", "0.020000,,", "0.060000,,"]
+    tail = ar._execute_tool("query_telemetry", dict(args, offset=2), ws, ctx)
+    assert tail.splitlines() == ["# rows=1 total=3", "t,beta_deg,alpha_deg", "0.070000,,"]
+    empty = ar._execute_tool("query_telemetry", dict(args, start_s=.03, end_s=.03), ws, ctx)
+    assert empty.splitlines() == ["# rows=0 total=0", "t,beta_deg,alpha_deg"]
+
+
+def test_replay_distinguishes_missing_angles_from_zero(tmp_path: Path) -> None:
+    from gliderbench.mission_control.runs import _load_flight_replay_payload
+
+    ws = _workspace(tmp_path)
+    directory = ws.workspace_dir / "trial"
+    sim = SimpleNamespace(telemetry=[{"t": 0, "alpha_deg": 0, "beta_deg": 0}])
+    ledger = json.loads(ws.ledger_path.read_text(encoding="utf-8"))
+    ledger["runs"] = [{"run_index": 1, "out_dir": "trial"}]
+    ws.ledger_path.write_text(json.dumps(ledger), encoding="utf-8")
+    for noisy, expected in [(True, None), (False, 0.0)]:
+        _write_flight_outputs(directory, sim, "calm", noisy_sensors=noisy)
+        replay = _load_flight_replay_payload(ws.workspace_dir.parent, 1)
+        frame = replay["frames"][0]
+        assert frame["alpha_deg"] == frame["beta_deg"] == expected
+
+
+def test_telemetry_query_rejects_bad_inputs_and_paths(tmp_path: Path) -> None:
+    ws = _workspace(tmp_path)
+    ctx = _ctx(ws)
+    _write_flight_outputs(ws.workspace_dir / "trial", SimpleNamespace(telemetry=[{"t": 0}]), "calm")
+    for bad in [
+        {"columns": ["wind_x"]}, {"columns": "x"}, {"stride": 0}, {"stride": True}, {"offset": -1},
+        {"limit": 0}, {"limit": 501}, {"end_s": float("nan")}, {"start_s": 2, "end_s": 1}, {"path": "design.yaml"},
+        {"path": "../_ledger/telemetry.csv"}, {"path": "missing"}, {"other": "unsupported"},
+    ]:
+        result = ar._execute_tool("query_telemetry", {"path": "trial", **bad}, ws, ctx)
+        assert result.startswith("Error"), (bad, result)
+    assert ctx.guard.read()["flights_used"] == 0
+
+
 def test_soarsim_arguments_cannot_leave_the_workspace(tmp_path: Path) -> None:
     ws = _workspace(tmp_path)
     ctx = _ctx(ws)
@@ -383,6 +466,20 @@ def test_ledger_guard_undoes_and_counts_outside_edits(tmp_path: Path) -> None:
 # Flight records and frozen submissions
 # ---------------------------------------------------------------------------
 
+def test_fly_does_not_replace_working_design_with_snapshot(tmp_path: Path) -> None:
+    ws = _workspace(tmp_path)
+    original = ws.design_path.read_bytes()
+    other = ws.workspace_dir / "other.yaml"
+    other.write_bytes(b"# alternative\n" + original)
+    result = CliRunner().invoke(
+        soarsim_app, ["fly", str(other), "--out", str(ws.workspace_dir)], env=ws.env_vars()
+    )
+    assert result.exit_code == 1 and "separate --out" in result.output
+    assert ws.design_path.read_bytes() == original
+    assert not (ws.workspace_dir / "telemetry.csv").exists()
+    assert json.loads(ws.ledger_path.read_text(encoding="utf-8"))["flights_used"] == 0
+
+
 def test_flight_record_keeps_the_airframe_that_flew(tmp_path: Path) -> None:
     from gliderbench.mission_control.runs import _load_flight_replay_payload, build_flights_part
 
@@ -398,11 +495,22 @@ def test_flight_record_keeps_the_airframe_that_flew(tmp_path: Path) -> None:
     assert entry["termination"] == "ground_contact" and entry["structural_failure"] is False
     flown = (record / "design.yaml").read_bytes()
     assert flown == ws.design_path.read_bytes()
+    snapshot = ws.workspace_dir / "runs/r1/design.yaml"
+    assert snapshot.read_bytes() == flown
+    # Read through the last row even when it falls between two stride points.
+    overview = ar._execute_tool(
+        "query_telemetry", {"path": "runs/r1", "columns": ["x", "y", "z"], "stride": 10}, ws, ctx
+    )
+    last = tuple(map(float, overview.splitlines()[-1].split(",")))
+    assert last == pytest.approx([entry[k] for k in ("t_end_s", "x_end_m", "y_end_m", "z_end_m")], abs=5.1e-5)
+    assert ctx.guard.read()["flights_used"] == 1
 
     # The agent now rewrites the design and reuses the same --out directory for another flight.
     ws.design_path.write_text(STARTER_DESIGN_YAML.replace("name: starter_glider", "name: second_glider").replace("chord_m: 0.14", "chord_m: 0.16"), encoding="utf-8")
+    assert snapshot.read_bytes() == flown
     out2 = ar._execute_tool("run_soarsim", {"command": "fly", "args": ["design.yaml", "--wind", "gusty", "--out", "runs/r1"]}, ws, ctx)
     assert "exit_code=0" in out2, out2
+    assert snapshot.read_bytes() == ws.design_path.read_bytes() != flown
 
     run_dir = tmp_path / "run"
     first = _load_flight_replay_payload(run_dir, 1)

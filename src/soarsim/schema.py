@@ -26,10 +26,20 @@ from typing import Annotated, Literal, Optional
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .materials import MIN_POD_WALL_M, MIN_WALL_THICKNESS_M
+from .materials import COVERINGS, MIN_POD_WALL_M, MIN_WALL_THICKNESS_M, STOCK_MATERIALS
 
 MaterialName = Literal["balsa", "spruce", "carbon", "foamboard", "pla", "lw_pla"]
+# Design v2 names come straight from the sourced tables in materials.py, so they cannot drift.
+StockMaterialName = Literal[tuple(STOCK_MATERIALS)]  # type: ignore[valid-type]
+CoveringName = Literal[tuple(COVERINGS)]  # type: ignore[valid-type]
+BalsaGrade = Literal["balsa_light", "balsa", "balsa_hard"]
 ConstructionType = Literal["balsa_rib", "foamboard", "printed_pla"]
+BuildMethod = Literal["balsa_rib", "foamboard", "printed_pla", "plate"]
+PlateMaterial = Literal["balsa_light", "balsa", "balsa_hard", "basswood", "xps", "foamboard"]
+PLATE_THICKNESS_RANGE_M = (0.0008, 0.012)
+PLATE_CAMBER_MAX = 0.08
+PLATE_RATIO_RANGE = (0.01, 0.10)
+FOAMBOARD_PLATE_THICKNESS_M = 0.005
 PrintedShellMaterial = Literal["pla", "lw_pla"]
 CrossSectionShape = Literal["solid_rect", "hollow_rect", "solid_circle", "hollow_circle"]
 SymmetryMode = Literal["mirrored", "single"]
@@ -323,6 +333,21 @@ class GraphAirfoil(AirfoilSpec, _GraphSpec):
     """Choose one inline airfoil source."""
 
 
+class PlateAirfoil(_GraphSpec):
+    """The section of a `plate` surface: a sheet of constant thickness. Its camber is a field of the
+    surface, and its thickness over chord follows from the sheet thickness and the station chord."""
+
+    name: Literal["plate"]
+
+
+class PlateSection(BaseModel):
+    """What the aerodynamics sees of a plate station."""
+
+    name: Literal["plate"] = "plate"
+    camber_frac: float
+    thickness_frac: float
+
+
 class GraphLaunch(LaunchSpec, _GraphSpec):
     """Hand-launch velocity and attitude."""
 
@@ -330,7 +355,7 @@ class GraphLaunch(LaunchSpec, _GraphSpec):
 class StockSpec(_GraphSpec):
     """Beam cross section. Width is the outside diameter for circular stock."""
 
-    material: MaterialName
+    material: StockMaterialName
     shape: CrossSectionShape
     width_m: float = Field(gt=0)
     height_m: float | None = Field(None, gt=0)
@@ -355,7 +380,7 @@ class StationSpec(_GraphSpec):
     chord_m: float = Field(gt=0)
     spar_x_frac: float = Field(gt=0.08, lt=0.75)
     incidence_deg: float = Field(ge=-30, le=30)
-    airfoil: GraphAirfoil
+    airfoil: GraphAirfoil | PlateAirfoil
 
 
 ID = Annotated[str, Field(min_length=1, pattern=r"^\S+$")]
@@ -383,6 +408,12 @@ class PanelStructure(_GraphSpec):
     foam_layers: int = Field(default=1, ge=1, le=2)
     shell_material: PrintedShellMaterial = "lw_pla"
     shell_wall_thickness_m: float = Field(default=0.0006, gt=0)
+    covering: CoveringName | None = None
+    balsa_grade: BalsaGrade = "balsa"
+    method: BuildMethod | None = None
+    plate_material: PlateMaterial | None = None
+    plate_thickness_m: float | None = Field(None, ge=PLATE_THICKNESS_RANGE_M[0], le=PLATE_THICKNESS_RANGE_M[1])
+    plate_camber_frac: float = Field(0.0, ge=0.0, le=PLATE_CAMBER_MAX)
 
 
 class SurfaceSpec(_GraphSpec):
@@ -408,7 +439,7 @@ class BodySpec(_GraphSpec):
     length_m: float = Field(gt=0.03, le=0.8)
     max_diameter_m: float = Field(gt=0.012, le=0.14)
     wall_thickness_m: float = Field(ge=MIN_POD_WALL_M)
-    material: MaterialName
+    material: StockMaterialName
 
     @model_validator(mode="after")
     def check_shell(self) -> BodySpec:
@@ -449,6 +480,43 @@ class GliderDesignV2(_GraphSpec):
         return {**{name: member.path for name, member in self.members.items()},
                 **{name: s.path for name, s in self.surfaces.items() if s.path is not None}}
 
+    def surface_method(self, name: str) -> str:
+        """The build method of a surface: its own `method`, else the design's `construction`."""
+        return self.surfaces[name].structure.method or self.construction
+
+    def _check_plate(self, name: str, surface: SurfaceSpec, method: str) -> None:
+        st = surface.structure
+        # A dumped design carries the default camber, so only a non-zero camber counts as given.
+        plate_fields = [f for f in ("plate_material", "plate_thickness_m", "plate_camber_frac")
+                        if getattr(st, f) not in (None, 0.0)]
+        foils = {key: self.sections[key].airfoil for key in surface.stations.values()}
+        if method != "plate":
+            if plate_fields:
+                raise ValueError(f"Surface {name!r}: {', '.join(f'`{f}`' for f in plate_fields)} apply only to a "
+                                 f"surface whose method is `plate`, not {method}")
+            for key, foil in foils.items():
+                if isinstance(foil, PlateAirfoil):
+                    raise ValueError(f"Surface {name!r}: section {key!r} uses the `plate` airfoil, which only a "
+                                     f"surface whose method is `plate` can use ({method} here)")
+            return
+        if st.covering is not None:
+            raise ValueError(f"Surface {name!r}: a `plate` surface cannot have a `covering`")
+        if st.plate_material is None or st.plate_thickness_m is None:
+            raise ValueError(f"Surface {name!r}: a `plate` surface needs `plate_material` and `plate_thickness_m`")
+        if st.plate_material == "foamboard" and abs(st.plate_thickness_m - FOAMBOARD_PLATE_THICKNESS_M) > 1e-9:
+            raise ValueError(f"Surface {name!r}: a `foamboard` plate is one {FOAMBOARD_PLATE_THICKNESS_M:g} m sheet, "
+                             f"`plate_thickness_m` must be {FOAMBOARD_PLATE_THICKNESS_M:g}, not {st.plate_thickness_m:g}")
+        lo, hi = PLATE_RATIO_RANGE
+        for key, foil in foils.items():
+            if not isinstance(foil, PlateAirfoil):
+                raise ValueError(f"Surface {name!r}: section {key!r} must use the airfoil `name: plate` on a "
+                                 f"`plate` surface")
+            ratio = st.plate_thickness_m / self.sections[key].chord_m
+            if not lo <= ratio <= hi:
+                raise ValueError(f"Surface {name!r}: station section {key!r} has thickness over chord {ratio:.4f} "
+                                 f"({st.plate_thickness_m:g} m over {self.sections[key].chord_m:g} m), outside the "
+                                 f"allowed {lo:g} to {hi:g}")
+
     def surface_path(self, name: str) -> list[str]:
         surface = self.surfaces[name]
         return surface.path if surface.path is not None else self.members[surface.spar].path
@@ -478,12 +546,17 @@ class GliderDesignV2(_GraphSpec):
                 raise ValueError(f"Surface {name!r} needs a known, unshared spar member")
             else:
                 spars.add(surface.spar)
+            st, method = surface.structure, self.surface_method(name)
+            if method != "balsa_rib" and ((st.covering is not None and method != "plate") or st.balsa_grade != "balsa"):
+                raise ValueError(f"Surface {name!r}: `covering` and `balsa_grade` apply only to a balsa_rib "
+                                 f"surface, not {method}")
             path = self.surface_path(name)
             if set(surface.stations) != set(path) or len(path) != len(surface.stations):
                 raise ValueError(f"Surface {name!r} stations must exactly cover its spar path without repeats")
             for key in surface.stations.values():
                 if key not in self.sections:
                     raise ValueError(f"Surface {name!r} references unknown section {key!r}")
+            self._check_plate(name, surface, method)
         for point, joint in self.joints.items():
             if point not in points:
                 raise ValueError(f"Joint {point!r} needs a point on a member")

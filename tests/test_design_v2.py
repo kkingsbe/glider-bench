@@ -15,7 +15,7 @@ from gliderbench.workspace import provision_workspace, starter_for
 from soarsim.aero import AeroModel
 from soarsim.cli import app
 from soarsim.frame import Beam, Frame, Layer, element_stiffness, PAD_COMPLIANCE_FACTOR
-from soarsim.materials import BALSA, FOAMBOARD, LW_PLA, SPRUCE, STRUCTURAL_MATERIALS
+from soarsim.materials import BALSA, FOAMBOARD, LW_PLA, SPRUCE, STOCK_MATERIALS, stock_material
 from soarsim.schema import (
     GliderDesign, GliderDesignV2, design_from_yaml, design_to_yaml, flip_frame_point, load_design,
 )
@@ -144,7 +144,7 @@ def test_frame_assembly_station_order_seams_and_mass_once():
         del data["joints"][p]["seam"]
     _, bare = checked(data)
     cid = "segment:right_post:0"
-    assert bare.component_masses[cid] == pytest.approx(.18 * .004**2 * SPRUCE.density_kg_m3)
+    assert bare.component_masses[cid] == pytest.approx(.18 * .004**2 * stock_material("spruce").density_kg_m3)
     assert bare.mass_kg < v.mass_kg and cid in bare.structural_model.booms
     assert sum(e.mass_kg for e in model.surface_sides["right_panel", "0"].elements[:4]) == pytest.approx(
         bare.component_masses[cid])
@@ -379,7 +379,7 @@ def test_sheet_fails_before_the_spar_and_the_event_names_it(monkeypatch):
     d = design_from_yaml(starter_for(2, "foamboard"))
     base = simulate_flight(d, validation=validate_design(d), max_time=.05)
     assert base.peak_stress_ratio < 1 and not base.structural_failure
-    monkeypatch.setitem(STRUCTURAL_MATERIALS, "foamboard", replace(FOAMBOARD, yield_strength_pa=1e5))
+    monkeypatch.setitem(STOCK_MATERIALS, "foamboard", replace(STOCK_MATERIALS["foamboard"], yield_strength_pa=1e5))
     val = validate_design(d)
     assert val.valid
     result = simulate_flight(d, validation=val, max_time=.05)
@@ -427,7 +427,7 @@ def test_sparless_surface_adds_no_spar_mass_and_skips_the_spar_checks():
     with_spar = validate_design(design_from_yaml(starter_for(2)))
     raw = sparless()
     bare = validate_design(design_from_yaml(yaml.safe_dump(raw)))
-    spar_mass = BALSA.density_kg_m3 * .003 * .0022 * .16
+    spar_mass = stock_material("balsa").density_kg_m3 * .003 * .0022 * .16
     assert with_spar.component_masses["segment:tailplane:0"] - bare.component_masses["segment:h_stab:0"] == (
         pytest.approx(spar_mass, rel=.02))
     # No spar means no spar_height check: a surface thinner than any spar still validates.

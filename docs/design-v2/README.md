@@ -66,6 +66,10 @@ collection regardless of declaration order. Only `path` order is geometric.
 | `masses` | Optional. A positive, concentrated mass at a connected point. The ballast and shell in this example share a location and have separate masses. |
 | `launch` | Existing speed and elevation fields. Apply the existing mass-dependent speed limit after assembly. |
 
+A surface's `structure` also takes `covering` (default `film_light`) and `balsa_grade`
+(`balsa_light`, `balsa` or `balsa_hard`, default `balsa`). Both apply to `balsa_rib` surfaces only
+and are errors on a `foamboard`, `printed_pla` or `plate` surface (see Build methods below).
+
 ### From points to surfaces
 
 For each spar segment, project its ordered direction into the y–z plane
@@ -109,6 +113,7 @@ Every beam section is a stack of layers, each with its own material:
 | `balsa_rib` | `le_strip` and `te_strip`, centred on the leading and trailing edges. Ribs and film carry no spanwise load. |
 | `foamboard` | `sheet`, one 5 mm layer (7.5 mm for two) across the mean chord. An open section. |
 | `printed_pla` | `shell`, a closed thin-walled airfoil shell. |
+| `plate` | `sheet`, one layer of the plate's own material and thickness across the mean chord. An open section. |
 
 Each layer adds to the section's EA, flap and chord bending stiffness and
 torsion stiffness, using the mean of a segment's two end stations. All layers
@@ -121,6 +126,50 @@ assumed to tie the layers into one section. Axial force and torque act at the
 member line, so no shear-centre offset is modelled. A failure
 event names the governing layer. The stiffness a covering skin or D-box adds
 is not modelled.
+
+### Build methods
+
+A surface is built by one of four methods: `balsa_rib`, `foamboard`, `printed_pla` or `plate`.
+`structure.method` names it. When omitted the surface uses the design's `construction`, which stays
+required and is the default method. Everything that depends on how a surface is made follows its own
+method: its mass and layers, its construction checks, the `covering` and `balsa_grade` rules (only a
+`balsa_rib` surface takes them, except that a `plate` takes neither) and the roughness factor on its
+profile drag, which is applied strip by strip. One glider can therefore mix methods, for example a
+foamboard wing and a balsa_rib tail on a carbon boom. When a run restricts the construction class,
+every surface's method must equal that class, and the error names the surface that does not.
+
+A `plate` surface is a flat or circular-arc cambered sheet of one material and constant thickness as
+the whole surface: chuck glider wings and tails, extruded polystyrene sheet, paper-faced foamboard.
+
+| Field | Meaning |
+| --- | --- |
+| `plate_material` | Required. `balsa_light`, `balsa`, `balsa_hard`, `basswood`, `xps` or `foamboard`. |
+| `plate_thickness_m` | Required, 0.0008 to 0.012 m. `foamboard` is one sheet and must be 0.005. |
+| `plate_camber_frac` | Maximum camber over chord, default 0, at most 0.08. |
+
+Every station of a plate surface uses the airfoil `{name: plate}`, and no other surface may. The
+thickness over chord at each station, `plate_thickness_m / chord_m`, must be 0.01 to 0.10. The
+`plate_*` fields are errors on any other method, and a plate takes no `covering`. A plate may be
+spar-less (`path`) or carry a `spar` member such as a taped-on carbon rod. The rod keeps its size
+checks, and its fit inside the airfoil is not checked because the rod sits on the sheet.
+
+The sheet's mass is density × thickness × planform area × (1 + 8/3 camber²), the arc-length factor of
+a circular arc. It has one `sheet` layer from the mean of a segment's two stations, built like the
+foamboard sheet. **Camber adds no structural depth**: a thin curved sheet flattens under load, so only
+the sheet thickness counts. Local buckling is not modelled. The plate's lift, drag and moment come
+from the polar in [plate-polar.md](plate-polar.md), which also records the assumptions in it and why
+no KFm stepped section is offered. Two worked examples are
+[examples/chuck_glider_v2.yaml](../../examples/chuck_glider_v2.yaml) and
+[examples/foam_plate_v2.yaml](../../examples/foam_plate_v2.yaml).
+
+### Materials and coverings
+
+Stock, bodies and printed shells name a material from one table of eleven sourced rows, and a
+`balsa_rib` surface names its covering from a table of eight. Each covering is applied on both
+sides, so its mass is twice the areal density times the surface area. `balsa_grade` sets the wood of
+that surface's ribs and leading and trailing edge strips. All values are fixed nominal values.
+[materials.md](materials.md) lists every value with its source, and the materials the roadmap
+names that have no row, with the reason.
 
 ### Validation and scoring boundaries
 
