@@ -2,3 +2,5 @@
 *.sh text eol=lf
 Dockerfile text eol=lf
 *.Dockerfile text eol=lf
+# Prettier checks frontend/ for LF endings, so keep LF there on Windows checkouts too.
+frontend/** text eol=lf
