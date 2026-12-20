@@ -84,7 +84,7 @@ export async function fetchEndpointStatus(
   }
 }
 
-/** The endpoint last chosen in the New run dialog (persisted by newrun.js). */
+/** The endpoint last chosen in the New run dialog (persisted by the New run dialog). */
 export function lastUsedEndpoint(): string | undefined {
   try {
     return (JSON.parse(localStorage.getItem("mc-newrun") || "{}") as { endpoint?: string })
