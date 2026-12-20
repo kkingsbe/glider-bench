@@ -8,7 +8,7 @@ from dataclasses import replace
 import numpy as np
 
 from . import materials as mat
-from .frame import Beam, Frame, PAD_MASS_FACTOR
+from .frame import Beam, Frame, Layer, PAD_MASS_FACTOR
 from .schema import GliderDesignV2, LiftingSurfaceSpec, SectionSpec, StructureSpec
 from .structure import (
     BallastModel, BoomModel, MassElement, PodModel, StructuralModel, ValidationResult,
@@ -54,31 +54,56 @@ def _chords(name, path, points, sections):
     return le, te
 
 
-def _skin(design, frame, name, member, stock, check_airfoil, errors):
+def _layers(construction, st, pair, summaries):
+    """Load-carrying layers of one segment, from the mean of its two end stations.
+
+    The film covering and the ribs carry no spanwise load. Camber is ignored, so every layer
+    is centred on the chord line. Chordwise offsets are from the member line, aft positive. Ribs
+    and covering are taken to tie the layers into one section for chordwise bending.
+    """
+    chord = float(np.mean([s.chord_m for s in pair]))
+    front = float(np.mean([s.spar_x_frac for s in pair]))
+    thickness = float(np.mean([a.max_thickness_frac for a in summaries])) * chord
+    if construction == "balsa_rib":
+        balsa = mat.get_material("balsa")
+        return [Layer.plate("le_strip", balsa, st.le_width_m, st.le_height_m,
+                            st.le_width_m / 2 - front * chord),
+                Layer.plate("te_strip", balsa, st.te_width_m, st.te_height_m,
+                            (1 - front) * chord - st.te_width_m / 2)]
+    if construction == "foamboard":
+        sheet = mat.FOAMBOARD_SHEET_THICKNESS_M * (1.5 if st.foam_layers == 2 else 1.0)
+        return [Layer.plate("sheet", mat.get_material("foamboard"), chord, sheet, (0.5 - front) * chord)]
+    return [Layer.shell(mat.get_material(st.shell_material), st.shell_wall_thickness_m, chord,
+                        thickness, (0.5 - front) * chord)]
+
+
+def _skin(design, frame, name, path, stock, check_airfoil, errors):
     spec = design.surfaces[name]
-    path = member.path
     sections = [design.sections[spec.stations[p]] for p in path]
     le, te = _chords(name, path, frame.points, sections)
+    # A spar-less surface has no stock. Placeholder spar fields keep the shared builders happy;
+    # `has_spar` stops them from using it.
     structure = StructureSpec(
-        **spec.structure.model_dump(), spar_material=stock.material,
-        spar_shape=stock.shape, spar_width_m=stock.width_m, spar_height_m=stock.height_m,
-        spar_wall_thickness_m=stock.wall_thickness_m,
+        **spec.structure.model_dump(), spar_material=stock.material if stock else "spruce",
+        spar_shape=stock.shape if stock else "solid_rect", spar_width_m=stock.width_m if stock else 0.001,
+        spar_height_m=stock.height_m if stock else None,
+        spar_wall_thickness_m=stock.wall_thickness_m if stock else None,
     )
     # Reuse the material integrator, with explicit station coordinates. The spar
     # is integrated here exactly once. Only uncovered members become drag booms.
     surf = LiftingSurfaceSpec(
-        name=name, parent=spec.spar, symmetry="single", structure=structure,
+        name=name, parent=spec.spar or name, symmetry="single", structure=structure,
         sections=[SectionSpec(length_m=0 if i == 0 else float(np.linalg.norm(
             frame.points[p] - frame.points[path[i-1]])), chord_m=sec.chord_m, airfoil=sec.airfoil)
                   for i, (p, sec) in enumerate(zip(path, sections))],
     )
     summaries = _check_surface(surf, design.construction, check_airfoil, errors,
-                               [sec.spar_x_frac for sec in sections])
+                               [sec.spar_x_frac for sec in sections], has_spar=stock is not None)
     if design.construction == "printed_pla" and structure.rib_spacing_m < mat.MIN_RIB_SPACING_M:
         errors.append(f"Surface {name!r} printed rib spacing below {mat.MIN_RIB_SPACING_M} m")
     if errors:
         raise ValueError(f"Cannot assemble surface {name!r}")
-    panels = []
+    panels, layers = [], []
     for i, (a, b) in enumerate(zip(path, path[1:])):
         pair = sections[i:i+2]
         points = np.array([frame.points[a], frame.points[b]])
@@ -86,16 +111,18 @@ def _skin(design, frame, name, member, stock, check_airfoil, errors):
             surf, "single", le[i:i+2], te[i:i+2], np.array([s.chord_m for s in pair]),
             np.array([s.incidence_deg for s in pair]), summaries[i:i+2],
             include_root_rib=(i == 0), construction=design.construction, spar_points=points,
+            has_spar=stock is not None,
         )
-        cid = f"segment:{spec.spar}:{i}"
+        cid = f"segment:{name if stock is None else spec.spar}:{i}"
+        layers.append(_layers(design.construction, spec.structure, pair, summaries[i:i+2]))
         frame.airfoils[cid] = tuple(s.airfoil for s in pair)
         panels.append(replace(panel, component_id=cid, side=str(i),
                               elements=[replace(el, component_id=cid) for el in panel.elements]))
-    return panels, {p: np.array([le[i], te[i]]) for i, p in enumerate(path)}
+    return panels, {p: np.array([le[i], te[i]]) for i, p in enumerate(path)}, layers
 
 
 def _body(name, body, design, frame):
-    path = design.members[body.member].path
+    path = design.paths()[body.member]
     k = path.index(body.center)
     axes, _ = _directions(path, frame.points)
     if 0 < k < len(path)-1 and np.linalg.norm(axes[k-1] - axes[k]) > 1e-7:
@@ -121,15 +148,16 @@ def _body(name, body, design, frame):
 def assemble(design: GliderDesignV2, check_airfoil, errors) -> ValidationResult:
     points = {name: np.array(xyz, dtype=float) for name, xyz in design.points_m.items()}
     frame = Frame(design.reference_member, points, set(design.joints))
-    skin = {s.spar: name for name, s in design.surfaces.items()}
+    paths = design.paths()
+    skin = {s.spar or name: name for name, s in design.surfaces.items()}
     booms, sides, chords = {}, {}, {}
     elements, pods, ballasts = [], [], []
     incidence = defaultdict(list)
     edges = set()
     bent = set()
-    for name, member in sorted(design.members.items()):
-        path = member.path
-        stock = design.stock[member.stock]
+    for name, path in sorted(paths.items()):
+        # A spar-less surface is its own member and has no stock.
+        stock = design.stock[design.members[name].stock] if name in design.members else None
         axes, lengths = _directions(path, points)
         if np.any(lengths > 3):
             raise ValueError(f"Member {name!r} exceeds the airframe envelope")
@@ -138,12 +166,15 @@ def assemble(design: GliderDesignV2, check_airfoil, errors) -> ValidationResult:
                 bent.add(path[j])
         if name in skin:
             surface = skin[name]
-            panels, chords[surface] = _skin(design, frame, surface, member, stock, check_airfoil, errors)
+            panels, chords[surface], layers = _skin(design, frame, surface, path, stock, check_airfoil, errors)
         elif min(stock.width_m, stock.height_m or stock.width_m) < mat.MIN_BOOM_DIM_M:
             raise ValueError(f"Bare member {name!r} below minimum {mat.MIN_BOOM_DIM_M} m")
-        cs = compute_cross_section(stock.shape, stock.width_m, stock.height_m or stock.width_m,
-                                   stock.wall_thickness_m)
-        material = mat.get_material(stock.material)
+        if stock is not None:
+            cs = compute_cross_section(stock.shape, stock.width_m, stock.height_m or stock.width_m,
+                                       stock.wall_thickness_m)
+            material = mat.get_material(stock.material)
+        else:
+            cs = material = None
         for i, (a, b) in enumerate(zip(path, path[1:])):
             pair = frozenset((design.points_m[a], design.points_m[b]))
             if pair in edges:
@@ -153,14 +184,14 @@ def assemble(design: GliderDesignV2, check_airfoil, errors) -> ValidationResult:
             length, axis = float(lengths[i]), axes[i]
             up = panels[i].spar_stations[-1].normal_up if name in skin else None
             basis = _orthonormal_basis_from_x(axis, up)
-            beam = Beam(name, a, b, length, basis, cs, material, stock.shape.endswith("circle"))
+            beam = Beam(name, a, b, length, basis, cs, material, stock is not None and stock.shape.endswith("circle"))
             frame.beams[cid] = beam
             incidence[a].append(beam)
             incidence[b].append(beam)
             if name in skin:
                 panel = panels[i]
                 beam.surface, beam.side = surface, str(i)
-                beam.extra_ei = panel.extra_ei_bend_nm2
+                beam.layers.extend(layers[i])
                 sides[surface, str(i)] = panel
                 elements.extend(panel.elements)
                 frame.vertices[cid] = [*panel.station_le_m, *panel.station_te_m]
@@ -187,7 +218,7 @@ def assemble(design: GliderDesignV2, check_airfoil, errors) -> ValidationResult:
             # Both incident panels must depart the seam in distinct directions.
             dirs = []
             for surface in seam:
-                path = design.members[design.surfaces[surface].spar].path
+                path = design.surface_path(surface)
                 neighbor = path[1] if point == path[0] else path[-2]
                 v = (points[neighbor] - points[point])[1:]
                 dirs.append(v / np.linalg.norm(v))
@@ -195,7 +226,7 @@ def assemble(design: GliderDesignV2, check_airfoil, errors) -> ValidationResult:
                 raise ValueError(f"Seam {point!r} has overlapping panels")
         key = f"joint:{point}"
         frame.attachments[key] = point
-        mass = PAD_MASS_FACTOR * sum(b.gauge * b.cs.area_m2 * b.material.density_kg_m3 for b in beams)
+        mass = PAD_MASS_FACTOR * sum(b.gauge * b.mass_per_length for b in beams)
         elements.append(MassElement(key, mass, points[point], np.zeros((3, 3))))
     lost = frame.disconnected(set())
     if lost:

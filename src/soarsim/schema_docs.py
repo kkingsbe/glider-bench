@@ -115,6 +115,19 @@ _V2_RULES = f"""\
   surface. Its spar is counted once. Uncovered members also contribute drag.
   Map every point on the spar exactly once to a `sections` ID in `stations`.
   There is no implicit mirroring. Supply every segment explicitly.
+- A surface may instead give a `path` of at least two point IDs and no `spar`.
+  Give exactly one of the two. A spar-less surface is its own member, named by
+  the surface ID, which must not equal a `members` ID. Its structure is only its
+  own sheet, shell or strips. It needs no stock, and the spar size and spar
+  fit checks do not apply. `reference_member`, a joint, a seam, a body's `member`
+  and a mass may name it or its points. `members` may be empty if at least one
+  surface has a `path`. Its stations must cover `path` exactly.
+- Every load-carrying layer of a surface is checked for stress, not only the
+  spar: the `balsa_rib` leading and trailing edge strips, the `foamboard` sheet
+  and the `printed_pla` shell. All layers of a segment share its curvature, so
+  each carries stress in proportion to its stiffness and fails at its own
+  material's strength. Ribs and covering film carry no spanwise load. A
+  segment breaks when its most stressed layer does.
 - Span follows path order projected into y-z (minimum projection 0.00001 m).
   Normalize each projected direction. At a bend normalize the sum of both adjacent
   unit directions. Reversals and folded panels are invalid. The local upper normal
