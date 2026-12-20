@@ -14,7 +14,7 @@ from typing import Any, Optional
 import typer
 
 from soarsim.airfoils import validate_airfoil
-from soarsim.schema import Design, body_to_frame, design_version, frame_axes_text, load_design
+from soarsim.schema import Design, body_to_frame, design_from_yaml, design_version, frame_axes_text
 from soarsim.stability import layout_report, stability_report
 from soarsim.structure import ValidationResult, validate_design
 from soarsim.viewer import generate_replay_html
@@ -100,10 +100,10 @@ def _termination_of(sim_result: Any, events: list[dict[str, Any]]) -> str:
     return "unknown"
 
 
-def _run_static_validation(design_path: Path) -> tuple[Design, ValidationResult]:
+def _run_static_validation(design_bytes: bytes) -> tuple[Design, ValidationResult]:
     # Every command here refuses a v1 file with no `frame` key, so a design written from scratch
     # cannot silently be read in the legacy body frame. A v2 file is always in the station frame.
-    design = load_design(design_path, require_frame=True)
+    design = design_from_yaml(design_bytes.decode("utf-8"), require_frame=True)
     ledger_path = _resolve_ledger_path()
     ledger = _read_ledger(ledger_path) if ledger_path and ledger_path.is_file() else {}
     expected = ledger.get("design_version")
@@ -313,7 +313,7 @@ def validate_cmd(
 ) -> None:
     """Run pre-flight static verification, mass/CG/inertia integration, and launch-limit checks."""
     try:
-        design, res = _run_static_validation(design_path)
+        design, res = _run_static_validation(design_path.read_bytes())
     except Exception as exc:
         typer.echo(f"Validation: FAIL\n  Error: {exc}", err=True)
         raise typer.Exit(code=1)
@@ -327,7 +327,7 @@ def validate_cmd(
 def fly_cmd(
     design_path: Path = typer.Argument(..., exists=True, readable=True, help="Path to design.yaml."),
     wind: str = typer.Option("calm", "--wind", "-w", help="Field wind profile (calm, light_breeze, crosswind, gusty, thermal, storm)."),
-    out: Path = typer.Option(Path("runs/run_01"), "--out", "-o", help="Output directory for telemetry.csv and events.json."),
+    out: Path = typer.Option(Path("runs/run_01"), "--out", "-o", help="Output directory for design.yaml, telemetry.csv and events.json."),
     noisy_sensors: bool = typer.Option(False, "--noisy-sensors", help="Simulate noisy IMU/baro/GPS/pitot logger (no direct alpha/beta)."),
 ) -> None:
     """Run a 6-DoF virtual test flight and log raw sensor telemetry and physical events."""
@@ -354,7 +354,7 @@ def fly_cmd(
 
     try:
         design_bytes = design_path.read_bytes()
-        design, res = _run_static_validation(design_path)
+        design, res = _run_static_validation(design_bytes)
     except Exception as exc:
         typer.echo(f"Pre-flight check failed: {exc}", err=True)
         raise typer.Exit(code=1)
@@ -363,10 +363,22 @@ def fly_cmd(
         _print_validation_summary(design, res)
         raise typer.Exit(code=1)
 
+    # Only replace an earlier flight snapshot. An output directory may also
+    # contain the working design, especially when flying a different input file.
+    snapshot = out / "design.yaml"
+    previous_flight = (out / "telemetry.csv").is_file() and (out / "events.json").is_file()
+    if snapshot.is_symlink() or (snapshot.exists() and (
+        not previous_flight or not snapshot.is_file() or snapshot.samefile(design_path) or out.resolve() == Path.cwd()
+    )):
+        typer.echo(f"Error: {snapshot} already contains a design. Choose a separate --out directory.", err=True)
+        raise typer.Exit(code=1)
+
     wind_field = get_wind_profile(wind)
     sim_result = _execute_sim(design, res, wind_field)
     use_noisy = noisy_sensors or bool(ledger_data and ledger_data.get("noisy_sensors", False))
     n_seed = int(wind_field.seed) + 1000 * (int(ledger_data.get("flights_used", 0)) if ledger_data else 0)
+    out.mkdir(parents=True, exist_ok=True)
+    snapshot.write_bytes(design_bytes)
     csv_path, events_path, last_row = _write_flight_outputs(
         out, sim_result, wind, noisy_sensors=use_noisy, noise_seed=n_seed
     )
@@ -432,6 +444,7 @@ def fly_cmd(
             f"state at t={last_row['t']:.2f} s, last position={pos}"
         )
     typer.echo(f"{outcome}{remaining_msg}")
+    typer.echo(f"  Design   : {snapshot}")
     typer.echo(f"  Telemetry: {csv_path}")
     typer.echo(f"  Events   : {events_path}")
 
@@ -452,7 +465,7 @@ def submit_cmd(
 
     try:
         design_bytes = design_path.read_bytes()
-        design, res = _run_static_validation(design_path)
+        design, res = _run_static_validation(design_bytes)
     except Exception as exc:
         typer.echo(f"Submission rejected: {exc}", err=True)
         raise typer.Exit(code=1)
@@ -515,7 +528,7 @@ def replay_cmd(
         typer.echo(f"Error: Unknown wind profile {wind!r}. Available: {valid}", err=True)
         raise typer.Exit(code=1)
 
-    design, res = _run_static_validation(design_path)
+    design, res = _run_static_validation(design_path.read_bytes())
     if not res.valid:
         _print_validation_summary(design, res)
         raise typer.Exit(code=1)

@@ -410,7 +410,7 @@ export function createTelemetry(host, { onSeek } = {}) {
 
   function range(key) {
     let lo = Infinity, hi = -Infinity;
-    for (const f of frames) { const v = Number(f[key]); if (v < lo) lo = v; if (v > hi) hi = v; }
+    for (const f of frames) { const v = f[key]; if (!Number.isFinite(v)) continue; if (v < lo) lo = v; if (v > hi) hi = v; }
     if (!isFinite(lo)) { lo = 0; hi = 1; }
     if (hi - lo < 1e-4) { lo -= 0.5; hi += 0.5; }
     const padv = (hi - lo) * 0.06;
@@ -426,6 +426,13 @@ export function createTelemetry(host, { onSeek } = {}) {
     b.geom = null;
     if (frames.length < 2) return;
     const { ink, ink2, ink3, line, brk, mono } = C;
+    if (b.p.id === "ang" && frames.every(f => f.alpha_deg == null && f.beta_deg == null)) {
+      ctx.font = `11px ${mono}`;
+      ctx.fillStyle = ink2;
+      ctx.textAlign = "center";
+      ctx.fillText("Angles unavailable", w / 2, h / 2);
+      return;
+    }
     const t0 = Number(frames[0].t) || 0, t1 = Number(frames[frames.length - 1].t) || 1;
     const py0 = pad.t, py1 = h - pad.b;
     const ra = range(b.p.a.key);
@@ -483,7 +490,13 @@ export function createTelemetry(host, { onSeek } = {}) {
     const stroke = (key, sy, color, width, dash) => {
       ctx.strokeStyle = color; ctx.lineWidth = width; ctx.setLineDash(dash || []);
       ctx.beginPath();
-      frames.forEach((f, i) => { const x = sx(Number(f.t) || 0), y = sy(Number(f[key])); if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y); });
+      let connected = false;
+      for (const f of frames) {
+        if (!Number.isFinite(f[key])) { connected = false; continue; }
+        const x = sx(f.t), y = sy(f[key]);
+        if (connected) ctx.lineTo(x, y); else ctx.moveTo(x, y);
+        connected = true;
+      }
       ctx.stroke(); ctx.setLineDash([]); ctx.lineWidth = 1;
     };
     if (rb) stroke(b.p.b.key, syb, ink3, 1.4, [5, 3]);
@@ -505,7 +518,7 @@ export function createTelemetry(host, { onSeek } = {}) {
   function readout(b) {
     const f = frames[cursor];
     const defs = b.p.b ? [b.p.a, b.p.b] : [b.p.a];
-    defs.forEach((d, i) => setText(b, i, f ? d.fmt(Number(f[d.key])) : ""));
+    defs.forEach((d, i) => setText(b, i, Number.isFinite(f?.[d.key]) ? d.fmt(f[d.key]) : "—"));
   }
   function setText(b, i, s) {
     const key = boxes.indexOf(b) * 2 + i;

@@ -325,8 +325,9 @@ def _load_flight_replay_payload(run_dir: Path, flight_index: int) -> dict[str, A
                     "pitch_deg": round(pitch, 2),
                     "yaw_deg": round(yaw, 2),
                     "airspeed": round(_safe_float(row.get("airspeed")), 3),
-                    "alpha_deg": round(_safe_float(row.get("alpha_deg")), 2),
-                    "beta_deg": round(_safe_float(row.get("beta_deg")), 2),
+                    # The noisy logger has no angle vanes. A blank is distinct from 0 degrees.
+                    "alpha_deg": round(_safe_float(row["alpha_deg"]), 2) if row.get("alpha_deg") else None,
+                    "beta_deg": round(_safe_float(row["beta_deg"]), 2) if row.get("beta_deg") else None,
                     "load_factor_g": round(_safe_float(row.get("load_factor_g", 1.0), 1.0), 3),
                     "peak_stress_ratio": round(_safe_float(row.get("peak_stress_ratio")), 4),
                     "qw": round(qw, 5),

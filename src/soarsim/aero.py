@@ -15,9 +15,9 @@ from typing import Any, Optional
 import numpy as np
 from numpy.typing import NDArray
 
-from soarsim.airfoils import AirfoilPolar, parse_airfoil
-from soarsim.materials import AIR_DENSITY_KG_M3, AIR_KINEMATIC_VISCOSITY_M2_S
-from soarsim.schema import Design
+from soarsim.airfoils import AirfoilPolar, parse_airfoil, plate_polar
+from soarsim.materials import AIR_DENSITY_KG_M3, AIR_KINEMATIC_VISCOSITY_M2_S, get_construction_profile
+from soarsim.schema import Design, PlateSection
 from soarsim.structure import BoomModel, StructuralModel, SurfaceSideModel, ValidationResult, validate_design
 
 
@@ -75,6 +75,7 @@ class _StripBatch:
     edges_b: NDArray[np.float64]  # (N, 2, 3) ordered quarter-chord strip endpoints
     # Wake influence from each other source surface: source_surface_name -> (N, 3) FRD velocity/(V*CL)
     wake_from_surface: dict[str, NDArray[np.float64]] = field(default_factory=dict)
+    roughness: Optional[NDArray[np.float64]] = None  # (N,) profile-drag factor of the surface's build method
 
 
 def _cross3_batch(a: NDArray[np.float64], b: NDArray[np.float64]) -> NDArray[np.float64]:
@@ -198,6 +199,8 @@ class AeroModel:
         self._flat_eta = np.concatenate([b.eta_lift for b in self._batches])
         self._flat_k_ind = np.concatenate([np.full(len(b.chords), b.k_ind) for b in self._batches])
         self._flat_alpha0 = np.concatenate([b.alpha0_rad for b in self._batches])
+        self._flat_rough = np.concatenate([np.ones(len(b.chords)) if b.roughness is None else b.roughness
+                                           for b in self._batches])
         self._n_strips = len(self._flat_chords)
 
         self._batch_slices: list[tuple[_StripBatch, int, int]] = []
@@ -278,9 +281,13 @@ class AeroModel:
             for foil in foils:
                 key = foil.model_dump_json()
                 if key not in polar_cache:
-                    polar_cache[key] = parse_airfoil(foil, validate=False).polar()
+                    polar_cache[key] = (plate_polar(foil.camber_frac, foil.thickness_frac)
+                                        if isinstance(foil, PlateSection) else parse_airfoil(foil, validate=False).polar())
                 polars.append(polar_cache[key])
             batch = cls._discretize_side(side_model, polars)
+            # Roughness belongs to the surface's build method, which is the design's unless the surface names its own.
+            batch.roughness = np.full(len(batch.chords), get_construction_profile(
+                side_model.build_method or getattr(design, "construction", "balsa_rib")).roughness_cd_factor)
             batches.append(batch)
 
         boom_batches = [cls._discretize_boom(bm, frame=model.frame) for bm in model.booms.values()]
@@ -318,10 +325,6 @@ class AeroModel:
             cg_ref_m=model.cg_m,
             vlm_calibrated=False,
         )
-        from soarsim.materials import get_construction_profile
-
-        c_prof = get_construction_profile(getattr(design, "construction", "balsa_rib"))
-        aero._roughness_cd_factor = float(c_prof.roughness_cd_factor)
         aero._pods = list(getattr(model, "pods", []) or [])
         if model.frame is not None:
             aero._build_influence()
@@ -675,6 +678,7 @@ class AeroModel:
             eta_l = self._flat_eta
             k_ind = self._flat_k_ind
             alpha0 = self._flat_alpha0
+            rough = self._flat_rough
         else:
             centers = self._flat_centers[idx_mask]
             e_fwd = self._flat_e_fwd[idx_mask]
@@ -686,6 +690,7 @@ class AeroModel:
             eta_l = self._flat_eta[idx_mask]
             k_ind = self._flat_k_ind[idx_mask]
             alpha0 = self._flat_alpha0[idx_mask]
+            rough = self._flat_rough[idx_mask]
 
         r_cg = centers - cg_body[None, :]
         v_rel = vel_body[None, :] + _cross3_batch(omega_body[None, :], r_cg)
@@ -755,10 +760,9 @@ class AeroModel:
                     cd_p[li] = (1.0 - wb) * cda + wb * cdb
                     cm[li] = (1.0 - wb) * cma + wb * cmb
 
-        # Apply construction surface roughness factor to profile drag
-        rough_mult = getattr(self, "_roughness_cd_factor", 1.0)
-        if rough_mult != 1.0:
-            cd_p = cd_p * rough_mult
+        # Apply each strip's build-method roughness factor to profile drag
+        if np.any(rough != 1.0):
+            cd_p = cd_p * rough
 
         # Ground-effect modeling (McCormick / Wieselsberger induced-drag reduction + slight lift boost for h < b/2)
         if strip_alt_m is not None:

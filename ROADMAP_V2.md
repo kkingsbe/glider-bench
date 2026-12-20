@@ -108,8 +108,9 @@ starter flies within about 4% of the v1 starter) raised three items.
      validation seeds. The v1 starter is unaffected in `gusty` (peak 0.65). Whether
      the starter's tail bond should be stronger belongs with the joint bond
      assumptions under Hardening.
-   - Superseded in part by item 2: with the surface layers sharing load, the starters no
-     longer break in `gusty`.
+   - Superseded in part by item 2: with the surface layers sharing load, no v2 starter
+     breaks in `gusty` or on any of the 20 validation seeds (means 19.96 m balsa, 9.28 m
+     foamboard, 8.46 m printed). The v1 starter still breaks on 1 of the 20.
 
 ## Scope
 
@@ -126,6 +127,28 @@ A stock material is a row of properties usable wherever a part names a material.
 
 Properties are fixed nominal values, one per material, with the source recorded next
 to each value. Grades are separate rows. There is no random variation between builds.
+
+**Done 2026-12-20 for design v2** (design v1 keeps its six frozen rows and its fixed
+25 g/m² covering). The v2 table has eleven rows: `balsa_light`, `balsa`, `balsa_hard`,
+`basswood`, `spruce`, `bamboo`, `carbon`, `xps`, `foamboard`, `pla`, `lw_pla`. There are
+eight coverings, per side: `tissue`, `mylar_12`, `mylar_23`, `film_light` (the default),
+`film_standard`, `paper`, `card`, `packing_tape`. A `balsa_rib` surface chooses its
+`covering` and `balsa_grade`. Every value, its source and its status (read, derived or
+assumption) are in [docs/design-v2/materials.md](docs/design-v2/materials.md), generated from the
+tables in `src/soarsim/materials.py`. The agent's schema reference carries the same tables.
+
+Named above but left out, with the reason:
+
+- **lite-ply:** no datasheet for 3 mm light plywood, and no shear strength.
+- **EPS:** bending and compressive strength only, no shear strength, and the modulus
+  only as a compliance minimum.
+- **EPP:** no elastic modulus in the 20-45 kg/m³ range used for models, and no shear strength.
+- **Depron:** no manufacturer datasheet could be opened. It is extruded polystyrene, so `xps` stands for it.
+- **Balsa above 220 kg/m³:** outside the tested density range of the source.
+- **Balsa sheeting** as a covering is left to the build-method work (sheeted D-box).
+
+Still assumptions: `foamboard`'s four mechanical values (v1 values, awaiting a bend test)
+and `packing_tape`'s mass (from assumed film and adhesive densities).
 
 ### Build methods
 
@@ -145,6 +168,27 @@ failure model.
 
 Each surface chooses its own build method and covering, so one glider can mix them
 (for example a foam wing, a balsa tail and a carbon boom).
+
+**Done 2026-12-20 (design v2): per-surface build method, solid sheet balsa, flat and
+cambered plate.** `structure.method` on a surface is `balsa_rib`, `foamboard`,
+`printed_pla` or `plate`, and when omitted it is the design's `construction`, which stays
+required and is the default. Mass, layers, the construction checks, the covering and
+`balsa_grade` rules, and the profile-drag roughness factor (per strip) all follow the
+surface's own method. A class restriction (`allowed_construction`) now requires every
+surface's method to equal the class, and names the surface that does not. A `plate`
+surface is a constant-thickness sheet of `balsa_light`, `balsa`, `balsa_hard`,
+`basswood`, `xps` or `foamboard` (`plate_material`, `plate_thickness_m` 0.8 to 12 mm,
+5 mm for foamboard, `plate_camber_frac` 0 to 0.08), with the airfoil name `plate` at
+every station and a thickness over chord of 0.01 to 0.10. It may carry a `spar` rod or
+be spar-less. Camber adds no structural depth, and the sheet's mass carries the
+arc-length factor 1 + 8/3 camber². The plate polar is described in
+[docs/design-v2/plate-polar.md](docs/design-v2/plate-polar.md).
+
+**KFm stepped sections: left out.** The only wind-tunnel study that could be opened
+(Lumsdaine et al., NASA CR-141282, 1974, Re 60,000 to 135,000) gives scanned plots
+without tables and finds lift-to-drag below a flat plate. The favourable claims come
+from CFD. A model built on it would be a digitised guess, so a KFm is not a distinct
+section. Hot-wire foam core and sheeted D-box are still to do.
 
 ### Design space
 
@@ -175,6 +219,15 @@ Each surface chooses its own build method and covering, so one glider can mix th
   cross-validation of the new v2 lifting-line aero path, calibration, and the example
   gliders.
 - The per-method `n_crit` either passed to the polar model or removed.
+- The plate polar rests on Balla and Vad (2022) for alpha 0 to 8 degrees, camber 0 to 8 %,
+  Re 4e4 to 1.4e5 and 3 % thickness. Assumptions outside that, none with a source: the
+  thickness drag factor 1 + 4 (t/c - 0.03) floored at 0.9, the pitching moment (thin-airfoil
+  value times 0.6), the lift slope and drag below zero angle (slope of the fit at 2 degrees,
+  CD(0) + 0.0007 alpha²), the lower stall angle 6 degrees below zero lift, the values held
+  above 8 degrees until the blend into the post-stall model, and the deep-stall plateau 1.32
+  shared with the airfoils. Balla's drag is about twice Schmitz's (1942) at the same lift
+  for a 6 % plate and the benchmark uses Balla. Local buckling of a plate is not modelled,
+  and camber adds no structural depth.
 - An exploit review per class: an optimizer searches that class's whole design space,
   materials included, and its best designs are reviewed by hand before the class's
   leaderboard opens. The optimizer is not required to produce a ceiling.
