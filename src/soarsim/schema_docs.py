@@ -11,7 +11,7 @@ from functools import cache
 from typing import Any
 
 from . import materials as mat
-from .schema import GliderDesign
+from .schema import DEFAULT_DESIGN_VERSION, GliderDesign, GliderDesignV2
 
 _MODEL_ORDER = (
     "GliderDesign",
@@ -80,6 +80,69 @@ Run `soarsim validate design.yaml` to check the assembled design after editing.
 """
 
 
+_V2_ORDER = ("GliderDesignV2", "StockSpec", "MemberSpec", "StationSpec", "GraphAirfoil",
+             "JointSpec", "SurfaceSpec", "PanelStructure", "BodySpec", "PointMassSpec", "GraphLaunch")
+
+_V2_RULES = f"""\
+## Geometry and assembly
+
+- The top level is a YAML mapping. Use unique, nonempty case-sensitive string IDs
+  without whitespace. Quote IDs that YAML interprets as numbers or booleans.
+  Resolve references within each named map. Declaration order is irrelevant.
+  All numbers must be finite. Use metres, kilograms, degrees and m/s.
+- `points_m` holds [x, y, z] in body axes (+x forward, +y right, +z down).
+  Each member names one `stock` ID and a `path` of point IDs. Each consecutive pair
+  defines a straight segment longer than 0.0001 m. Never duplicate segments.
+- All members must connect to `reference_member`. Cycles are allowed. Use a joint
+  keyed by point ID wherever members share a point or a member bends. Straight
+  subdivisions may omit the joint. Each joint bonds at least two incident segments.
+  Crossings and coincident coordinates alone create no connection.
+- The reference member identifies the surviving airframe after failure. It adds
+  no support. A failed bond separates the incident ends. The solver redistributes
+  loads along surviving paths. Bond mass and compliance scale with incident stock.
+- Each surface uses one member ID as its `spar`. A member carries at most one
+  surface. Its spar is counted once. Uncovered members also contribute drag.
+  Map every point on the spar exactly once to a `sections` ID in `stations`.
+  There is no implicit mirroring. Supply every segment explicitly.
+- Span follows path order projected into y-z (minimum projection 0.00001 m).
+  Normalize each projected direction. At a bend normalize the sum of both adjacent
+  unit directions. Reversals and folded panels are invalid. The local upper normal
+  is span cross +x. Positive incidence tilts the chord nose toward this normal.
+  With f = `spar_x_frac`, c = `chord_m`, i = `incidence_deg` and point P,
+  use `d = cos(i) * forward + sin(i) * normal`. The leading edge is P + f*c*d
+  and the trailing edge is P - (1-f)*c*d. Edges interpolate between stations.
+- An optional `seam` names two distinct surface IDs ending at the joint. Both
+  leading and trailing endpoints must match within 0.0001 m. The two panels
+  must leave the joint in distinct projected directions.
+- A body names a member ID and a center point on a straight portion of that member.
+  Its long axis follows the member. Length must be at least 1.5 times diameter
+  and wall thickness below 45% of diameter. A mass attaches via `at` to a point
+  on a member. Each mass and each shell contributes separately.
+
+### Construction and launch
+
+- Stock height defaults to width. For circles both equal outside diameter.
+  Hollow stock requires a wall thinner than half the smaller dimension.
+  Omit the wall for solid stock. Minimum width and height are {mat.MIN_BOOM_DIM_M:g} m for
+  bare members and {mat.MIN_SPAR_DIM_M:g} m for spars.
+- At each station spar width must be <= 40% of chord. Height must fit the
+  airfoil at `spar_x_frac` with {mat.SKIN_CLEARANCE_M:g} m clearance per side.
+- `balsa_rib` uses ribs >= {mat.MIN_RIB_THICKNESS_M:g} m thick, spacing {mat.MIN_RIB_SPACING_M:g}–{mat.MAX_RIB_SPACING_M:g} m and
+  leading and trailing edge strips with every dimension >= {mat.MIN_LE_TE_DIM_M:g} m.
+- `foamboard` uses `foam_layers` instead of ribs. Each section must accommodate
+  a {mat.FOAMBOARD_SHEET_THICKNESS_M:g} m sheet at maximum thickness (0.0001 m tolerance).
+- `printed_pla` uses shell walls {mat.MIN_PRINT_WALL_M:g}–{mat.MAX_PRINT_WALL_M:g} m thick, ribs at least
+  {mat.CONSTRUCTION_PROFILES["printed_pla"].min_rib_thickness_m:g} m thick and spacing >= {mat.MIN_RIB_SPACING_M:g} m.
+- Length <= {mat.MAX_LENGTH_M:g} m. Span and height each <= {mat.MAX_SPAN_M:g} m. For the static 1g check
+  the node nearest the CG is held fixed. At distances >= 0.15 m vertical
+  deflection must be <= 50% of that distance.
+- Launch speed must be <= `sqrt(2 * {mat.THROW_ENERGY_J:g} / ({mat.ARM_EFFECTIVE_MASS_KG:g} + mass_kg))` using total glider mass.
+
+""" + _SEMANTIC_RULES[_SEMANTIC_RULES.index("### Airfoils"):_SEMANTIC_RULES.index("### Construction")] + (
+    "Run `soarsim validate design.yaml` after editing."
+)
+
+
 def _type_text(node: dict[str, Any], defs: dict[str, Any]) -> str:
     if "$ref" in node:
         return str(node["$ref"]).rsplit("/", 1)[-1]
@@ -99,6 +162,11 @@ def _type_text(node: dict[str, Any], defs: dict[str, Any]) -> str:
         items = _type_text(node.get("items") or {}, defs) if node.get("items") else "any"
         return f"list of {items}"
     if kind == "object":
+        entries = node.get("patternProperties")
+        if entries:
+            return "ID map to " + _type_text(next(iter(entries.values())), defs)
+        if isinstance(node.get("additionalProperties"), dict):
+            return "map to " + _type_text(node["additionalProperties"], defs)
         return "object"
     if kind == "null":
         return "null"
@@ -141,6 +209,7 @@ def _constraint_text(node: dict[str, Any]) -> list[str]:
             ("maxLength", "length <="),
             ("minItems", "items >="),
             ("maxItems", "items <="),
+            ("minProperties", "entries >="),
         ):
             if key in branch:
                 part = f"{label} {branch[key]}"
@@ -157,31 +226,35 @@ def _default_text(node: dict[str, Any], required: bool) -> str:
 
 
 @cache
-def schema_markdown() -> str:
+def schema_markdown(version: int = DEFAULT_DESIGN_VERSION) -> str:
     """Render the complete agent-facing `design.yaml` reference as Markdown."""
-    root = GliderDesign.model_json_schema()
+    if version not in (1, 2):
+        raise ValueError(f"Unknown design version {version}")
+    cls = GliderDesignV2 if version == 2 else GliderDesign
+    root = cls.model_json_schema()
     # Pydantic omits factory defaults (pods and ballast) from JSON Schema.
-    for name, field in GliderDesign.model_fields.items():
+    for name, field in cls.model_fields.items():
         if field.default_factory is not None:
             root["properties"][name]["default"] = field.get_default(call_default_factory=True)
     defs = root.get("$defs") or {}
-    models: dict[str, dict[str, Any]] = {"GliderDesign": root, **defs}
+    models: dict[str, dict[str, Any]] = {cls.__name__: root, **defs}
     lines = [
         "# SoarSim design schema (`design.yaml`)",
         "",
-        "Write one YAML mapping using the unversioned v1 format. The loader ignores unknown",
-        "keys, so check spelling. The tables come from the simulator's design models.",
+        ("Use `schema_version: 2`. Unknown fields and duplicate keys are errors."
+         if version == 2 else "Use unversioned v1. The loader ignores unknown fields."),
         "Nest each named type under its field. A vertical bar separates alternatives.",
         "Omitting an optional field uses its default. The assembly rules below explain",
         "conditional requirements and how the simulator resolves missing dimensions.",
         "",
     ]
 
-    ordered = [name for name in _MODEL_ORDER if name in models]
-    ordered += sorted(name for name in models if name not in _MODEL_ORDER)
+    order = _V2_ORDER if version == 2 else _MODEL_ORDER
+    ordered = [name for name in order if name in models]
+    ordered += sorted(name for name in models if name not in order)
     for name in ordered:
         model = models[name]
-        heading = "## `GliderDesign` — top level" if name == "GliderDesign" else f"## `{name}`"
+        heading = f"## `{name}`" + (" — top level" if name == cls.__name__ else "")
         lines += [heading, ""]
         description = (model.get("description") or "").strip()
         if description:
@@ -204,5 +277,5 @@ def schema_markdown() -> str:
             )
         lines.append("")
 
-    lines += [_SEMANTIC_RULES]
+    lines += [_V2_RULES if version == 2 else _SEMANTIC_RULES]
     return "\n".join(lines).rstrip() + "\n"

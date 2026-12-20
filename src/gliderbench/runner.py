@@ -210,6 +210,7 @@ def provision_cmd(
     noisy_sensors: bool = typer.Option(False, "--noisy-sensors", help="Enable noisy IMU/baro/GPS/pitot logger hard mode."),
     ledger_dir: Optional[Path] = typer.Option(None, "--ledger-dir", help="External directory for budget ledger."),
     starter: Optional[Path] = typer.Option(None, "--starter", help="Optional starter design.yaml path."),
+    design_version: int = typer.Option(2, "--design-version", help="Design format, 2 or legacy 1."),
     starting_design: str = typer.Option(
         "starter", "--starting-design", help="Starting workspace: starter (default) or blank (no design.yaml)."
     ),
@@ -222,6 +223,7 @@ def provision_cmd(
         track=track,
         noisy_sensors=noisy_sensors,
         starting_design=starting_design,
+        design_version=design_version,
     )
     if starter is not None and cfg.starting_design == "blank":
         raise typer.BadParameter("--starter cannot be used with --starting-design blank")
@@ -346,6 +348,7 @@ def run_agent_cmd(
     temperature: float = typer.Option(0.6, "--temperature", help="Sampling temperature."),
     max_tokens: int = typer.Option(4096, "--max-tokens", help="Max tokens per assistant completion."),
     no_python: bool = typer.Option(False, "--no-python", help="Disable workspace run_python analysis tool."),
+    design_version: int = typer.Option(2, "--design-version", help="Design format, 2 or legacy 1."),
     no_stream: bool = typer.Option(False, "--no-stream", help="Disable SSE token streaming from API."),
     python_sandbox: str = typer.Option(
         "auto", "--python-sandbox", envvar="GLIDERBENCH_PYTHON_SANDBOX", help="Where the agent's run_python code runs: auto, docker, or jail."
@@ -386,6 +389,7 @@ def run_agent_cmd(
         allow_python=not no_python,
         max_turns=max_turns,
         starting_design=starting_design,
+        design_version=design_version,
     )
     _eval_seeds_or_exit(cfg.track, cfg.split)
     typed_mode: ModeType = cfg.mode  # type: ignore[assignment]
@@ -427,6 +431,7 @@ def run_agent_cmd(
         noisy_sensors=noisy_sensors,
         allowed_construction=allowed,
         starting_design=cfg.starting_design,
+        design_version=cfg.design_version,
         max_turns=max_turns,
         temperature=temperature,
         max_tokens=max_tokens,

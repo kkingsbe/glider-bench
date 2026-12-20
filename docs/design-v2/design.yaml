@@ -1,4 +1,4 @@
-# Draft input for discussion. The current SoarSim CLI reads v1 only.
+# SoarSim v2 example. Validate with soarsim validate docs/design-v2/design.yaml.
 schema_version: 2
 name: bridged_tips
 construction: balsa_rib

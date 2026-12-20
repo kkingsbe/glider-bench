@@ -305,7 +305,7 @@ def test_create_run_writes_run_json_and_queues(env):
     assert rj["started_at"] is None and rj["pid"] is None and isinstance(rj["queued_at"], float)
     assert rj["params"] == {
         "endpoint": "ep1", "base_url": "http://127.0.0.1:9/v1", "model": "org/Some-Model", "mode": "one_shot",
-        "starting_design": "starter", "budget": 0, "max_turns": 7, "temperature": 0.2, "max_tokens": 512,
+        "starting_design": "starter", "design_version": 2, "budget": 0, "max_turns": 7, "temperature": 0.2, "max_tokens": 512,
         "allow_python": False, "stream": False,
     }
     assert "sk-secret-123" not in json.dumps(rj)
@@ -322,6 +322,7 @@ def test_create_run_defaults(env):
     params = json.loads((env.runs / "auto_iter_01" / "run.json").read_text())["params"]
     assert params["model"] is None and params["mode"] == "iterative" and params["budget"] is None
     assert params["starting_design"] == "starter"
+    assert params["design_version"] == 2
     assert params["max_turns"] == 100 and params["temperature"] == 0.6 and params["max_tokens"] == 4096
     assert params["allow_python"] is True and params["stream"] is True
     assert env.post("/api/runs", {"endpoint": "local", "mode": "one_shot"})[1] == {"run_ids": ["auto_oneshot_01"]}
@@ -331,13 +332,14 @@ def test_create_run_defaults(env):
 def test_create_run_can_start_blank(env):
     env.start()
     st, body = env.post(
-        "/api/runs", {"endpoint": "local", "name": "blank_run", "starting_design": "blank"}
+        "/api/runs", {"endpoint": "local", "name": "blank_run", "starting_design": "blank", "design_version": 1}
     )
     assert st == 201 and body == {"run_ids": ["blank_run"]}
     params = json.loads((env.runs / "blank_run" / "run.json").read_text())["params"]
     assert params["starting_design"] == "blank"
     runs = env.get("/api/runs")[1]["runs"]
     assert runs[0]["starting_design"] == "blank"
+    assert runs[0]["design_version"] == 1
 
 
 def test_auto_naming_models_times_repeats(env):
@@ -361,6 +363,7 @@ def test_model_slug_is_capped(env):
 @pytest.mark.parametrize(
     "patch",
     [
+        {"design_version": 3}, {"design_version": True},
         {"mode": "weird"}, {"starting_design": "none"}, {"budget": 201}, {"budget": -1}, {"budget": 1.5}, {"max_turns": 0}, {"max_turns": 501},
         {"temperature": 2.5}, {"temperature": -0.1}, {"max_tokens": 255}, {"max_tokens": 70000},
         {"repeats": 0}, {"repeats": 21}, {"endpoint": None}, {"endpoint": "nope"}, {"name": "../evil"},

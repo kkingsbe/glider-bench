@@ -34,7 +34,8 @@ from soarsim.schema import (
     AirfoilSpec,
     BoomSpec,
     CrossSectionShape,
-    GliderDesign,
+    Design,
+    GliderDesignV2,
     LiftingSurfaceSpec,
 )
 
@@ -538,6 +539,7 @@ class StructuralModel:
     bounding_vertices: list[tuple[float, float, float]]
     pods: list[PodModel] = field(default_factory=list)
     construction: str = "balsa_rib"
+    frame: Any = None
 
 
 @dataclass
@@ -708,6 +710,7 @@ def _build_surface_side_model(
     airfoils: list[AirfoilGeometrySummary],
     include_root_rib: bool = True,
     construction: str = "balsa_rib",
+    spar_points: np.ndarray | None = None,
 ) -> SurfaceSideModel:
     """Discretize one side of a lifting surface into exact structural elements."""
     st = surface.structure
@@ -737,6 +740,9 @@ def _build_surface_side_model(
     # Root spar station
     root_spar = (1.0 - st.spar_x_frac) * le_pts[0] + st.spar_x_frac * te_pts[0]
     sec0_dir = (1.0 - st.spar_x_frac) * le_pts[1] + st.spar_x_frac * te_pts[1] - root_spar
+    if spar_points is not None:
+        root_spar = spar_points[0]
+        sec0_dir = spar_points[1] - root_spar
     sec0_len = float(np.linalg.norm(sec0_dir))
     span_axis0 = sec0_dir / max(sec0_len, 1e-9)
     chord_fwd0 = (le_pts[0] - te_pts[0]) / max(float(np.linalg.norm(le_pts[0] - te_pts[0])), 1e-9)
@@ -763,6 +769,8 @@ def _build_surface_side_model(
         sp0 = (1.0 - st.spar_x_frac) * le0 + st.spar_x_frac * te0
         sp1 = (1.0 - st.spar_x_frac) * le1 + st.spar_x_frac * te1
 
+        if spar_points is not None:
+            sp0, sp1 = spar_points[k-1:k+1]
         panel_span = float(np.linalg.norm(sp1 - sp0))
         le_len = float(np.linalg.norm(le1 - le0))
         te_len = float(np.linalg.norm(te1 - te0))
@@ -956,8 +964,115 @@ def _build_surface_side_model(
 # ---------------------------------------------------------------------------
 
 
+def _airfoil_checker(ext_validator):
+    # Cache airfoil validations by serialized JSON to avoid redundant NeuralFoil calls
+    af_cache: dict[str, AirfoilGeometrySummary] = {}
+
+    def _check_airfoil(af: AirfoilSpec) -> AirfoilGeometrySummary:
+        key = af.model_dump_json()
+        if key in af_cache:
+            return af_cache[key]
+        fallback = _builtin_airfoil_summary(af)
+        if ext_validator is not None and fallback.valid:
+            try:
+                ext_res = ext_validator(af)
+                summary = _adapt_external_airfoil_check(af, ext_res, fallback)
+            except Exception as exc:
+                summary = AirfoilGeometrySummary(
+                    valid=False,
+                    errors=[f"Airfoil validator failed: {exc}"],
+                    x_grid=fallback.x_grid,
+                    y_upper=fallback.y_upper,
+                    y_lower=fallback.y_lower,
+                    area_frac=fallback.area_frac,
+                    max_thickness_frac=fallback.max_thickness_frac,
+                )
+        else:
+            summary = fallback
+        af_cache[key] = summary
+        return summary
+
+    return _check_airfoil
+
+
+def _check_surface(s, construction, _check_airfoil, errors, fractions=None):
+    """Shared construction and station checks for both input formats."""
+    c_prof = get_construction_profile(construction)
+    st = s.structure
+    spar_h = st.spar_height_m or st.spar_width_m
+    if st.spar_width_m < MIN_SPAR_DIM_M or spar_h < MIN_SPAR_DIM_M:
+        errors.append(
+            f"Surface {s.name!r} spar dimensions ({st.spar_width_m:.4f} x {spar_h:.4f} m) "
+            f"below minimum {MIN_SPAR_DIM_M} m"
+        )
+    if st.spar_wall_thickness_m is not None and st.spar_wall_thickness_m < MIN_WALL_THICKNESS_M:
+        errors.append(
+            f"Surface {s.name!r} spar_wall_thickness_m={st.spar_wall_thickness_m:.4f} m "
+            f"below minimum {MIN_WALL_THICKNESS_M} m"
+        )
+    min_rib_t = c_prof.min_rib_thickness_m if construction == "printed_pla" else MIN_RIB_THICKNESS_M
+    if construction in ("balsa_rib", "printed_pla") and st.rib_thickness_m < min_rib_t:
+        errors.append(
+            f"Surface {s.name!r} rib_thickness_m={st.rib_thickness_m:.4f} m "
+            f"below minimum {min_rib_t} m for {construction}"
+        )
+    if construction == "balsa_rib" and (st.rib_spacing_m < MIN_RIB_SPACING_M or st.rib_spacing_m > MAX_RIB_SPACING_M):
+        errors.append(
+            f"Surface {s.name!r} rib_spacing_m={st.rib_spacing_m:.4f} m "
+            f"outside manufacturable range [{MIN_RIB_SPACING_M}, {MAX_RIB_SPACING_M}] m"
+        )
+    if construction == "printed_pla" and (
+        st.shell_wall_thickness_m < MIN_PRINT_WALL_M or st.shell_wall_thickness_m > MAX_PRINT_WALL_M
+    ):
+        errors.append(
+            f"Surface {s.name!r} shell_wall_thickness_m={st.shell_wall_thickness_m:.4f} m "
+            f"outside 3D-print wall range [{MIN_PRINT_WALL_M}, {MAX_PRINT_WALL_M}] m"
+        )
+    if construction == "balsa_rib" and (
+        st.le_width_m < MIN_LE_TE_DIM_M
+        or st.le_height_m < MIN_LE_TE_DIM_M
+        or st.te_width_m < MIN_LE_TE_DIM_M
+        or st.te_height_m < MIN_LE_TE_DIM_M
+    ):
+        errors.append(
+            f"Surface {s.name!r} LE/TE strip dimensions must be >= {MIN_LE_TE_DIM_M} m"
+        )
+
+    # Airfoils & spar-inside-airfoil check at every station
+    sec_airfoils: list[AirfoilGeometrySummary] = []
+    for idx, sec in enumerate(s.sections):
+        af_sum = _check_airfoil(sec.airfoil)
+        sec_airfoils.append(af_sum)
+        if not af_sum.valid:
+            for err in af_sum.errors:
+                errors.append(f"Surface {s.name!r} section {idx}: {err}")
+        fraction = st.spar_x_frac if fractions is None else fractions[idx]
+        local_t = af_sum.thickness_at(fraction) * sec.chord_m
+        if construction == "foamboard":
+            max_t_m = af_sum.max_thickness_frac * sec.chord_m
+            if max_t_m < FOAMBOARD_SHEET_THICKNESS_M - 1e-4:
+                errors.append(
+                    f"Surface {s.name!r} section {idx}: max airfoil thickness {max_t_m*1e3:.2f} mm "
+                    f"is thinner than 5.0 mm foamboard sheet"
+                )
+        avail_h = local_t - 2.0 * SKIN_CLEARANCE_M
+        if spar_h > avail_h:
+            errors.append(
+                f"Surface {s.name!r} section {idx}: spar_height_m={spar_h*1e3:.2f} mm "
+                f"exceeds available internal airfoil thickness {max(0.0, avail_h)*1e3:.2f} mm "
+                f"at x/c={fraction:.2f} (local t={local_t*1e3:.2f} mm, clearance={2*SKIN_CLEARANCE_M*1e3:.2f} mm)"
+            )
+        if st.spar_width_m > 0.4 * sec.chord_m:
+            errors.append(
+                f"Surface {s.name!r} section {idx}: spar_width_m={st.spar_width_m:.4f} m "
+                f"exceeds 40% of local chord ({sec.chord_m:.4f} m)"
+            )
+
+    return sec_airfoils
+
+
 def validate_design(
-    design: GliderDesign,
+    design: Design,
     airfoil_validator: Optional[Callable[[AirfoilSpec], Any]] = None,
     allowed_construction: Optional[str] = None,
 ) -> ValidationResult:
@@ -965,7 +1080,6 @@ def validate_design(
     errors: list[str] = []
     warnings: list[str] = []
     construction = design.construction
-    c_prof = get_construction_profile(construction)
     if allowed_construction is not None and allowed_construction != "open":
         if construction != allowed_construction:
             errors.append(
@@ -981,6 +1095,13 @@ def validate_design(
             ext_validator = _default_af_validator
         except ImportError:
             ext_validator = None
+
+    if isinstance(design, GliderDesignV2):
+        from .assembly import assemble
+        try:
+            return assemble(design, _airfoil_checker(ext_validator), errors)
+        except (ValueError, ArithmeticError, RuntimeError, np.linalg.LinAlgError) as exc:
+            return ValidationResult(False, errors + [str(exc)])
 
     # 1. Identify primary boom
     boom_map: dict[str, BoomSpec] = {b.name: b for b in design.booms}
@@ -1079,105 +1200,13 @@ def validate_design(
             break
         remaining = next_remaining
 
-    # Cache airfoil validations by serialized JSON to avoid redundant NeuralFoil calls
-    af_cache: dict[str, AirfoilGeometrySummary] = {}
-
-    def _check_airfoil(af: AirfoilSpec) -> AirfoilGeometrySummary:
-        key = af.model_dump_json()
-        if key in af_cache:
-            return af_cache[key]
-        fallback = _builtin_airfoil_summary(af)
-        if ext_validator is not None and fallback.valid:
-            try:
-                ext_res = ext_validator(af)
-                summary = _adapt_external_airfoil_check(af, ext_res, fallback)
-            except Exception as exc:
-                summary = AirfoilGeometrySummary(
-                    valid=False,
-                    errors=[f"Airfoil validator failed: {exc}"],
-                    x_grid=fallback.x_grid,
-                    y_upper=fallback.y_upper,
-                    y_lower=fallback.y_lower,
-                    area_frac=fallback.area_frac,
-                    max_thickness_frac=fallback.max_thickness_frac,
-                )
-        else:
-            summary = fallback
-        af_cache[key] = summary
-        return summary
+    _check_airfoil = _airfoil_checker(ext_validator)
 
     total_wing_area = 0.0
     surface_primary_coords: dict[str, tuple[np.ndarray, np.ndarray]] = {}
 
     for s in ordered_surfaces:
-        st = s.structure
-        spar_h = st.spar_height_m or st.spar_width_m
-        if st.spar_width_m < MIN_SPAR_DIM_M or spar_h < MIN_SPAR_DIM_M:
-            errors.append(
-                f"Surface {s.name!r} spar dimensions ({st.spar_width_m:.4f} x {spar_h:.4f} m) "
-                f"below minimum {MIN_SPAR_DIM_M} m"
-            )
-        if st.spar_wall_thickness_m is not None and st.spar_wall_thickness_m < MIN_WALL_THICKNESS_M:
-            errors.append(
-                f"Surface {s.name!r} spar_wall_thickness_m={st.spar_wall_thickness_m:.4f} m "
-                f"below minimum {MIN_WALL_THICKNESS_M} m"
-            )
-        min_rib_t = c_prof.min_rib_thickness_m if construction == "printed_pla" else MIN_RIB_THICKNESS_M
-        if construction in ("balsa_rib", "printed_pla") and st.rib_thickness_m < min_rib_t:
-            errors.append(
-                f"Surface {s.name!r} rib_thickness_m={st.rib_thickness_m:.4f} m "
-                f"below minimum {min_rib_t} m for {construction}"
-            )
-        if construction == "balsa_rib" and (st.rib_spacing_m < MIN_RIB_SPACING_M or st.rib_spacing_m > MAX_RIB_SPACING_M):
-            errors.append(
-                f"Surface {s.name!r} rib_spacing_m={st.rib_spacing_m:.4f} m "
-                f"outside manufacturable range [{MIN_RIB_SPACING_M}, {MAX_RIB_SPACING_M}] m"
-            )
-        if construction == "printed_pla" and (
-            st.shell_wall_thickness_m < MIN_PRINT_WALL_M or st.shell_wall_thickness_m > MAX_PRINT_WALL_M
-        ):
-            errors.append(
-                f"Surface {s.name!r} shell_wall_thickness_m={st.shell_wall_thickness_m:.4f} m "
-                f"outside 3D-print wall range [{MIN_PRINT_WALL_M}, {MAX_PRINT_WALL_M}] m"
-            )
-        if construction == "balsa_rib" and (
-            st.le_width_m < MIN_LE_TE_DIM_M
-            or st.le_height_m < MIN_LE_TE_DIM_M
-            or st.te_width_m < MIN_LE_TE_DIM_M
-            or st.te_height_m < MIN_LE_TE_DIM_M
-        ):
-            errors.append(
-                f"Surface {s.name!r} LE/TE strip dimensions must be >= {MIN_LE_TE_DIM_M} m"
-            )
-
-        # Airfoils & spar-inside-airfoil check at every station
-        sec_airfoils: list[AirfoilGeometrySummary] = []
-        for idx, sec in enumerate(s.sections):
-            af_sum = _check_airfoil(sec.airfoil)
-            sec_airfoils.append(af_sum)
-            if not af_sum.valid:
-                for err in af_sum.errors:
-                    errors.append(f"Surface {s.name!r} section {idx}: {err}")
-            local_t = af_sum.thickness_at(st.spar_x_frac) * sec.chord_m
-            if construction == "foamboard":
-                max_t_m = af_sum.max_thickness_frac * sec.chord_m
-                if max_t_m < FOAMBOARD_SHEET_THICKNESS_M - 1e-4:
-                    errors.append(
-                        f"Surface {s.name!r} section {idx}: max airfoil thickness {max_t_m*1e3:.2f} mm "
-                        f"is thinner than 5.0 mm foamboard sheet"
-                    )
-            avail_h = local_t - 2.0 * SKIN_CLEARANCE_M
-            if spar_h > avail_h:
-                errors.append(
-                    f"Surface {s.name!r} section {idx}: spar_height_m={spar_h*1e3:.2f} mm "
-                    f"exceeds available internal airfoil thickness {max(0.0, avail_h)*1e3:.2f} mm "
-                    f"at x/c={st.spar_x_frac:.2f} (local t={local_t*1e3:.2f} mm, clearance={2*SKIN_CLEARANCE_M*1e3:.2f} mm)"
-                )
-            if st.spar_width_m > 0.4 * sec.chord_m:
-                errors.append(
-                    f"Surface {s.name!r} section {idx}: spar_width_m={st.spar_width_m:.4f} m "
-                    f"exceeds 40% of local chord ({sec.chord_m:.4f} m)"
-                )
+        sec_airfoils = _check_surface(s, construction, _check_airfoil, errors)
 
         # Determine root_le
         if s.root_le is not None:
@@ -1740,6 +1769,9 @@ def evaluate_structural_loads(
     angular_vel_body: tuple[float, float, float] | np.ndarray = (0.0, 0.0, 0.0),
     angular_accel_body: tuple[float, float, float] | np.ndarray = (0.0, 0.0, 0.0),
     detached_components: set[str] | None = None,
+    *,
+    other_forces=None,
+    strip_moments=None,
 ) -> StructuralLoadResult:
     """Evaluate tip-to-root spar bending/shear and boom bending stress ratios.
 
@@ -1761,6 +1793,11 @@ def evaluate_structural_loads(
     active_mass, active_cg, _ = compute_active_mass_properties(model, detached)
     if active_mass <= 0.0:
         return StructuralLoadResult(peak_stress_ratio=0.0, peak_component="none")
+
+    if model.frame is not None:
+        return model.frame.solver(model.all_elements, detached).loads(
+            surface_strip_forces, f_spec, omega, alpha_dot, other_forces, strip_moments
+        )
 
     cache = _get_load_cache(model)
     side_cache = cache["sides"]

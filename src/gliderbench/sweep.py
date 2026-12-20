@@ -42,6 +42,7 @@ def _entry_config(merged: dict[str, Any]) -> RunConfig:
         allow_python=not bool(merged.get("no_python", False)),
         max_turns=int(merged.get("max_turns", 100)),
         starting_design=str(merged.get("starting_design", "starter")),
+        design_version=merged.get("design_version", 2),
     )
 
 
@@ -65,7 +66,7 @@ def _temperature(merged: dict[str, Any]) -> float:
 
 def expected_fingerprints(merged: dict[str, Any], cfg: RunConfig) -> dict[str, str]:
     """The fingerprints a run of this roster entry would record, computed without running it."""
-    from gliderbench.workspace import STARTER_DESIGN_YAML, _build_readme, generate_task_prompt
+    from gliderbench.workspace import _build_readme, generate_task_prompt, starter_for
     from soarsim.schema_docs import schema_markdown
 
     task_prompt = generate_task_prompt(
@@ -75,6 +76,7 @@ def expected_fingerprints(merged: dict[str, Any], cfg: RunConfig) -> dict[str, s
         track=cfg.track,  # type: ignore[arg-type]
         noisy_sensors=cfg.noisy_sensors,
         starting_design=cfg.starting_design,
+        design_version=cfg.design_version,
         construction_class=cfg.construction_class,
     )
     readme = _build_readme(
@@ -82,13 +84,14 @@ def expected_fingerprints(merged: dict[str, Any], cfg: RunConfig) -> dict[str, s
         track=cfg.track,  # type: ignore[arg-type]
         noisy_sensors=cfg.noisy_sensors,
         starting_design=cfg.starting_design,
+        design_version=cfg.design_version,
     )
     prompt_fp = prompt_fingerprint(
         allow_python=cfg.allow_python,
         task_prompt=task_prompt,
         readme_text=readme,
-        schema_text=schema_markdown(),
-        starter_text=STARTER_DESIGN_YAML if cfg.starting_design == "starter" else "",
+        schema_text=schema_markdown(cfg.design_version),
+        starter_text=starter_for(cfg.design_version, cfg.allowed_construction) if cfg.starting_design == "starter" else "",
     )
     return {
         "run": run_fingerprint(
@@ -219,6 +222,7 @@ def run_model_sweep(
             noisy_sensors=cfg.noisy_sensors,
             allowed_construction=cfg.allowed_construction,
             starting_design=cfg.starting_design,
+            design_version=cfg.design_version,
             max_turns=cfg.max_turns,
             temperature=float(merged.get("temperature", 0.6)),
             max_tokens=int(merged.get("max_tokens", 4096)),

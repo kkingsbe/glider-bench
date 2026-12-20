@@ -17,7 +17,7 @@ from numpy.typing import NDArray
 
 from soarsim.airfoils import AirfoilPolar, parse_airfoil
 from soarsim.materials import AIR_DENSITY_KG_M3, AIR_KINEMATIC_VISCOSITY_M2_S
-from soarsim.schema import GliderDesign, LiftingSurfaceSpec
+from soarsim.schema import Design
 from soarsim.structure import BoomModel, StructuralModel, SurfaceSideModel, ValidationResult, validate_design
 
 
@@ -45,6 +45,8 @@ class AeroEvaluation:
     beta_rad: float
     cl_total: float = 0.0
     cd_total: float = 0.0
+    other_forces: dict = field(default_factory=dict)
+    strip_moments: dict = field(default_factory=dict)
 
 
 @dataclass
@@ -70,6 +72,7 @@ class _StripBatch:
     eta_lift: NDArray[np.float64]  # (N,) 3D lift-slope calibration factor
     k_ind: float  # 3D induced drag factor dCDi / d(CL^2)
     alpha0_rad: NDArray[np.float64]  # (N,) zero-lift angle of each strip
+    edges_b: NDArray[np.float64]  # (N, 2, 3) ordered quarter-chord strip endpoints
     # Wake influence from each other source surface: source_surface_name -> (N, 3) FRD velocity/(V*CL)
     wake_from_surface: dict[str, NDArray[np.float64]] = field(default_factory=dict)
 
@@ -170,6 +173,9 @@ class AeroModel:
         self.ref_mac_m = max(ref_mac_m, 1e-3)
         self.cg_ref_m = cg_ref_m.copy()
         self.vlm_calibrated = vlm_calibrated
+        self._influence = None
+        self._coupling = None
+        self._removed = None
 
         # Fast index map by surface name
         self._batches_by_surface: dict[str, list[_StripBatch]] = {}
@@ -220,6 +226,15 @@ class AeroModel:
             (pol, np.asarray(idxs, dtype=np.intp)) for pol, idxs in by_polar.values()
         ]
         self._flat_mixed = mixed
+        # Query each pair of different station polars in a single vectorized
+        # call per endpoint. A tapered panel can span many mixed strips.
+        pairs = {}
+        for idx, pa, pb, weight in mixed:
+            pair = pairs.setdefault((id(pa), id(pb)), (pa, pb, [], []))
+            pair[2].append(idx)
+            pair[3].append(weight)
+        self._mixed_groups = [(pa, pb, np.asarray(indices), np.asarray(weights))
+                              for pa, pb, indices, weights in pairs.values()]
 
         # Stacked boom segment centers and CG probe
         if self._boom_batches:
@@ -239,7 +254,7 @@ class AeroModel:
     @classmethod
     def from_design(
         cls,
-        design: GliderDesign,
+        design: Design,
         validation: Optional[ValidationResult] = None,
         *,
         use_vlm: bool = True,
@@ -251,22 +266,24 @@ class AeroModel:
         if model is None:
             raise ValueError("Design could not be compiled into a StructuralModel")
 
-        spec_map: dict[str, LiftingSurfaceSpec] = {s.name: s for s in design.surfaces}
-
-        # Cache airfoils and polars per section
-        polar_by_surface: dict[str, list[AirfoilPolar]] = {}
-        for s_name, s_spec in spec_map.items():
-            polar_by_surface[s_name] = [
-                parse_airfoil(sec.airfoil, validate=False).polar() for sec in s_spec.sections
-            ]
+        polar_cache = {}
+        if model.frame is None:
+            profiles = {s.name: [sec.airfoil for sec in s.sections] for s in design.surfaces}
 
         batches: list[_StripBatch] = []
         for (s_name, side), side_model in model.surface_sides.items():
-            polars = polar_by_surface[s_name]
+            foils = (model.frame.airfoils[side_model.component_id]
+                     if model.frame is not None else profiles[s_name])
+            polars = []
+            for foil in foils:
+                key = foil.model_dump_json()
+                if key not in polar_cache:
+                    polar_cache[key] = parse_airfoil(foil, validate=False).polar()
+                polars.append(polar_cache[key])
             batch = cls._discretize_side(side_model, polars)
             batches.append(batch)
 
-        boom_batches = [cls._discretize_boom(bm) for bm in model.booms.values()]
+        boom_batches = [cls._discretize_boom(bm, frame=model.frame) for bm in model.booms.values()]
 
         # Reference wing area, span, MAC (use largest surface or total wing area)
         total_area = sum(float(np.sum(b.areas)) for b in batches)
@@ -306,7 +323,9 @@ class AeroModel:
         c_prof = get_construction_profile(getattr(design, "construction", "balsa_rib"))
         aero._roughness_cd_factor = float(c_prof.roughness_cd_factor)
         aero._pods = list(getattr(model, "pods", []) or [])
-        if use_vlm:
+        if model.frame is not None:
+            aero._build_influence()
+        elif use_vlm:
             aero._calibrate_with_vlm(model)
         else:
             aero._calibrate_lifting_line_fallback(model)
@@ -335,6 +354,7 @@ class AeroModel:
         alpha0s: list[float] = []
 
         sec_alpha0 = [_estimate_zero_lift_alpha(p) for p in section_polars]
+        edges = []
 
         for p in range(n_sec - 1):
             panel_span = float(np.linalg.norm(le[p + 1] - le[p]))
@@ -371,7 +391,7 @@ class AeroModel:
                     continue
                 e_span = s_perp / ds_perp
 
-                if side_model.side in ("right", "single"):
+                if side_model.side != "left":
                     e_up = np.cross(e_span, e_fwd)
                 else:
                     e_up = np.cross(e_fwd, e_span)
@@ -381,6 +401,7 @@ class AeroModel:
                 e_up /= up_norm
 
                 centers.append(center)
+                edges.append((qc0, qc1))
                 e_fwds.append(e_fwd)
                 e_spans.append(e_span)
                 e_ups.append(e_up)
@@ -431,10 +452,11 @@ class AeroModel:
             eta_lift=np.ones(n_strips, dtype=np.float64),
             k_ind=0.04,
             alpha0_rad=np.asarray(alpha0s, dtype=np.float64),
+            edges_b=np.asarray(edges),
         )
 
     @staticmethod
-    def _discretize_boom(bm: BoomModel, n_seg: int = 4) -> _BoomSegmentBatch:
+    def _discretize_boom(bm: BoomModel, n_seg: int = 4, *, frame=None) -> _BoomSegmentBatch:
         """Discretize a structural boom into slender-body aerodynamic segments."""
         centers = []
         for j in range(n_seg):
@@ -443,18 +465,67 @@ class AeroModel:
 
         w = bm.cs.c_width_m
         h = bm.cs.c_height_m
+        if frame is not None:
+            # CrossSectionProps stores extreme-fibre distances, half dimensions.
+            w, h = 2*w, 2*h
         d_eq = math.sqrt(max(w * h, 1e-8))
         seg_len = bm.length_m / n_seg
         is_rect = abs(bm.cs.iyy_area_m4 - (math.pi / 64.0) * d_eq**4) > 1e-12
+        end_factor = 1.
+        if frame is not None:
+            edge = frame.beams[bm.component_id]
+            is_rect = not edge.circular
+            # Subdividing a member at a mass or a joint creates no extra end caps.
+            end_factor = 0.5 * sum(
+                not any(other.member == edge.member and other is not edge and
+                        point in (other.start, other.end) for other in frame.beams.values())
+                for point in (edge.start, edge.end)
+            )
         return _BoomSegmentBatch(
             component_id=bm.component_id,
             centers_b=np.asarray(centers, dtype=np.float64),
             axis=bm.axis.copy(),
-            frontal_area=w * h if is_rect else 0.25 * math.pi * d_eq**2,
+            frontal_area=end_factor * (w * h if is_rect else 0.25 * math.pi * d_eq**2),
             axial_wetted_area=2.0 * (w + h) * seg_len if is_rect else math.pi * d_eq * seg_len,
             cross_area_seg=d_eq * seg_len,
             cd_cross=1.5 if is_rect else 1.05,
         )
+
+    def _build_influence(self):
+        """Linearized lifting line using the actual ordered 3D quarter-chord edges.
+
+        Each trailing leg is a semi-infinite vortex along -x. Opposite legs
+        with equal circulation cancel at a shared edge, including a seam.
+        A finite core regularizes near-coincident wake encounters.
+        """
+        edges = np.vstack([b.edges_b for b in self._batches])
+        wake_axis = np.array([-1., 0., 0.])
+        core2 = (0.02 * self._flat_chords[:, None])**2
+
+        def legs(origin):
+            r = self._flat_centers[:, None, :] - origin[None, :, :]
+            cross = np.cross(wake_axis, r)
+            distance = np.sqrt(np.sum(r*r, axis=2) + core2)
+            strength = (1 - r[:, :, 0] / distance) / (4*np.pi*(np.sum(cross*cross, axis=2) + core2))
+            return strength * np.einsum("ijk,ik->ij", cross, self._flat_e_up)
+
+        # Gamma/V = c*Cl/2. Solve all panels together, even at right-angle folds.
+        self._influence = (legs(edges[:, 1]) - legs(edges[:, 0])) * (0.5*self._flat_chords)
+        self._update_coupling(set())
+
+    def _update_coupling(self, removed):
+        if self._influence is None or self._removed == removed:
+            return
+        active = np.ones(self._n_strips)
+        for batch, start, end in self._batch_slices:
+            if batch.component_id in removed:
+                active[start:end] = 0
+        eye = np.eye(self._n_strips)
+        system = eye - 2*np.pi * self._influence * active
+        # Limit gain for almost coincident wake lines.
+        u, singular, vt = np.linalg.svd(system)
+        self._coupling = (vt.T / np.maximum(singular, 0.5)) @ u.T - eye
+        self._removed = frozenset(removed)
 
     def _calibrate_lifting_line_fallback(self, model: StructuralModel) -> None:
         """Analytical Prandtl finite-span calibration fallback."""
@@ -635,6 +706,13 @@ class AeroModel:
         blend_stall = ((np.abs(alpha_geom) - 0.244346095) / 0.13962634).clip(0.0, 1.0)
         eta_eff = eta_l * (1.0 - blend_stall) + blend_stall
         alpha_lookup = alpha0 + eta_eff * (alpha_geom - alpha0)
+        if self._coupling is not None:
+            incidence = (alpha_geom - alpha0) * (1 - blend_stall)
+            induced = self._coupling @ incidence
+            if strip_alt_m is not None:
+                g = 16 * np.maximum(strip_alt_m, 0.02) / self.ref_span_m
+                induced *= g*g / (1 + g*g)
+            alpha_lookup = alpha_geom + induced * (1 - blend_stall)
         re = np.maximum(v2d * chords / AIR_KINEMATIC_VISCOSITY_M2_S, 1.5e4)
 
         n = len(chords)
@@ -651,12 +729,12 @@ class AeroModel:
                     cl[g_idxs] = c_l
                     cd_p[g_idxs] = c_d
                     cm[g_idxs] = c_m
-                for g_i, pa, pb, wb in self._flat_mixed:
-                    cla, cda, cma = pa.lookup(alpha_lookup[g_i], re[g_i])
-                    clb, cdb, cmb = pb.lookup(alpha_lookup[g_i], re[g_i])
-                    cl[g_i] = (1.0 - wb) * cla + wb * clb
-                    cd_p[g_i] = (1.0 - wb) * cda + wb * cdb
-                    cm[g_i] = (1.0 - wb) * cma + wb * cmb
+                for pa, pb, idx, wb in self._mixed_groups:
+                    cla, cda, cma = pa.lookup(alpha_lookup[idx], re[idx])
+                    clb, cdb, cmb = pb.lookup(alpha_lookup[idx], re[idx])
+                    cl[idx] = (1.0 - wb) * cla + wb * clb
+                    cd_p[idx] = (1.0 - wb) * cda + wb * cdb
+                    cm[idx] = (1.0 - wb) * cma + wb * cmb
         else:
             # Map masked subset back to polars via original batch lookup
             g_to_loc = {int(g): loc for loc, g in enumerate(idx_mask)}
@@ -694,6 +772,10 @@ class AeroModel:
             cd = cd_p + (1.0 - blend_stall) * phi_ge * k_ind * (cl * cl)
         else:
             cd = cd_p + (1.0 - blend_stall) * k_ind * (cl * cl)
+        if self._coupling is not None:
+            # Lift tilts aft by the induced angle. This replaces the isolated
+            # aspect-ratio term, so induced drag is counted only once.
+            cd = cd_p + np.maximum(0., (alpha_geom - alpha_lookup) * cl)
         q_dyn = 0.5 * AIR_DENSITY_KG_M3 * v2d_sq
         lift_mag = q_dyn * areas * cl
         drag_mag = q_dyn * areas * cd
@@ -730,6 +812,8 @@ class AeroModel:
     ) -> AeroEvaluation:
         """Evaluate total aerodynamic body force, moment about CG, and per-strip forces."""
         detached = detached_components or set()
+        self._update_coupling(detached)
+        other_forces, strip_moments = {}, {}
 
         # Single batched wind sample across all strips, booms, and CG
         w_strips_flat: Optional[NDArray[np.float64]] = None
@@ -839,6 +923,8 @@ class AeroModel:
             total_force += f_slice.sum(axis=0)
             total_moment += m_slice.sum(axis=0)
             strip_force_map[(b.surface_name, b.side)] = (b.centers_b, f_slice)
+            if self._coupling is not None:
+                strip_moments[b.surface_name, b.side] = m_slice - _cross3_batch(b.centers_b - cg_body, f_slice)
 
         # Slender-body fuselage / boom drag and crossflow damping
         for bm_b, b0, b1 in self._boom_slices:
@@ -871,6 +957,8 @@ class AeroModel:
                 * v_cross
             )
             f_boom = f_axial + f_cross
+            if self._coupling is not None:
+                other_forces[bm_b.component_id] = bm_b.centers_b, f_boom
             total_force += f_boom.sum(axis=0)
             total_moment += _cross3_batch(r_cg, f_boom).sum(axis=0)
 
@@ -899,6 +987,8 @@ class AeroModel:
             s_side = 0.25 * math.pi * pod.length_m * pod.max_diameter_m
             f_p_cr = -0.5 * AIR_DENSITY_KG_M3 * (0.45 * s_side) * v_cr_mag * v_cr
             f_pod = f_p_ax + f_p_cr
+            if self._coupling is not None:
+                other_forces[pod.component_id] = pod.centroid_m[None, :], f_pod[None, :]
             total_force += f_pod
             total_moment += np.cross(r_p, f_pod)
 
@@ -931,6 +1021,8 @@ class AeroModel:
             beta_rad=beta_rad,
             cl_total=lift_total / q_ref,
             cd_total=drag_total / q_ref,
+            other_forces=other_forces,
+            strip_moments=strip_moments,
         )
 
     def evaluate_uniform(

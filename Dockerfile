@@ -36,6 +36,7 @@ COPY README.md ./
 COPY src ./src
 COPY --from=ui /app/src/gliderbench/mission_control/static ./src/gliderbench/mission_control/static
 COPY examples ./examples
+COPY docs/design-v2 ./docs/design-v2
 RUN uv sync --frozen --no-dev --no-editable
 
 COPY docker/entrypoint.sh /usr/local/bin/gliderbench-entrypoint

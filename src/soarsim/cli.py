@@ -14,7 +14,7 @@ from typing import Any, Optional
 import typer
 
 from soarsim.airfoils import validate_airfoil
-from soarsim.schema import GliderDesign, load_design
+from soarsim.schema import Design, design_version, load_design
 from soarsim.structure import ValidationResult, validate_design
 from soarsim.viewer import generate_replay_html
 from soarsim.wind import DEV_WIND_PROFILES, get_wind_profile
@@ -99,13 +99,19 @@ def _termination_of(sim_result: Any, events: list[dict[str, Any]]) -> str:
     return "unknown"
 
 
-def _run_static_validation(design_path: Path) -> tuple[GliderDesign, ValidationResult]:
+def _run_static_validation(design_path: Path) -> tuple[Design, ValidationResult]:
     design = load_design(design_path)
-    res = validate_design(design, airfoil_validator=validate_airfoil)
+    ledger_path = _resolve_ledger_path()
+    ledger = _read_ledger(ledger_path) if ledger_path and ledger_path.is_file() else {}
+    expected = ledger.get("design_version")
+    if expected is not None and design_version(design) != expected:
+        raise ValueError(f"This workspace requires design v{expected}")
+    res = validate_design(design, airfoil_validator=validate_airfoil,
+                          allowed_construction=ledger.get("construction_class"))
     return design, res
 
 
-def _print_validation_summary(design: GliderDesign, res: ValidationResult) -> None:
+def _print_validation_summary(design: Design, res: ValidationResult) -> None:
     status = "PASS" if res.valid else "FAIL"
     typer.echo(f"Validation: {status} ({design.name})")
     typer.echo(
@@ -240,7 +246,7 @@ def _write_flight_outputs(
     return csv_path, events_path, last_row
 
 
-def _execute_sim(design: GliderDesign, val_res: ValidationResult, wind_field: Any) -> Any:
+def _execute_sim(design: Design, val_res: ValidationResult, wind_field: Any) -> Any:
     """Build aerodynamic model and run 6-DoF simulation."""
     from soarsim.aero import AeroModel
     from soarsim.sim import simulate_flight
@@ -405,6 +411,7 @@ def submit_cmd(
 
     design_sha = design_digest(design_bytes)
     manifest = {
+        "design_version": design_version(design),
         "design_name": design.name,
         "design_path": str(design_path.resolve()),
         "design_sha256": design_sha,

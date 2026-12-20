@@ -886,7 +886,7 @@ export function mount(el, params, ctx) {
       : (queued || !r.elapsed_s ? dash : fmtDuration(r.elapsed_s));
     return {
       run: `<a class="mono rid" href="#/run/${encodeURIComponent(r.run_id)}" title="${esc(r.run_id)}">${esc(r.run_id)}</a>`,
-      model: `<span class="m2" title="${esc(r.model || "Auto-detect the loaded model")}">${esc(r.model ? modelName(r.model) : "Auto-detect")}<small>${modeLabel(r.mode)}${r.starting_design === "blank" ? " · blank-slate" : ""}</small></span>`,
+      model: `<span class="m2" title="${esc(r.model || "Auto-detect the loaded model")}">${esc(r.model ? modelName(r.model) : "Auto-detect")}<small>v${r.design_version === 2 ? 2 : 1} · ${modeLabel(r.mode)}${r.starting_design === "blank" ? " · blank-slate" : ""}</small></span>`,
       status: statusHTML(r.status, next),
       flights: `${r.flights_used}/${r.flight_budget}`,
       turns: queued ? dash : String(r.turn),

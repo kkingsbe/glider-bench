@@ -1,0 +1,49 @@
+schema_version: 2
+name: starter_glider
+construction: balsa_rib
+reference_member: fuselage
+points_m:
+  nose:       [0.40, 0, 0]
+  trim:       [0.3475, 0, 0]
+  center:     [-0.020, 0, 0]
+  rear:       [-0.632, 0, 0]
+  main_left:  [-0.027, -0.449, -0.031]
+  main_right: [-0.027,  0.449, -0.031]
+  tail_left:  [-0.640, -0.160, 0]
+  tail_right: [-0.640,  0.160, 0]
+  fin_top:    [-0.660, 0, -0.110]
+stock:
+  spine: {shape: solid_rect, material: balsa, width_m: 0.012, height_m: 0.018}
+  main: {shape: solid_rect, material: spruce, width_m: 0.004, height_m: 0.006}
+  tail: {shape: solid_rect, material: balsa, width_m: 0.003, height_m: 0.0022}
+members:
+  fuselage: {stock: spine, path: [nose, trim, center, rear]}
+  wing: {stock: main, path: [main_left, center, main_right]}
+  tailplane: {stock: tail, path: [tail_left, rear, tail_right]}
+  fin: {stock: tail, path: [rear, fin_top]}
+joints:
+  center: {kind: bonded}
+  rear: {kind: bonded}
+sections:
+  wing_root: {chord_m: 0.14, spar_x_frac: 0.30, incidence_deg: 2, airfoil: {naca4: "2410"}}
+  wing_tip: {chord_m: 0.11, spar_x_frac: 0.30, incidence_deg: 1, airfoil: {naca4: "2410"}}
+  tail_root: {chord_m: 0.08, spar_x_frac: 0.30, incidence_deg: -0.2, airfoil: {naca4: "0009"}}
+  tail_tip: {chord_m: 0.06, spar_x_frac: 0.30, incidence_deg: -0.2, airfoil: {naca4: "0009"}}
+  fin_root: {chord_m: 0.085, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {naca4: "0009"}}
+  fin_tip: {chord_m: 0.06, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {naca4: "0009"}}
+surfaces:
+  main_wing:
+    spar: wing
+    stations: {main_left: wing_tip, center: wing_root, main_right: wing_tip}
+    structure: {rib_thickness_m: 0.002, rib_spacing_m: 0.06}
+  h_stab:
+    spar: tailplane
+    stations: {tail_left: tail_tip, rear: tail_root, tail_right: tail_tip}
+    structure: {rib_thickness_m: 0.0015, rib_spacing_m: 0.055, le_width_m: 0.003, le_height_m: 0.003, te_width_m: 0.004, te_height_m: 0.0015}
+  v_fin:
+    spar: fin
+    stations: {rear: fin_root, fin_top: fin_tip}
+    structure: {rib_thickness_m: 0.0015, rib_spacing_m: 0.055, le_width_m: 0.003, le_height_m: 0.003, te_width_m: 0.004, te_height_m: 0.0015}
+masses:
+  nose_trim: {at: trim, mass_kg: 0.024, material: lead}
+launch: {elevation_deg: 0, speed_mps: 10.5}

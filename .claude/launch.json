@@ -82,6 +82,33 @@
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["tests/stub_openai_server.py", "--port", "8796", "--script", "submit"],
       "port": 8796
+    },
+    {
+      "name": "mc-stage1-before",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs", "--port", "8785"],
+      "env": {
+        "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\home-before",
+        "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\home-design-loop\\src"
+      },
+      "port": 8785
+    },
+    {
+      "name": "mc-stage1-after",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs", "--port", "8786"],
+      "env": {
+        "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\home-after",
+        "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\src"
+      },
+      "port": 8786
+    },
+    {
+      "name": "mc-stage1-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\frontend", "run", "dev"],
+      "env": {"MC_API_URL": "http://127.0.0.1:8786"},
+      "port": 5173
     }
   ]
 }

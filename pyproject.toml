@@ -36,7 +36,7 @@ where = ["src"]
 include = ["soarsim*", "gliderbench*"]
 
 [tool.setuptools.package-data]
-"gliderbench" = ["sandbox.Dockerfile", "data/*.json"]
+"gliderbench" = ["sandbox.Dockerfile", "data/*.json", "starter_v2.yaml"]
 "gliderbench.mission_control" = ["static/**"]
 
 [tool.pytest.ini_options]
