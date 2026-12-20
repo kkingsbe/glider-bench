@@ -1,0 +1,162 @@
+.layout {
+  display: grid;
+  grid-template-columns: 250px minmax(0, 1fr);
+  gap: 0;
+}
+.list {
+  border-right: 1px solid var(--line);
+  padding: var(--s3) 0;
+  max-height: 420px;
+  overflow: auto;
+}
+.list button.item {
+  display: block;
+  width: 100%;
+  text-align: left;
+  background: none;
+  border: 0;
+  border-left: 0;
+  color: var(--ink);
+  padding: 6px var(--s4);
+  cursor: pointer;
+  font: inherit;
+}
+.list button.item:hover {
+  background: var(--raised);
+}
+.list button.item[aria-current="true"] {
+  background: var(--raised);
+  box-shadow: inset 0 0 0 1px var(--line-strong);
+}
+.list .item .sub {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.addRow {
+  padding: 8px 16px;
+}
+.form {
+  padding: var(--s4);
+  display: grid;
+  gap: var(--s3);
+  align-content: start;
+}
+dialog:global(.sheet).ep {
+  width: min(920px, calc(100vw - 48px));
+}
+.form {
+  max-height: calc(100vh - 170px);
+  overflow: auto;
+}
+.global {
+  display: grid;
+  gap: var(--s1);
+  padding: var(--s3) var(--s4);
+  border-top: 1px solid var(--line);
+  margin-top: var(--s2);
+}
+.global .hint,
+.cost .hint {
+  color: var(--ink-3);
+  font-size: var(--fs-xs);
+  margin: 0;
+}
+.global :global(.input) {
+  width: 0;
+}
+.cost {
+  display: grid;
+  gap: var(--s3);
+  border-top: 1px solid var(--line) !important;
+  padding-top: var(--s3) !important;
+}
+.cost legend {
+  float: left;
+  width: 100%;
+  margin-bottom: var(--s2);
+  font-size: var(--fs-s);
+  color: var(--ink);
+  font-weight: 600;
+}
+.cost .costSeg {
+  justify-self: start;
+}
+.prices {
+  display: grid;
+  gap: var(--s2);
+}
+.pricesHead {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--s2);
+  flex-wrap: wrap;
+}
+.pricesHead .lbl {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+.priceTable {
+  width: 100%;
+  border-collapse: collapse;
+  table-layout: fixed;
+}
+.priceTable th {
+  text-align: left;
+  font-weight: 400;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  padding: 0 var(--s1) var(--s1);
+}
+.priceTable td {
+  padding: 2px var(--s1);
+}
+.priceTable th:first-child {
+  width: 38%;
+}
+.priceTable th:last-child {
+  width: 30px;
+}
+.priceTable :global(.input) {
+  width: 100%;
+  height: var(--ctl-h-s);
+  padding: 0 6px;
+  font-size: var(--fs-xs);
+}
+.prices[data-mode="tokens"] td:has(> [data-f="watts"]) {
+  display: none;
+}
+.prices[data-mode="energy"] td:has(> [data-f="input"]),
+.prices[data-mode="energy"] td:has(> [data-f="output"]),
+.prices[data-mode="energy"] td:has(> [data-f="cache_read"]),
+.prices[data-mode="energy"] td:has(> [data-f="cache_write"]) {
+  display: none;
+}
+.prices[data-mode="energy"] .priceTable th:first-child {
+  width: auto;
+}
+.prices[data-mode="energy"] .priceTable th.fWatts {
+  width: 120px;
+}
+.testResult {
+  min-height: var(--lh);
+}
+.testResult.ok {
+  color: var(--ok);
+}
+.testResult.bad {
+  color: var(--break-text);
+}
+@media (max-width: 760px) {
+  .layout {
+    grid-template-columns: 1fr;
+  }
+  .list {
+    border-right: 0;
+    border-bottom: 1px solid var(--line);
+  }
+}

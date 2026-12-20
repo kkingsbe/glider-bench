@@ -1,20 +1,21 @@
 // Hand-written types for the parts of api.js the React code uses.
 import type { LiveDesign, LiveMeta, PathsData, RunsResponse } from "../home/types";
+import type {
+  EndpointModel,
+  EndpointProfile,
+  EndpointSettings,
+  EndpointsResponse,
+  ModelConfig,
+  ModelSettingsCatalog,
+  ModelsRequest,
+  PriceSuggestionsResponse,
+} from "../dialogs/types";
+
+export type { EndpointModel, EndpointProfile };
 
 export class ApiError extends Error {
   status: number;
   constructor(status: number, message: string);
-}
-
-export interface EndpointProfile {
-  name: string;
-  base_url: string;
-  has_key?: boolean;
-}
-
-export interface EndpointModel {
-  id: string;
-  loaded?: boolean;
 }
 
 export interface DeleteRunsResult {
@@ -41,8 +42,19 @@ export interface Api {
   stopRun(runId: string): Promise<unknown>;
   /** Live stream for one run; returns close(). */
   stream(runId: string, since: number, handlers?: StreamHandlers): () => void;
-  endpoints(): Promise<{ profiles: EndpointProfile[] }>;
-  models(endpointName: string): Promise<{ models: EndpointModel[] }>;
+  endpoints(): Promise<EndpointsResponse>;
+  saveEndpoint(body: Record<string, unknown>): Promise<unknown>;
+  deleteEndpoint(name: string): Promise<unknown>;
+  /** App-wide cost settings. */
+  saveCostSettings(body: { usd_per_kwh: number | null }): Promise<{ settings: EndpointSettings }>;
+  priceSuggestions(body: { base_url: string; models: string[] }): Promise<PriceSuggestionsResponse>;
+  /** `bodyOrName`: a profile name, or {base_url, api_key?}. */
+  models(bodyOrName: ModelsRequest): Promise<{ models: EndpointModel[] }>;
+  createRuns(body: Record<string, unknown>): Promise<{ run_ids: string[] }>;
+  modelSettings(endpoint: string | null, model: string | null): Promise<ModelSettingsCatalog>;
+  validateModelConfig(config: ModelConfig): Promise<{ config: ModelConfig | null }>;
+  savePreset(name: string, config: ModelConfig): Promise<{ name: string; config: ModelConfig }>;
+  deletePreset(name: string): Promise<unknown>;
   deleteRuns(runIds: string[]): Promise<DeleteRunsResult>;
   restoreRuns(trashIds: string[]): Promise<RestoreRunsResult>;
 }

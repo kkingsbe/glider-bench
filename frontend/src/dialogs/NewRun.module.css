@@ -1,0 +1,86 @@
+.modelsBox {
+  border: 1px solid var(--line-field);
+  border-radius: var(--r);
+  background: var(--field);
+  max-height: 188px;
+  overflow: auto;
+}
+.modelsBox .mRow {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  min-height: 30px;
+  padding: 0 var(--s2) 0 var(--s3);
+}
+.modelsBox .mRow > label {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: 1;
+  min-width: 0;
+  align-self: stretch;
+  cursor: pointer;
+}
+.modelsBox .mRow:hover {
+  background: var(--raised);
+}
+.modelsBox .mRow :global(.mono) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  flex: 1;
+}
+.modelsBox .mSet {
+  flex: none;
+  max-width: 46%;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  display: inline-block;
+  line-height: calc(var(--ctl-h-s) - 2px);
+}
+.modelsBox .mSet.on {
+  color: var(--ink);
+  border-color: var(--line-strong);
+  font-family: var(--font-mono);
+  font-weight: 400;
+}
+.modelsBox .loaded {
+  color: var(--ok);
+  font-size: var(--fs-xs);
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+}
+.modelsBox .loaded::before {
+  content: "";
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: var(--ok);
+}
+.modelsBox .note {
+  padding: var(--s3);
+  color: var(--ink-2);
+}
+details.adv > summary {
+  cursor: pointer;
+  color: var(--ink-2);
+  font-weight: 500;
+  height: var(--ctl-h);
+  display: flex;
+  align-items: center;
+}
+details.adv > summary:hover {
+  color: var(--ink);
+}
+details.adv[open] > summary {
+  margin-bottom: var(--s2);
+}
+.advBody {
+  display: grid;
+  gap: var(--s3);
+}
+.advBody .checks {
+  display: flex;
+  gap: var(--s5);
+}
