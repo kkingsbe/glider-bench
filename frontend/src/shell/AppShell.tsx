@@ -1,13 +1,55 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
+import { createPortal } from "react-dom";
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
 import { ENDPOINT_STATUS_KEY } from "../lib/endpointStatus";
+import { COMPARE_TITLE } from "../lib/routes";
 import { createShell } from "./actions";
 import { EndpointStatusButton } from "./EndpointStatusButton";
 import { LegacyPage } from "./LegacyPage";
-import { ShellContext } from "./ShellContext";
+import { ShellContext, useShell } from "./ShellContext";
 import { ThemeToggle } from "./ThemeToggle";
 import { Toast } from "./Toast";
+
+// The Compare page is React all the way down and is loaded on demand, so Observable Plot and d3
+// are not part of the runs home or run detail downloads.
+const ComparePage = lazy(() => import("../compare/ComparePage"));
+
+/**
+ * Renders React children into the shell's `main#view`, which legacy pages also draw into with
+ * plain DOM calls. The portal target is a detached div that this component swaps in, so nothing
+ * a previous page left behind survives and nothing React owns is touched by legacy code.
+ */
+function ViewPortal({ children }: { children: ReactNode }) {
+  const { viewRef } = useShell();
+  const [host] = useState(() => document.createElement("div"));
+  useEffect(() => {
+    const view = viewRef.current;
+    if (!view) return;
+    view.replaceChildren(host);
+    return () => host.remove();
+  }, [host, viewRef]);
+  return createPortal(children, host);
+}
+
+function CompareRoute() {
+  useEffect(() => {
+    document.title = COMPARE_TITLE;
+  }, []);
+  return (
+    <ViewPortal>
+      <Suspense
+        fallback={
+          <p className="dim" style={{ padding: "var(--s5)" }}>
+            Loading comparison…
+          </p>
+        }
+      >
+        <ComparePage />
+      </Suspense>
+    </ViewPortal>
+  );
+}
 
 function RunRoute() {
   const { "*": runId } = useParams();
@@ -18,6 +60,7 @@ export function AppShell() {
   const navigate = useNavigate();
   const { pathname } = useLocation();
   const queryClient = useQueryClient();
+  const onCompare = pathname === "/compare";
   const [nonce, setNonce] = useState(0);
   const viewRef = useRef<HTMLElement>(null);
 
@@ -63,12 +106,12 @@ export function AppShell() {
           Brochure
         </a>
         <nav className="tabs" aria-label="Sections">
-          <a id="tab-runs" href="#/" aria-current="page">
+          <a id="tab-runs" href="#/" aria-current={onCompare ? undefined : "page"}>
             Runs
           </a>
-          <button id="tab-compare" type="button" disabled title="Compare arrives in Phase 2">
+          <a id="tab-compare" href="#/compare" aria-current={onCompare ? "page" : undefined}>
             Compare
-          </button>
+          </a>
           <button id="tab-endpoints" type="button" onClick={() => void openEndpoints()}>
             Endpoints
           </button>
@@ -89,6 +132,7 @@ export function AppShell() {
       <Routes>
         <Route path="/" element={<LegacyPage kind="home" />} />
         <Route path="/run/*" element={<RunRoute />} />
+        <Route path="/compare" element={<CompareRoute />} />
         <Route path="*" element={<Navigate to="/" replace />} />
       </Routes>
     </ShellContext>
