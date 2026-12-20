@@ -12,7 +12,7 @@ from pathlib import Path
 
 import pytest
 
-from stub_openai_server import StubServer
+from stub_openai_server import StubServer, _tool_call
 
 SECRET = "sk-test-secret-1234567890"
 ROOT = Path(__file__).resolve().parents[1]
@@ -89,18 +89,35 @@ def test_submit_completes_and_writes_run_files(tmp_path: Path) -> None:
     assert SECRET not in out
 
 
-def test_blank_start_runs_without_a_design_and_scores_invalid(tmp_path: Path) -> None:
+@pytest.mark.parametrize("stream_args", [(), ("--no-stream",)])
+def test_blank_start_runs_without_a_design_and_scores_invalid(tmp_path: Path, stream_args) -> None:
+    from soarsim.schema_docs import schema_markdown
+
+    requests = []
+
+    class SchemaReader(StubServer):
+        def _reply_for(self, req):
+            requests.append(req["messages"])
+            if len(requests) == 1:
+                return "", [_tool_call("read_file", {"path": "DESIGN_SCHEMA.md"}, 1)]
+            return super()._reply_for(req)
+
     run_dir = tmp_path / "run"
-    with StubServer(script="slow", port=0, delay=0) as stub:
+    with SchemaReader(script="slow", port=0, delay=0) as stub:
         proc = _spawn(
-            run_dir, stub.base_url, "--starting-design", "blank", "--max-turns", "2", "--no-efficiency"
+            run_dir, stub.base_url, "--starting-design", "blank", "--max-turns", "2", "--no-efficiency",
+            *stream_args,
         )
         code, out = _finish(proc, 120)
     assert code == 0, out
     live = _live(run_dir)
     assert live["status"] == "completed" and live["starting_design"] == "blank"
     workspace = run_dir / "workspace"
-    assert (workspace / "DESIGN_SCHEMA.md").exists()
+    schema = (workspace / "DESIGN_SCHEMA.md").read_text(encoding="utf-8")
+    assert schema == schema_markdown()
+    first, second = requests
+    assert first[-1]["role"] == "user" and first[-1]["content"].count(schema) == 1
+    assert second[-1]["role"] == "tool" and second[-1]["content"].split("\n", 1)[1] == schema
     assert not (workspace / "design.yaml").exists()
     summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
     assert summary["conditions"]["starting_design"] == "blank"

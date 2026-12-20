@@ -5,6 +5,10 @@ configuration fingerprint (model, endpoint, mode, budget, track, split, sensors,
 turn and token limits, temperature, starting design and the prompts) and its simulator and
 seed-set fingerprint must both match. Anything else is a result for a different experiment.
 
+Cost: an entry (or `defaults`) can name a Mission Control endpoint profile with `endpoint:`
+and/or carry an inline `cost:` block; see gliderbench.cost. Cost settings are not part of the
+fingerprint, and a reused run keeps the cost it recorded.
+
 `repeats: N` (in `defaults` or per model) runs a model N independent times, so the dashboard
 can report run-to-run variation. Five or more is the recommendation for a published ranking.
 """
@@ -21,6 +25,7 @@ import yaml
 
 from gliderbench.agent_runner import _normalize_base_url, prompt_fingerprint, run_openai_agent
 from gliderbench.config import RunConfig, evaluation_fingerprint, resolve_run_config, run_fingerprint, simulator_fingerprint
+from gliderbench.cost import CostConfigError, cost_config_for
 from gliderbench.dashboard import generate_leaderboard_dashboard
 
 RECOMMENDED_REPEATS = 5
@@ -48,6 +53,11 @@ def _model_config(merged: dict[str, Any]) -> dict[str, Any] | None:
     return normalize_model_config(raw) if raw is not None else None
 
 
+def _cost_config(merged: dict[str, Any]) -> dict[str, Any] | None:
+    """The entry's cost settings, frozen now: its `endpoint:` profile and/or inline `cost:` block."""
+    return cost_config_for(merged.get("endpoint"), merged.get("cost"))
+
+
 def _temperature(merged: dict[str, Any]) -> float:
     sampling = (_model_config(merged) or {}).get("sampling") or {}
     return float(sampling.get("temperature", merged.get("temperature", 0.6)))
@@ -65,6 +75,7 @@ def expected_fingerprints(merged: dict[str, Any], cfg: RunConfig) -> dict[str, s
         track=cfg.track,  # type: ignore[arg-type]
         noisy_sensors=cfg.noisy_sensors,
         starting_design=cfg.starting_design,
+        construction_class=cfg.construction_class,
     )
     readme = _build_readme(
         cfg.flight_budget,
@@ -141,6 +152,10 @@ def run_model_sweep(
         merged = {**defaults, **entry}
         name = str(entry["name"])
         cfg = _entry_config(merged)
+        try:
+            _cost_config(merged)  # an unknown profile or a bad price fails now, not mid-sweep
+        except CostConfigError as exc:
+            raise ValueError(f"'{name}': {exc}") from None
         repeats = int(merged.get("repeats", 1))
         if repeats < 1:
             raise ValueError(f"'repeats' must be >= 1 for '{name}', got {repeats}")
@@ -213,6 +228,7 @@ def run_model_sweep(
             python_sandbox=str(merged.get("python_sandbox", os.environ.get("GLIDERBENCH_PYTHON_SANDBOX", "auto"))),
             efficiency=bool(merged.get("efficiency", True)),
             model_config=_model_config(merged),
+            cost_config=_cost_config(merged),
         )
 
     dash_path = generate_leaderboard_dashboard(root, root / "_dashboard", exclude=skipped_stale)

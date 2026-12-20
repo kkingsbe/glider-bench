@@ -226,13 +226,16 @@ def provision_cmd(
     if starter is not None and cfg.starting_design == "blank":
         raise typer.BadParameter("--starter cannot be used with --starting-design blank")
 
-    ws = provision_workspace(
-        workspace_dir,
-        config=cfg,
-        ledger_dir=ledger_dir,
-        starter_yaml=starter,
-        overwrite=overwrite,
-    )
+    try:
+        ws = provision_workspace(
+            workspace_dir,
+            config=cfg,
+            ledger_dir=ledger_dir,
+            starter_yaml=starter,
+            overwrite=overwrite,
+        )
+    except ConfigError as exc:
+        raise typer.BadParameter(str(exc)) from None
     typer.echo(f"Workspace provisioned: {ws.workspace_dir}")
     typer.echo(f"Mode: {ws.mode} | Flight budget: {ws.flight_budget}")
     typer.echo(f"SOARSIM_LEDGER_PATH={ws.ledger_path}")
@@ -355,6 +358,18 @@ def run_agent_cmd(
         "extra llama-server arguments, sampling...). Load settings need an Unsloth Studio endpoint. "
         "A run.json works too: its params.model_config is used.",
     ),
+    endpoint: Optional[str] = typer.Option(
+        None,
+        "--endpoint",
+        help="Mission Control endpoint profile whose cost settings (prices, watts, $/kWh) this run is charged at. "
+        "Does not change --base-url or --api-key.",
+    ),
+    cost: Optional[Path] = typer.Option(
+        None,
+        "--cost",
+        help="JSON or YAML file of cost settings ({mode: tokens, input: 0.27, output: 1.1, cache_read: 0.07} "
+        "in $ per 1M tokens, or {mode: energy, watts: 450, usd_per_kwh: 0.15}); applied on top of --endpoint.",
+    ),
     live_ui: bool = typer.Option(False, "--live-ui", help="Print the Mission Control link for this run."),
     ui_port: int = typer.Option(8770, "--ui-port", help="Port of the Mission Control server (`gliderbench ui`)."),
 ) -> None:
@@ -385,6 +400,13 @@ def run_agent_cmd(
             loaded_model_config = read_model_config_file(model_config)
         except (OSError, ValueError) as exc:
             raise typer.BadParameter(f"--model-config {model_config}: {exc}") from None
+    from gliderbench.cost import CostConfigError, cost_config_for, read_cost_file
+
+    try:
+        inline_cost = read_cost_file(cost) if cost is not None else None
+        frozen_cost = cost_config_for(endpoint, inline_cost)
+    except (OSError, CostConfigError) as exc:
+        raise typer.BadParameter(f"cost settings: {exc}") from None
     if live_ui:
         import socket
 
@@ -414,6 +436,7 @@ def run_agent_cmd(
         python_sandbox=python_sandbox,
         efficiency=efficiency,
         model_config=loaded_model_config,
+        cost_config=frozen_cost,
     )
 
 

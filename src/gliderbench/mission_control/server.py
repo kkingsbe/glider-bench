@@ -5,6 +5,7 @@ from __future__ import annotations
 import ipaddress
 import json
 import mimetypes
+import os
 import socket
 import threading
 import time
@@ -33,6 +34,7 @@ from .runs import (
 )
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
+LANDING_DIR = STATIC_DIR.parents[3] / "landing"
 MAX_BODY = 1_000_000
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 WILDCARD_HOSTS = {"", "0.0.0.0", "::", "[::]"}
@@ -85,6 +87,38 @@ def _local_host_names() -> set[str]:
     return names
 
 
+def _public_origins() -> tuple[set[str], set[str]]:
+    """Origins and Host values allowed by GLIDERBENCH_PUBLIC_URL (comma separated).
+
+    A Cloudflare Tunnel (or another reverse proxy) forwards the public Host and sends the
+    public Origin with browser requests. Without these, Mission Control's DNS-rebinding guard
+    rejects both with 403.
+    """
+    origins: set[str] = set()
+    hosts: set[str] = set()
+    for raw in os.environ.get("GLIDERBENCH_PUBLIC_URL", "").split(","):
+        raw = raw.strip()
+        if not raw:
+            continue
+        try:
+            parts = urllib.parse.urlsplit(raw)
+            port = parts.port
+        except ValueError:
+            raise ValueError(f"GLIDERBENCH_PUBLIC_URL has an invalid URL or port: {raw!r}") from None
+        scheme = parts.scheme.lower()
+        hostname = (parts.hostname or "").lower()
+        if scheme not in {"http", "https"} or not hostname:
+            raise ValueError(f"GLIDERBENCH_PUBLIC_URL must include an http:// or https:// origin: {raw!r}")
+        if parts.username is not None or parts.password is not None or parts.path not in {"", "/"} or parts.query or parts.fragment:
+            raise ValueError(f"GLIDERBENCH_PUBLIC_URL must be an origin without credentials, path, query or fragment: {raw!r}")
+        host = f"[{hostname}]" if ":" in hostname else hostname
+        if port is not None and port != (443 if scheme == "https" else 80):
+            host = f"{host}:{port}"
+        hosts.add(host)
+        origins.add(f"{scheme}://{host}")
+    return origins, hosts
+
+
 class MissionControlServer(ThreadingHTTPServer):
     daemon_threads = True
     launcher: RunLauncher
@@ -101,7 +135,8 @@ def _make_handler(
     runs_dir: Path, launcher: RunLauncher, store: EndpointStore, bound_host: str, presets: PresetStore
 ) -> type[BaseHTTPRequestHandler]:
     wildcard = bound_host in WILDCARD_HOSTS
-    allowed_hosts = set(LOCAL_HOSTS) | _local_host_names()
+    public_origins, public_hosts = _public_origins()
+    allowed_hosts = set(LOCAL_HOSTS) | _local_host_names() | public_hosts
     if not wildcard:
         allowed_hosts.add(_split_host(bound_host if ":" not in bound_host else f"[{bound_host}]"))
 
@@ -144,9 +179,14 @@ def _make_handler(
                 self._error(403, "Forbidden host", close=True)
                 return False
             origin = self.headers.get("Origin")
-            if origin is not None and origin.strip().lower() != f"http://{host_header.strip().lower()}":
-                self._error(403, "Forbidden origin", close=True)
-                return False
+            if origin is not None:
+                origin = origin.strip().lower()
+                # Direct Mission Control access speaks plain HTTP; a public hostname is only
+                # trusted with the scheme configured in GLIDERBENCH_PUBLIC_URL.
+                same_origin = f"http://{host_header.strip().lower()}"
+                if origin not in public_origins and (host in public_hosts or origin != same_origin):
+                    self._error(403, "Forbidden origin", close=True)
+                    return False
             if need_json:
                 ctype = (self.headers.get("Content-Type") or "").split(";")[0].strip().lower()
                 if ctype != "application/json":
@@ -210,6 +250,12 @@ def _make_handler(
                 body = self._read_body()
                 self._send_json({"run_ids": launcher.create_runs(body)}, status=201)
                 return
+            if parts == ["api", "runs", "delete"]:
+                self._send_json(launcher.delete_runs(self._read_body()))
+                return
+            if parts == ["api", "runs", "restore"]:
+                self._send_json(launcher.restore_runs(self._read_body()))
+                return
             if len(parts) == 4 and parts[:2] == ["api", "run"] and parts[3] == "stop":
                 self._read_body()
                 self._send_json({"status": launcher.stop_run(parts[2])})
@@ -256,6 +302,35 @@ def _make_handler(
             if parts == ["api", "model-presets"]:
                 self._send_json(presets.upsert(self._read_body()))
                 return
+            if parts == ["api", "cost-settings"]:
+                self._send_json({"settings": store.save_settings(self._read_body())})
+                return
+            if parts == ["api", "endpoints", "price-suggestions"]:
+                # Prices from the bundled LiteLLM snapshot for the models named, to prefill the
+                # endpoint's price table. Never fetched over the network.
+                from gliderbench.cost import load_price_snapshot, suggest_prices
+
+                body = self._read_body()
+                if not isinstance(body, dict):
+                    raise ApiError(400, "Body must be a JSON object")
+                models = body.get("models")
+                if not isinstance(models, list) or not all(isinstance(m, str) for m in models):
+                    raise ApiError(400, "'models' must be a list of model ids")
+                base_url = body.get("base_url")
+                if body.get("endpoint") is not None:
+                    prof = store.get(str(body["endpoint"]))
+                    if prof is None:
+                        raise ApiError(404, f"Endpoint '{body['endpoint']}' not found")
+                    base_url = prof["base_url"]
+                snap = load_price_snapshot()
+                self._send_json(
+                    {
+                        "prices": suggest_prices(models, base_url if isinstance(base_url, str) else None, snap),
+                        "source": snap.get("source"),
+                        "snapshot_date": snap.get("snapshot_date"),
+                    }
+                )
+                return
             if parts == ["api", "model-config", "validate"]:
                 from gliderbench.model_config import ModelConfigError, normalize_model_config
 
@@ -281,13 +356,17 @@ def _make_handler(
             if path.startswith("/static/"):
                 self._send_static(urllib.parse.unquote(path[len("/static/"):]))
                 return
+            if path == "/brochure" or path.startswith("/brochure/"):
+                rel = urllib.parse.unquote(path[len("/brochure"):]).lstrip("/")
+                self._send_file(LANDING_DIR.resolve(), rel or "index.html")
+                return
 
             if path == "/api/runs":
                 runs, queue = list_runs_with_queue(runs_dir)
                 self._send_json({"runs": runs, "queue": queue})
                 return
             if path == "/api/endpoints":
-                self._send_json({"profiles": store.list_public()})
+                self._send_json({"profiles": store.list_public(), "settings": store.settings()})
                 return
             if path == "/api/model-presets":
                 self._send_json({"presets": presets.list()})
@@ -355,7 +434,9 @@ def _make_handler(
         # -- static ---------------------------------------------------------
 
         def _send_static(self, rel: str) -> None:
-            root = STATIC_DIR.resolve()
+            self._send_file(STATIC_DIR.resolve(), rel)
+
+        def _send_file(self, root: Path, rel: str) -> None:
             try:
                 target = (root / rel).resolve()
                 target.relative_to(root)

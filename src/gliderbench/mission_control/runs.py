@@ -29,6 +29,7 @@ from typing import Any
 
 import numpy as np
 
+from gliderbench.cost import cost_brief
 from gliderbench.ledger_paths import recorded_path
 from soarsim.schema import load_design
 from soarsim.structure import validate_design
@@ -386,6 +387,10 @@ def _load_flight_replay_payload(run_dir: Path, flight_index: int) -> dict[str, A
 TERMINAL_STATUSES = ("completed", "failed", "stopped")
 BLOCKING_STATUSES = ("starting", "running")
 CAN_STOP_STATUSES = ("queued", "starting", "running", "interrupted")
+# A run whose worker is gone. Queued runs are taken off the queue with Stop instead.
+CAN_DELETE_STATUSES = TERMINAL_STATUSES + ("interrupted",)
+# Deleted runs move here; the "_" prefix keeps it out of every run listing.
+TRASH_DIR = "_trash"
 HEARTBEAT_FRESH_S = 15.0
 STARTING_GRACE_S = 60.0
 
@@ -537,6 +542,15 @@ def _is_run_dir(d: Path) -> bool:
     return any((d / n).exists() for n in ("workspace", "transcript.json", "live_state.json", "run.json"))
 
 
+def _run_cost(live: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any] | None:
+    """The run's cost block: the final one from run_summary.json, else the running one."""
+    for src in (summary, live):
+        c = src.get("cost")
+        if isinstance(c, dict) and c:
+            return c
+    return None
+
+
 def _list_item(d: Path, now: float) -> dict[str, Any]:
     live_raw = _read_json_safe(d / "live_state.json")
     live = live_raw if isinstance(live_raw, dict) else {}
@@ -592,8 +606,10 @@ def _list_item(d: Path, now: float) -> dict[str, Any]:
         "started_at": run_json.get("started_at"),
         "updated_at": updated_at,
         "elapsed_s": float(live.get("elapsed_s") or summary.get("elapsed_s") or 0.0),
+        "cost": cost_brief(_run_cost(live, summary)),
         "error": live.get("error"),
         "can_stop": status in CAN_STOP_STATUSES,
+        "can_delete": status in CAN_DELETE_STATUSES,
     }
 
 
@@ -665,12 +681,18 @@ def build_meta(run_dir: Path, run_id: str, now: float | None = None) -> dict[str
     n_messages = sum(1 for m in transcript if not (isinstance(m, dict) and m.get("role") == "system"))
     unknown_model = None if status == "queued" else "unknown"
     conditions = summary.get("conditions") if isinstance(summary.get("conditions"), dict) else None
+    copied_from = run_json.get("copied_from")
+    copied_from = copied_from if isinstance(copied_from, str) and is_run_dir_name(copied_from) and "/" not in copied_from and "\\" not in copied_from else None
     return {
         "run_id": run_id,
         "status": status,
         "error": live.get("error"),
         "can_stop": status in CAN_STOP_STATUSES,
+        "can_delete": status in CAN_DELETE_STATUSES,
         "source": run_json.get("source") or "cli",
+        # the run this one was queued from with Run again, and whether it is still there to link to
+        "copied_from": copied_from,
+        "copied_from_exists": bool(copied_from) and (run_dir.parent / copied_from).is_dir(),
         "endpoint": params.get("endpoint"),
         "params": params or None,
         "batch_id": run_json.get("batch_id"),
@@ -696,6 +718,7 @@ def build_meta(run_dir: Path, run_id: str, now: float | None = None) -> dict[str
         "submission_kind": (summary.get("submission") or {}).get("kind") if isinstance(summary.get("submission"), dict) else None,
         "conditions": conditions,
         "elapsed_s": float(live.get("elapsed_s") or summary.get("elapsed_s") or 0.0),
+        "cost": _run_cost(live, summary),
         "active_tool": live.get("active_tool"),
         "active_tool_args": live.get("active_tool_args"),
         "streaming_reasoning": live.get("streaming_reasoning") or "",

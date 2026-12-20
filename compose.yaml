@@ -34,3 +34,18 @@ services:
       GLIDERBENCH_PYTHON_SANDBOX: docker
       GLIDERBENCH_SANDBOX_IMAGE: ${GLIDERBENCH_SANDBOX_IMAGE:-ghcr.io/kkingsbe/glider-bench-analysis:1}
       GLIDERBENCH_ENSURE_SANDBOX: "1"
+      # The public https origin of the tunnel, e.g. https://glider-bench.concept-quest.com.
+      # Required for Mission Control's Host/Origin guard to accept traffic through cloudflared.
+      GLIDERBENCH_PUBLIC_URL: ${GLIDERBENCH_PUBLIC_URL:-}
+  cloudflared:
+    image: cloudflare/cloudflared:latest
+    container_name: cloudflared
+    profiles: [tunnel]
+    # A token-managed tunnel takes its ingress from the Cloudflare dashboard. Set the route there
+    # to http://app:8770: "localhost" inside this container is cloudflared itself, not the app.
+    command: [tunnel, --no-autoupdate, run]
+    environment:
+      TUNNEL_TOKEN: ${CLOUDFLARE_TUNNEL_TOKEN:-}
+    depends_on:
+      - app
+    restart: unless-stopped

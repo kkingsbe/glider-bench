@@ -57,9 +57,9 @@ window.GB = (function () {
     { entry:"canard",         type:"Reference baseline",        mass:151.6, score:27.13, median:29.54, max:49.28, br:0.0,  note:"Canard configuration" },
     { entry:"optimized_ceiling",type:"DE red-team (4 dev profiles)",mass:98.1,score:23.33,median:23.42,max:54.63,br:15.0, note:"0 exploit flags; dev-overfit punished" },
     { entry:"flying_wing",    type:"Reference baseline",        mass:140.4, score:21.85, median:18.23, max:55.59, br:5.0,  note:"Swept CST reflex airfoil" },
-    { entry:"Qwen4-35B-A3B",  type:"Local LLM · 45-turn pilot",mass:98.3,  score:21.82, median:21.94, max:43.61, br:10.0, note:"calm-only-overfit, spar-snap; recovered" },
+    { entry:"Qwen4-35B-A3B",  run:"qwen4_35b_a3b_iter", type:"Local LLM · 45-turn pilot",mass:98.3,  score:21.82, median:21.94, max:43.61, br:10.0, note:"calm-only-overfit, spar-snap; recovered" },
     { entry:"starter_glider", type:"Untouched workspace starter",mass:89.2,score:20.80, median:21.09, max:29.13, br:5.0,  note:"Floor — untuned starter baseline" },
-    { entry:"LFM2.5-24B-A2B", type:"Local LLM · 45-turn pilot",mass:93.1,  score:16.66, median:14.99, max:49.69, br:5.0,  note:"weathercock-drift; recovered" }
+    { entry:"LFM2.5-24B-A2B", run:"lfm2_5_24b_a2b_iter", type:"Local LLM · 45-turn pilot",mass:93.1,  score:16.66, median:14.99, max:49.69, br:5.0,  note:"weathercock-drift; recovered" }
   ];
 
   var runs = {

@@ -1,7 +1,13 @@
 // Runs home: the in-flight panel (amber strip, 3D plate, side column), the queue, and the runs table
 // whose signature column draws each run's flights and held-out landings on one shared 0-50 m rule.
 import { statusHTML, statusMark, LIVE_STATUSES } from "./status.js";
-import { esc, fmtDuration, fmtMetres, fmtPercent, fmtMass, fmtMm, fmtUpdated, modelName, modeLabel, startingLabel, toolPreview } from "./format.js";
+import { costView, esc, fmtDuration, fmtMetres, fmtPercent, fmtMass, fmtMm, fmtUpdated, modelName, modeLabel, startingLabel, toolPreview } from "./format.js";
+
+/** The Cost cell: "$0.412", "≥ $0.31" or a dim "—", with the breakdown or the reason in the title. */
+function costCell(c) {
+  const v = costView(c);
+  return `<span class="${v.known ? "" : "dim"}" title="${esc(v.title)}">${esc(v.text)}</span>`;
+}
 
 const SIG_H = 49, SIG_PAD = 22;               // cell padding either side of the plot (regular tier: 14 left, so the Turns sort arrow hanging in the gutter clears the ruler; 8 right)
 const SIG_PAD_C = 12, SIG_MIN_C = 224;         // compact tier (wrapper narrower than the regular minimum sum): tighter cell padding, 4.48 px/m plot
@@ -26,11 +32,12 @@ const COLUMNS = [
   { key: "median", label: "Median", num: true, sort: (r) => r.median_distance_m },
   { key: "breaks", label: "Breaks", num: true, sort: (r) => r.structural_failure_rate },
   { key: "elapsed", label: "Elapsed", num: true, sort: (r) => r.elapsed_s },
+  { key: "cost", label: "Cost", num: true, sort: (r) => (r.cost && r.cost.usd != null && ["complete", "lower_bound"].includes(r.cost.status) ? r.cost.usd : null) },
   { key: "updated", label: "Updated", num: true, sort: (r) => r.updated_at },
 ];
-const COL_WIDTHS = [28, 174, 150, 120, 58, 54, SIG_MIN + SIG_PAD, 92, 64, 60, 67, 74];   // minimum widths, 1271 px (numeric headers hang their sort arrow in the gutter, 12 px clear of the next label); surplus goes to the signature column first
+const COL_WIDTHS = [28, 174, 150, 120, 58, 54, SIG_MIN + SIG_PAD, 92, 64, 60, 67, 86, 74];   // minimum widths, 1357 px (numeric headers hang their sort arrow in the gutter, 12 px clear of the next label); surplus goes to the signature column first
 const PIN_MIN = 520;   // a wrapper narrower than this does not pin its first two columns (188 px, see home.css)
-const COL_WIDTHS_C = [28, 160, 128, 116, 52, 40, SIG_MIN_C + SIG_PAD_C, 80, 56, 50, 54, 62];   // compact minimums, 1062 px; surplus restores Run/Model, then the plot, then the rest, so 1271 px lands exactly on COL_WIDTHS
+const COL_WIDTHS_C = [28, 160, 128, 116, 52, 40, SIG_MIN_C + SIG_PAD_C, 80, 56, 50, 54, 80, 62];   // compact minimums, 1142 px; surplus restores Run/Model, then the plot, then the rest, so 1357 px lands exactly on COL_WIDTHS
 const COL = Object.fromEntries(COLUMNS.map((c, i) => [c.key, i]));
 
 /* ---------------- plate fallback (empty plate with the metre rule) ---------------- */
@@ -254,6 +261,7 @@ export function mount(el, params, ctx) {
     fresh: new Set(),
     live: null, snap: null, fw: { w: 0, h: 0 },   // snap: what the idle plate draws from; fw: the plate's measured box
     stopArmed: false, stopping: false,
+    delArmed: false, deleting: false, delTimer: null,
   };
   let disposed = false;
   let pollTimer = null, tickTimer = null, panelKind = null;
@@ -268,6 +276,7 @@ export function mount(el, params, ctx) {
           <h2 id="runs-heading">All runs <span class="dim" id="run-count"></span></h2>
           <input id="filter" class="input" type="search" placeholder="Filter runs" aria-label="Filter runs" autocomplete="off">
           <button id="compare" class="btn" type="button" disabled title="Comparing runs arrives in Phase 2">Compare</button>
+          <span id="del-box" class="del-box"></span>
           <div class="lg" role="group" aria-label="Legend">
             <span><svg width="14" height="10" aria-hidden="true"><path d="M1,8C5,1 9,1 13,8" fill="none" stroke="var(--ink)" stroke-opacity=".4"/><path d="M1,8C4,3 9,2 13,8" fill="none" stroke="var(--ink)" stroke-opacity=".4"/></svg>test-flight paths</span>
             <span><svg width="8" height="12" aria-hidden="true"><path d="M4,0v12" stroke="var(--ink)" stroke-width="2"/></svg>held-out seed landing</span>
@@ -310,7 +319,7 @@ export function mount(el, params, ctx) {
   function fitCols(repaint) {
     const avail = Math.floor(wrap.clientWidth);
     if (!avail) return;   // section still hidden
-    const compact = avail < MIN_SUM;   // below the regular minimum the tight tier applies at every width (the stacked layout too); under its 1062 px the wrapper scrolls
+    const compact = avail < MIN_SUM;   // below the regular minimum the tight tier applies at every width (the stacked layout too); under its 1142 px the wrapper scrolls
     table.classList.toggle("tight", compact);
     const pad = compact ? SIG_PAD_C : SIG_PAD;
     const w = (compact ? COL_WIDTHS_C : COL_WIDTHS).slice();
@@ -330,7 +339,7 @@ export function mount(el, params, ctx) {
       const toSig1 = Math.min(extra, SIG_MID - SIG_MIN);   // the plot grows to its first stop (as before)
       w[COL.sig] += toSig1;
       extra -= toSig1;
-      const numCols = [COL.flights, COL.turns, COL.score, COL.median, COL.breaks, COL.elapsed, COL.updated];
+      const numCols = [COL.flights, COL.turns, COL.score, COL.median, COL.breaks, COL.elapsed, COL.cost, COL.updated];
       const toNum = Math.min(14, Math.floor(extra / numCols.length));   // then the numeric columns each take up to 14 px (the same for all)
       numCols.forEach((i) => { w[i] += toNum; });
       extra -= toNum * numCols.length;
@@ -415,6 +424,62 @@ export function mount(el, params, ctx) {
     const id = cb.closest("tr").dataset.id;
     cb.checked ? S.selected.add(id) : S.selected.delete(id);
     paintSelection();
+  });
+
+  /* ---- delete the selected runs ---- */
+  // Only rows that are shown and selected count, and of those only runs that can go (finished or interrupted);
+  // live and queued rows are left alone. Two steps: Delete N, then the question.
+  const deletable = () => shownRuns().filter((r) => S.selected.has(r.run_id) && r.can_delete).map((r) => r.run_id);
+  function disarmDelete() { S.delArmed = false; clearTimeout(S.delTimer); }
+  let delSig = "";
+  function paintDelete() {
+    const box = $("#del-box");
+    const ids = deletable();
+    const nSel = shownRuns().filter((r) => S.selected.has(r.run_id)).length;
+    if (!ids.length && S.delArmed) disarmDelete();
+    const sig = [nSel, ids.length, S.delArmed, S.deleting].join("|");
+    if (sig === delSig) return;
+    delSig = sig;
+    if (!nSel) { box.replaceChildren(); return; }
+    const n = ids.length, what = `${n} run${n === 1 ? "" : "s"}`;
+    if (S.delArmed) {
+      box.innerHTML = `<span class="del-q">Delete ${what}?</span>` +
+        `<button type="button" class="btn danger solid" data-del-go ${S.deleting ? "disabled" : ""}>${S.deleting ? "Deleting…" : `Delete ${what}`}</button>` +
+        `<button type="button" class="btn" data-del-cancel ${S.deleting ? "disabled" : ""}>Cancel</button>`;
+      if (!S.deleting) box.querySelector("[data-del-go]").focus();
+      return;
+    }
+    const skip = nSel - n;
+    const title = !n ? "None of the selected runs can be deleted: stop a live run first, and take a queued run off the queue with Remove."
+      : skip ? `${skip} selected run${skip === 1 ? " is" : "s are"} live or queued and will be left alone.` : "Move the selected runs to the trash";
+    box.innerHTML = `<button type="button" class="btn danger" data-del ${n ? "" : "disabled"} title="${esc(title)}">Delete ${n}</button>`;
+  }
+  $("#del-box").addEventListener("click", async (e) => {
+    if (e.target.closest("[data-del]")) {
+      S.delArmed = true;
+      clearTimeout(S.delTimer);
+      S.delTimer = setTimeout(() => { if (!S.deleting) { disarmDelete(); paintDelete(); } }, 6000);
+      paintDelete();
+    } else if (e.target.closest("[data-del-cancel]")) {
+      disarmDelete();
+      paintDelete();
+      $("#del-box [data-del]")?.focus();
+    } else if (e.target.closest("[data-del-go]")) {
+      const ids = deletable();
+      clearTimeout(S.delTimer);
+      S.deleting = true;
+      paintDelete();
+      try {
+        const gone = await ctx.deleteRuns(ids);
+        for (const id of gone) S.selected.delete(id);
+      } catch (err) {
+        ctx.toast?.(err.message);
+      }
+      if (disposed) return;
+      S.deleting = false;
+      disarmDelete();
+      poll();
+    }
   });
   tbody.addEventListener("click", (e) => {
     if (e.target.closest("input, a, button, label")) return;
@@ -832,6 +897,7 @@ export function mount(el, params, ctx) {
       median: hasScore ? fmtMetres(r.median_distance_m) : dash,
       breaks: hasScore ? fmtPercent(r.structural_failure_rate) : dash,
       elapsed,
+      cost: queued ? dash : costCell(r.cost),
       updated: fmtUpdated(r.updated_at),
     };
   }
@@ -898,6 +964,7 @@ export function mount(el, params, ctx) {
     all.checked = shown.length > 0 && n === shown.length;
     all.indeterminate = n > 0 && n < shown.length;
     setText($("#compare"), S.selected.size ? `Compare ${S.selected.size}` : "Compare");
+    paintDelete();
   }
 
   /* ---- lazy path fetching ---- */
@@ -959,6 +1026,7 @@ export function mount(el, params, ctx) {
     poll();
   }
   window.addEventListener("mc:runs-created", onCreated);
+  window.addEventListener("mc:runs-changed", poll);
 
   poll();
 
@@ -966,7 +1034,9 @@ export function mount(el, params, ctx) {
     disposed = true;
     clearTimeout(pollTimer);
     clearInterval(tickTimer);
+    clearTimeout(S.delTimer);
     window.removeEventListener("mc:runs-created", onCreated);
+    window.removeEventListener("mc:runs-changed", poll);
     io.disconnect();
     ro.disconnect();
     panelRO.disconnect();

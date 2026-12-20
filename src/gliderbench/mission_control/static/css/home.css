@@ -171,11 +171,14 @@
 .tool { display: flex; align-items: center; gap: var(--s3); height: 40px; margin-top: var(--s2); }
 .tool .input { width: 240px; }
 .tool h2 .dim { font-weight: 400; }
+.del-box { display: flex; align-items: center; gap: var(--s2); }
+.del-box:empty { display: none; }
+.del-q { font-weight: 600; white-space: nowrap; }
 .tool .lg { margin-left: auto; display: flex; gap: var(--s4); color: var(--ink-2); font-size: var(--fs-xs); align-items: center; flex-wrap: wrap; justify-content: flex-end; }
 .lg svg { vertical-align: -2px; margin-right: 5px; }
 .table-area { position: relative; }
 .table-wrap { overflow-x: auto; }
-.runs-table { table-layout: fixed; min-width: 1062px; }   /* the compact tier's minimum sum (fitCols); below it the wrapper scrolls */
+.runs-table { table-layout: fixed; min-width: 1142px; }   /* the compact tier's minimum sum (fitCols); below it the wrapper scrolls */
 .runs-table td { overflow: hidden; text-overflow: ellipsis; }
 .runs-table th.n { text-align: right; }
 .runs-table th button .sort-ind { color: var(--ink-3); opacity: .6; transition: opacity .12s ease-out, color .12s ease-out, transform .12s ease-out; }   /* every sortable column shows its arrow at rest, quieter than hovered or sorted */

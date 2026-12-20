@@ -31,6 +31,12 @@
   background: var(--ink); color: var(--ground); padding: 8px 14px; border-radius: var(--r); font-weight: 500; max-width: 80vw;
 }
 .toast[hidden] { display: none; }
+.toast-act {
+  margin-left: var(--s3); padding: 2px 8px; border: 1px solid currentColor; border-radius: var(--r);
+  background: transparent; color: inherit; font: inherit; font-weight: 600; cursor: pointer;
+}
+.toast-act:hover { background: var(--ground); color: var(--ink); }
+.toast-act:focus-visible { outline: 2px solid var(--ground); outline-offset: 2px; }
 
 /* Dialogs */
 dialog.sheet form, dialog.sheet .sheet-body { display: block; }
@@ -54,6 +60,7 @@ dialog.sheet form, dialog.sheet .sheet-body { display: block; }
 .seg { display: inline-flex; border: 1px solid var(--line-strong); border-radius: var(--r); overflow: hidden; height: var(--ctl-h); }
 .seg label { display: flex; align-items: center; padding: 0 var(--s3); cursor: pointer; font-weight: 500; color: var(--ink-2); }
 .seg label + label { border-left: 1px solid var(--line-strong); }
+.seg.seg-tight label { padding: 0 var(--s2); white-space: nowrap; }   /* Run again of a sample-efficient run: three modes in one column */
 .seg input { position: absolute; opacity: 0; pointer-events: none; }
 .seg label:has(input:checked) { background: var(--ink); color: var(--ground); }
 .seg label:has(input:focus-visible) { outline: 2px solid var(--focus); outline-offset: -3px; }
@@ -81,6 +88,29 @@ details.adv[open] > summary { margin-bottom: var(--s2); }
 .ep-list button.ep-item[aria-current="true"] { background: var(--raised); box-shadow: inset 0 0 0 1px var(--line-strong); }
 .ep-list .ep-item .sub { display: block; color: var(--ink-2); font-size: var(--fs-xs); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .ep-form { padding: var(--s4); display: grid; gap: var(--s3); align-content: start; }
+dialog.sheet.ep { width: min(920px, calc(100vw - 48px)); }
+.ep-form { max-height: calc(100vh - 170px); overflow: auto; }
+.ep-global { display: grid; gap: var(--s1); padding: var(--s3) var(--s4); border-top: 1px solid var(--line); margin-top: var(--s2); }
+.ep-global .hint, .ep-cost .hint { color: var(--ink-3); font-size: var(--fs-xs); margin: 0; }
+.ep-global .input { width: 0; }
+.ep-cost { display: grid; gap: var(--s3); border-top: 1px solid var(--line) !important; padding-top: var(--s3) !important; }
+.ep-cost legend { float: left; width: 100%; margin-bottom: var(--s2); font-size: var(--fs-s); color: var(--ink); font-weight: 600; }
+.ep-cost [hidden] { display: none !important; }
+.ep-cost .seg { justify-self: start; }
+.ep-prices { display: grid; gap: var(--s2); }
+.ep-prices-head { display: flex; align-items: center; justify-content: space-between; gap: var(--s2); flex-wrap: wrap; }
+.ep-prices-head .lbl { color: var(--ink-2); font-size: var(--fs-xs); }
+.ep-price-table { width: 100%; border-collapse: collapse; table-layout: fixed; }
+.ep-price-table th { text-align: left; font-weight: 400; color: var(--ink-2); font-size: var(--fs-xs); padding: 0 var(--s1) var(--s1); }
+.ep-price-table td { padding: 2px var(--s1); }
+.ep-price-table th:first-child { width: 38%; }
+.ep-price-table th:last-child { width: 30px; }
+.ep-price-table .input { width: 100%; height: var(--ctl-h-s); padding: 0 6px; font-size: var(--fs-xs); }
+.ep-prices[data-mode="tokens"] td:has(> [data-f=watts]) { display: none; }
+.ep-prices[data-mode="energy"] td:has(> [data-f=input]), .ep-prices[data-mode="energy"] td:has(> [data-f=output]),
+.ep-prices[data-mode="energy"] td:has(> [data-f=cache_read]), .ep-prices[data-mode="energy"] td:has(> [data-f=cache_write]) { display: none; }
+.ep-prices[data-mode="energy"] .ep-price-table th:first-child { width: auto; }
+.ep-prices[data-mode="energy"] .ep-price-table th.f-watts { width: 120px; }
 .test-result { min-height: var(--lh); }
 .test-result.ok { color: var(--ok); }
 .test-result.bad { color: var(--break-text); }
