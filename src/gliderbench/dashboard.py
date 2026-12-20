@@ -13,20 +13,23 @@ import json
 from pathlib import Path
 from typing import Any, Sequence
 
-from gliderbench.config import condition_key, condition_label, infer_conditions
 from gliderbench.ledger_paths import recorded_path
+from gliderbench.run_groups import (
+    cost_fields,
+    entry_cost,
+    group_by_conditions,
+    intact_score,
+    load_run_entries,
+    mark_pareto,
+    model_group_rows,
+    public_entry,
+    read_json,
+)
 from gliderbench.seeds import get_eval_seeds
-from gliderbench.stats import summarize_repeats
 from soarsim.ghost_race import generate_ghost_race_html
 
 
-def _read_json(path: Path) -> Any:
-    if not path.exists():
-        return None
-    try:
-        return json.loads(path.read_text(encoding="utf-8"))
-    except (OSError, json.JSONDecodeError):
-        return None
+_read_json = read_json
 
 
 def _extract_learning_curve(run_dir: Path) -> tuple[list[dict[str, Any]], set[str]]:
@@ -101,104 +104,12 @@ def _diagnose_failure_modes(summary: dict[str, Any], sc: dict[str, Any], winds_t
     return tags
 
 
-def _intact_score(sc: dict[str, Any]) -> float:
-    """Mean distance with broken flights counted as zero (recomputed for scorecards saved without it)."""
-    if sc.get("intact_score_m") is not None:
-        return float(sc["intact_score_m"])
-    seeds = [r for r in (sc.get("seed_results") or []) if isinstance(r, dict)]
-    if not seeds:
-        return float(sc.get("primary_score_m", 0.0))
-    total = sum(0.0 if r.get("structural_failure") else float(r.get("score_m", max(0.0, float(r.get("x_land_m", 0.0))))) for r in seeds)
-    return round(total / len(seeds), 4)
-
-
-def _entry_cost(summary: dict[str, Any]) -> dict[str, Any]:
-    """A run's cost fields for the leaderboard; usd is None unless the run was priced."""
-    c = summary.get("cost") if isinstance(summary.get("cost"), dict) else None
-    if not c:
-        return {"cost_usd": None, "cost_status": None, "cost_basis": None, "tokens": None, "llm_s": None}
-    tok = c.get("tokens") or {}
-    priced = c.get("status") in ("complete", "lower_bound") and c.get("usd") is not None
-    reported = int((c.get("calls_by_usage") or {}).get("reported") or 0)
-    return {
-        "cost_usd": float(c["usd"]) if priced else None,
-        "cost_status": c.get("status"),
-        "cost_basis": c.get("basis"),
-        # None, not 0, when the server never reported usage: a count nobody gave is unknown.
-        "tokens": int(tok.get("prompt") or 0) + int(tok.get("output") or 0) if reported else None,
-        "llm_s": c.get("llm_s"),
-    }
-
-
-def _cost_fields(runs: list[dict[str, Any]]) -> dict[str, Any]:
-    """Cost summary over one model's runs. Unpriced runs are left out of the dollar figures
-    (never counted as $0); ``n_priced`` says how many runs the figures cover."""
-    priced = [r for r in runs if r.get("cost_usd") is not None]
-    with_usage = [r for r in runs if r.get("tokens") is not None]
-    timed = [r for r in runs if r.get("llm_s") is not None]
-    bases = {r.get("cost_basis") for r in priced if r.get("cost_basis")}
-    out: dict[str, Any] = {
-        "n_priced": len(priced),
-        # runs whose endpoint tracks cost at all (priced or not): "0/N priced" only means something for these
-        "n_tracked": sum(1 for r in runs if r.get("cost_status") not in (None, "untracked")),
-        "mean_usd": None,
-        "score_per_usd": None,
-        "cost_lower_bound": any(r.get("cost_status") == "lower_bound" for r in priced),
-        "cost_basis": (bases.pop() if len(bases) == 1 else "mixed") if bases else None,
-        "mean_tokens": round(sum(r["tokens"] for r in with_usage) / len(with_usage)) if with_usage else None,
-        # model time is measured here, so it is known even when the server reported no token counts
-        "mean_llm_s": (
-            round(sum(float(r["llm_s"]) for r in timed) / len(timed), 1) if timed else None
-        ),
-        "pareto": False,
-    }
-    if priced:
-        mean_usd = sum(r["cost_usd"] for r in priced) / len(priced)
-        out["mean_usd"] = round(mean_usd, 6)
-        # Score per dollar over the same priced runs, so the two figures describe one set of runs.
-        mean_score = sum((r["primary_score_m"] if r["valid"] else 0.0) for r in priced) / len(priced)
-        out["mean_score_priced"] = round(mean_score, 4)
-        out["score_per_usd"] = round(mean_score / mean_usd, 2) if mean_usd > 0 else None
-    return out
-
-
-def _mark_pareto(rows: list[dict[str, Any]]) -> None:
-    """Flag the models no other model beats on both cost (lower) and score (higher)."""
-    pts = [r for r in rows if r.get("mean_usd") is not None and r.get("mean_score_priced") is not None]
-    for r in pts:
-        r["pareto"] = not any(
-            o is not r
-            and o["mean_usd"] <= r["mean_usd"]
-            and o["mean_score_priced"] >= r["mean_score_priced"]
-            and (o["mean_usd"] < r["mean_usd"] or o["mean_score_priced"] > r["mean_score_priced"])
-            for o in pts
-        )
-
-
-def _model_rows(entries: list[dict[str, Any]]) -> list[dict[str, Any]]:
-    """One row per model within a leaderboard: mean score and run-to-run spread over its runs."""
-    by_model: dict[str, list[dict[str, Any]]] = {}
-    for e in entries:
-        by_model.setdefault(str(e["model"]), []).append(e)
-    rows: list[dict[str, Any]] = []
-    for model, runs in by_model.items():
-        # An invalid final design is a real outcome of a run and counts as zero distance.
-        stats = summarize_repeats([r["primary_score_m"] if r["valid"] else 0.0 for r in runs])
-        improvements = [r["vs_starter"]["mean_delta_m"] for r in runs if r.get("vs_starter")]
-        rows.append(
-            {
-                "model": model,
-                **stats,
-                "mean_intact": round(sum(r["intact_score_m"] if r["valid"] else 0.0 for r in runs) / len(runs), 4),
-                "mean_improvement": round(sum(improvements) / len(improvements), 4) if improvements else None,
-                "submit_rate": round(sum(1 for r in runs if r["submission_kind"] == "explicit") / len(runs), 4),
-                "valid_rate": round(sum(1 for r in runs if r["valid"]) / len(runs), 4),
-                **_cost_fields(runs),
-            }
-        )
-    rows.sort(key=lambda r: r["mean"] if r["mean"] is not None else -1.0, reverse=True)
-    _mark_pareto(rows)
-    return rows
+# Grouping and per-model statistics live in run_groups, shared with Mission Control's Compare page.
+_intact_score = intact_score
+_entry_cost = entry_cost
+_cost_fields = cost_fields
+_mark_pareto = mark_pareto
+_model_rows = model_group_rows
 
 
 def generate_leaderboard_dashboard(
@@ -211,85 +122,36 @@ def generate_leaderboard_dashboard(
 ) -> Path:
     """Compile all runs in `runs_dir` into an interactive HTML leaderboard dashboard + 3D Ghost Race.
 
-    Runs are grouped by their experimental conditions and ranked within a group only.
+    Runs are grouped by their experimental conditions and ranked within a group only; inside a
+    group, a model's runs are summarised per model group (model id plus its model settings).
     Directories whose name starts with ``_`` or ``.`` and those named in ``exclude`` are ignored.
     """
     rdir = Path(runs_dir).resolve()
     odir = Path(out_dir).resolve()
     odir.mkdir(parents=True, exist_ok=True)
 
-    groups: dict[str, dict[str, Any]] = {}
     race_entrants: list[tuple[str, Path]] = []
-    skip = set(exclude)
 
-    if rdir.exists():
-        for d in sorted(rdir.iterdir()):
-            if not d.is_dir() or d.name.startswith(("_", ".")) or d.name in skip:
-                continue
-            summary = _read_json(d / "run_summary.json") or {}
-            sc = summary.get("scorecard") or _read_json(d / "eval" / "scorecard.json")
-            if not isinstance(sc, dict):
-                continue
-            curve, winds_tested = _extract_learning_curve(d)
-            tags = _diagnose_failure_modes(summary, sc, winds_tested)
-            conditions = infer_conditions(summary, sc)
-            legacy = bool(conditions.pop("_legacy", False))
-            submission = summary.get("submission") if isinstance(summary.get("submission"), dict) else {}
-            kind = submission.get("kind")
-            if kind is None:
-                # Runs saved before submissions were frozen: the flag is all there is.
-                kind = "explicit" if summary.get("submitted") else ("recovered" if "submitted" in summary else "unknown")
-            frozen = submission.get("design_path")
-            design_p = Path(frozen) if frozen and Path(frozen).exists() else d / "workspace" / "design.yaml"
-            if design_p.exists() and sc.get("valid") and conditions.get("track") == "standard":
-                race_entrants.append((d.name, design_p))
-            entry = {
-                "id": d.name,
-                "model": summary.get("model") or sc.get("design_name") or d.name,
-                "design_name": sc.get("design_name", d.name),
-                "valid": bool(sc.get("valid", False)),
-                "primary_score_m": float(sc.get("primary_score_m", 0.0)),
-                "intact_score_m": _intact_score(sc),
-                "median_distance_m": float(sc.get("median_distance_m", 0.0)),
-                "min_distance_m": float(sc.get("min_distance_m", 0.0)),
-                "max_distance_m": float(sc.get("max_distance_m", 0.0)),
-                "break_rate_pct": round(float(sc.get("structural_failure_rate", 0.0)) * 100.0, 1),
-                "calm_ld": float(sc.get("calm_steady_glide_ratio", sc.get("mean_effective_glide_ratio", 0.0))),
-                "rms_y": float(sc.get("rms_lateral_drift_m", 0.0)),
-                "flights_used": summary.get("flights_used"),
-                "flight_budget": summary.get("flight_budget"),
-                "elapsed_s": summary.get("elapsed_s"),
-                **_entry_cost(summary),
-                "submission_kind": kind,
-                "submission_reason": submission.get("reason"),
-                "vs_starter": sc.get("vs_starter") if isinstance(sc.get("vs_starter"), dict) else None,
-                "efficiency": summary.get("efficiency") or [],
-                "regime_breakdown": sc.get("regime_breakdown") or {},
-                "learning_curve": curve,
-                "tags": tags,
-            }
-            key = condition_key(conditions) + ("|legacy" if legacy else "")
-            group = groups.setdefault(
-                key,
-                {
-                    "key": key,
-                    "label": condition_label(conditions),
-                    "conditions": conditions,
-                    "legacy": legacy,
-                    "entries": [],
-                },
-            )
-            group["entries"].append(entry)
+    def enrich(d: Path, summary: dict[str, Any], sc: dict[str, Any], conditions: dict[str, Any]) -> dict[str, Any]:
+        curve, winds_tested = _extract_learning_curve(d)
+        frozen = (summary.get("submission") or {}).get("design_path") if isinstance(summary.get("submission"), dict) else None
+        design_p = Path(frozen) if frozen and Path(frozen).exists() else d / "workspace" / "design.yaml"
+        if design_p.exists() and sc.get("valid") and conditions.get("track") == "standard":
+            race_entrants.append((d.name, design_p))
+        return {"learning_curve": curve, "tags": _diagnose_failure_modes(summary, sc, winds_tested)}
+
+    entries = load_run_entries(rdir, exclude=exclude, enrich=enrich)
 
     for label, dp in extra_designs:
         if dp.exists():
             race_entrants.append((label, dp))
 
-    group_list = sorted(groups.values(), key=lambda g: (g["legacy"], -len(g["entries"]), g["label"]))
+    group_list = group_by_conditions(entries)
     for g in group_list:
         # Ranked within the group only: these runs share one set of conditions.
         g["entries"].sort(key=lambda e: (e["valid"], e["primary_score_m"]), reverse=True)
         g["models"] = _model_rows(g["entries"])
+        g["entries"] = [public_entry(e) for e in g["entries"]]
 
     ghost_href: str | None = None
     if len(race_entrants) >= 2:
@@ -432,7 +294,7 @@ _DASHBOARD_HTML = r"""<!DOCTYPE html>
       return `<tr>
         <td>${e.valid ? i + 1 : "\u2014"}</td>
         <td class="l"><strong>${esc(e.id)}</strong></td>
-        <td class="l">${esc(e.model)}</td>
+        <td class="l">${esc(e.model_label || e.model)}</td>
         <td><strong style="color:#38bdf8">${num(e.primary_score_m)}</strong></td>
         <td>${vsTxt}</td>
         <td>${num(e.intact_score_m)}</td>

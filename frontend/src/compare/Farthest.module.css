@@ -1,0 +1,211 @@
+.panel {
+  min-width: 0;
+}
+.chart {
+  background: var(--plate);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  padding: 0 var(--s3) var(--s2);
+  --lab: clamp(256px, 28%, 360px);
+  --val: 48px;
+}
+.axis,
+.row,
+.head {
+  display: grid;
+  grid-template-columns: var(--lab) minmax(0, 1fr) var(--val);
+  align-items: center;
+  column-gap: var(--s3);
+}
+.axis {
+  padding-top: var(--s2);
+}
+.axisLab {
+  align-self: end;
+  font: 400 var(--fs-xs)/1 var(--font-ui);
+  color: var(--ink-3);
+  padding-bottom: 3px;
+}
+.ruler {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.rnum {
+  font: 11px var(--font-mono);
+  fill: var(--ink-3);
+}
+.rtick {
+  stroke: var(--ink-3);
+  shape-rendering: crispEdges;
+}
+.rlabel {
+  font: 11px var(--font-mono);
+  fill: var(--ink-2);
+}
+.block {
+  margin-top: var(--s2);
+}
+.block:first-of-type {
+  margin-top: 0;
+}
+
+.head {
+  min-height: 26px;
+  padding: 2px 0;
+  cursor: default;
+  border-top: 1px solid var(--line);
+}
+.headLabel {
+  min-width: 0;
+  display: flex;
+}
+.valHead {
+  text-align: right;
+  font: 600 var(--fs-xs) var(--font-mono);
+  color: var(--ink);
+}
+.axis .valHead {
+  font-weight: 400;
+  color: var(--ink-3);
+  align-self: end;
+  padding-bottom: 3px;
+}
+.row {
+  min-height: 24px;
+  color: inherit;
+  text-decoration: none;
+  border-radius: 1px;
+}
+.row:hover,
+.row:focus-visible {
+  background: var(--raised);
+}
+.row:focus-visible,
+.head:focus-visible {
+  outline-offset: -1px;
+}
+.rid {
+  flex-wrap: wrap;
+  row-gap: 0;
+  display: flex;
+  align-items: baseline;
+  padding-top: 2px;
+  padding-bottom: 2px;
+  gap: var(--s2);
+  min-width: 0;
+  padding-left: var(--s4);
+  font: 400 var(--fs-xs) var(--font-mono);
+  color: var(--ink-2);
+}
+.row:hover .rid,
+.row:focus-visible .rid {
+  color: var(--ink);
+}
+.ridText {
+  min-width: 0;
+  max-width: 100%;
+  overflow-wrap: anywhere;
+  line-height: 1.2;
+}
+.role {
+  flex: none;
+  color: var(--ink);
+  font-weight: 700;
+  border: 1px solid var(--line-strong);
+  border-radius: 2px;
+  padding: 0 3px;
+  line-height: 14px;
+}
+.flag,
+.flagBad {
+  flex: none;
+  font: 400 11px var(--font-ui);
+  color: var(--ink-2);
+}
+.flagBad {
+  color: var(--break-text);
+}
+.val {
+  text-align: right;
+  font: 400 var(--fs-xs) var(--font-mono);
+  color: var(--ink);
+}
+
+.plot {
+  display: block;
+  width: 100%;
+  overflow: visible;
+}
+.grid {
+  stroke: var(--line-strong);
+  stroke-opacity: 0.55;
+  shape-rendering: crispEdges;
+}
+:global(:root[data-theme="light"]) .grid {
+  stroke: var(--line);
+  stroke-opacity: 1;
+}
+.ref {
+  stroke: var(--ink-3);
+  stroke-dasharray: 2 3;
+}
+.starter {
+  stroke: var(--ink-3);
+  stroke-opacity: 0.6;
+  stroke-dasharray: 1 4;
+}
+.ground {
+  stroke: var(--line-strong);
+  shape-rendering: crispEdges;
+}
+.tick {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.tickBreak {
+  stroke: var(--break);
+  stroke-width: 2;
+}
+.stem {
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.mark {
+  stroke-width: 1.5;
+  stroke-linejoin: round;
+}
+.invalid {
+  stroke: var(--break);
+  stroke-width: 2;
+  fill: none;
+  stroke-linecap: square;
+}
+.ci {
+  stroke-width: 1.5;
+  fill: none;
+}
+.diamond {
+  stroke: var(--plate);
+  stroke-width: 1;
+}
+
+.legend {
+  list-style: none;
+  margin: 0 0 var(--s3);
+  padding: 0;
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s2) var(--s5);
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+.legend li {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.legend .tick,
+.legend .tickBreak {
+  stroke-width: 2;
+}
