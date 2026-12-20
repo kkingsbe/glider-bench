@@ -18,7 +18,9 @@ from .endpoints import NAME_RE, ApiError, EndpointStore
 
 from .runs import (
     BLOCKING_STATUSES,
+    CAN_DELETE_STATUSES,
     TERMINAL_STATUSES,
+    TRASH_DIR,
     _read_json_safe,
     derive_status,
     is_run_dir_name,
@@ -146,7 +148,43 @@ def default_command(run_dir: Path, run_json: dict[str, Any]) -> list[str]:
     if p.get("model_config"):
         # Read from run.json rather than passed inline: a chat template does not fit a command line.
         cmd += ["--model-config", str((run_dir / "run.json").resolve())]
+    # Settings the New run form has no field for. They are present only on a run queued with Run
+    # again from a run that had them (a CLI or sweep run); otherwise the worker's defaults apply.
+    if p.get("track") is not None:
+        cmd += ["--track", str(p["track"])]
+    if p.get("split") is not None:
+        cmd += ["--split", str(p["split"])]
+    if p.get("noisy_sensors"):
+        cmd.append("--noisy-sensors")
+    if p.get("construction_class") is not None:
+        cmd += ["--class", str(p["construction_class"])]
+    if p.get("python_sandbox") is not None:
+        cmd += ["--python-sandbox", str(p["python_sandbox"])]
     return cmd
+
+
+# The run-id tag for each mode: <model slug>_<tag>_<nn>
+MODE_TAGS = {"iterative": "iter", "sample_efficient": "sampleeff", "one_shot": "oneshot"}
+
+# A run folder in the trash: <run id>__<UTC yyyymmdd-hhmmss>[-n]
+TRASH_NAME_RE = re.compile(r"^(?P<run_id>[A-Za-z0-9][A-Za-z0-9._-]{0,63})__\d{8}-\d{6}(?:-\d{1,3})?$")
+_MOVE_RETRY_S = 2.0
+
+
+def _move_dir(src: Path, dst: Path) -> None:
+    """Rename a run folder. On Windows a rename fails while any file inside is open (the live
+    stream reading it, a virus scanner), so ride out a short hold before giving up."""
+    deadline = time.monotonic() + _MOVE_RETRY_S
+    delay = 0.02
+    while True:
+        try:
+            src.rename(dst)
+            return
+        except PermissionError:
+            if time.monotonic() >= deadline:
+                raise
+            time.sleep(delay)
+            delay = min(delay * 2, 0.25)
 
 
 def _slug(model: str | None) -> str:
@@ -196,23 +234,52 @@ class RunLauncher:
     def create_runs(self, body: Any) -> list[str]:
         if not isinstance(body, dict):
             raise ApiError(400, "Body must be a JSON object")
+        from gliderbench.config import PYTHON_SANDBOXES, ConfigError, resolve_run_config
+
         mode = body.get("mode", "iterative")
-        if mode not in ("iterative", "one_shot"):
-            raise ApiError(400, "'mode' must be 'iterative' or 'one_shot'")
+        if mode not in MODE_TAGS:
+            raise ApiError(400, "'mode' must be 'iterative', 'sample_efficient' or 'one_shot'")
         starting_design = body.get("starting_design", "starter")
         if starting_design not in ("starter", "blank"):
             raise ApiError(400, "'starting_design' must be 'starter' or 'blank'")
         budget = body.get("budget")
         if budget is not None:
             budget = _num(body, "budget", None, 0, 200, integer=True)
+        # Settings with no field in the form, sent only by Run again from a run that had them.
+        # Each is stored only when given, so other runs keep the worker's defaults.
+        inherited: dict[str, Any] = {}
+        for key in ("track", "split", "construction_class", "python_sandbox"):
+            v = body.get(key)
+            if v is None:
+                continue
+            if not isinstance(v, str) or not v:
+                raise ApiError(400, f"'{key}' must be a string")
+            inherited[key] = v
+        if body.get("noisy_sensors") is not None:
+            if not isinstance(body["noisy_sensors"], bool):
+                raise ApiError(400, "'noisy_sensors' must be a boolean")
+            inherited["noisy_sensors"] = body["noisy_sensors"]
+        if "python_sandbox" in inherited and inherited["python_sandbox"] not in PYTHON_SANDBOXES:
+            raise ApiError(400, f"'python_sandbox' must be one of {', '.join(PYTHON_SANDBOXES)}")
         # The same check every other entry point uses: a mode and a budget that contradict each
         # other (one_shot with flights, iterative with none) are refused before a run is queued.
-        from gliderbench.config import ConfigError, resolve_run_config
-
         try:
-            resolve_run_config(mode=mode, flight_budget=budget, starting_design=starting_design)
+            resolve_run_config(
+                mode=mode,
+                flight_budget=budget,
+                starting_design=starting_design,
+                track=inherited.get("track", "standard"),
+                split=inherited.get("split", "val"),
+                noisy_sensors=inherited.get("noisy_sensors", False),
+                construction_class=inherited.get("construction_class", "open"),
+            )
         except ConfigError as exc:
             raise ApiError(400, str(exc)) from None
+        copied_from = body.get("copied_from")
+        if copied_from is not None and (
+            not isinstance(copied_from, str) or not NAME_RE.match(copied_from) or not is_run_dir_name(copied_from)
+        ):
+            raise ApiError(400, "'copied_from' must be a run id")
         max_turns = _num(body, "max_turns", 100, 1, 500, integer=True)
         temperature = _num(body, "temperature", 0.6, 0, 2, integer=False)
         max_tokens = _num(body, "max_tokens", 4096, 256, 65536, integer=True)
@@ -267,7 +334,7 @@ class RunLauncher:
         from gliderbench.agent_runner import _normalize_base_url
 
         base_url = _normalize_base_url(profile["base_url"])
-        tag = "iter" if mode == "iterative" else "oneshot"
+        tag = MODE_TAGS[mode]
         batch_id = f"batch_{int(time.time())}_{uuid.uuid4().hex[:6]}" if total > 1 else None
         base_time = time.time()
 
@@ -297,6 +364,7 @@ class RunLauncher:
                             "run_id": rid,
                             "source": "ui",
                             "batch_id": batch_id,
+                            **({"copied_from": copied_from} if copied_from else {}),
                             "queued_at": base_time + i * 0.001,
                             "started_at": None,
                             "pid": None,
@@ -312,6 +380,7 @@ class RunLauncher:
                                 "max_tokens": max_tokens,
                                 "allow_python": flags["allow_python"],
                                 "stream": flags["stream"],
+                                **inherited,
                                 **({"model_config": model_config} if model_config else {}),
                             },
                         }
@@ -355,6 +424,80 @@ class RunLauncher:
                 return "stopped"
             raise ApiError(409, f"Run '{run_id}' is {status} and cannot be stopped")
 
+    # -- delete / restore ---------------------------------------------------
+
+    @staticmethod
+    def _ids(body: Any, key: str) -> list[str]:
+        if not isinstance(body, dict):
+            raise ApiError(400, "Body must be a JSON object")
+        ids = body.get(key)
+        if not isinstance(ids, list) or not ids or not all(isinstance(i, str) for i in ids):
+            raise ApiError(400, f"'{key}' must be a non-empty list of strings")
+        if len(ids) > 1000:
+            raise ApiError(400, f"'{key}' lists more than 1000 entries")
+        return list(dict.fromkeys(ids))
+
+    def delete_runs(self, body: Any) -> dict[str, Any]:
+        """Move finished and interrupted runs into <runs dir>/_trash. A run that is queued, starting
+        or running, or that cannot be moved, is skipped with a reason; the rest still go."""
+        run_ids = self._ids(body, "run_ids")
+        deleted: list[dict[str, str]] = []
+        skipped: list[dict[str, str]] = []
+        trash = self.runs_dir / TRASH_DIR
+        with self._lock:
+            for run_id in run_ids:
+                run_dir = self.runs_dir / run_id
+                if not NAME_RE.match(run_id) or not is_run_dir_name(run_id) or not run_dir.is_dir():
+                    skipped.append({"run_id": run_id, "reason": "not found"})
+                    continue
+                status = derive_status(run_dir)
+                if status not in CAN_DELETE_STATUSES:
+                    why = "stop it first" if status in BLOCKING_STATUSES else "remove it from the queue instead" if status == "queued" else ""
+                    skipped.append({"run_id": run_id, "reason": f"{status}{f'; {why}' if why else ''}"})
+                    continue
+                stamp = time.strftime("%Y%m%d-%H%M%S", time.gmtime())
+                trash_id, n = f"{run_id}__{stamp}", 1
+                while (trash / trash_id).exists():
+                    n += 1
+                    trash_id = f"{run_id}__{stamp}-{n}"
+                try:
+                    trash.mkdir(exist_ok=True)
+                    _move_dir(run_dir, trash / trash_id)
+                except OSError as exc:
+                    reason = "in use by another program" if isinstance(exc, PermissionError) else f"{type(exc).__name__}: {exc}"
+                    skipped.append({"run_id": run_id, "reason": reason})
+                    continue
+                self._watchers.pop(run_id, None)
+                deleted.append({"run_id": run_id, "trash_id": trash_id})
+        return {"deleted": deleted, "skipped": skipped}
+
+    def restore_runs(self, body: Any) -> dict[str, Any]:
+        """Undo a delete: move trashed runs back under their own id, unless that id was taken since."""
+        trash_ids = self._ids(body, "trash_ids")
+        restored: list[str] = []
+        skipped: list[dict[str, str]] = []
+        trash = self.runs_dir / TRASH_DIR
+        with self._lock:
+            for trash_id in trash_ids:
+                m = TRASH_NAME_RE.match(trash_id)
+                src = trash / trash_id
+                if not m or not is_run_dir_name(m["run_id"]) or not src.is_dir():
+                    skipped.append({"trash_id": trash_id, "reason": "not in the trash"})
+                    continue
+                run_id = m["run_id"]
+                dst = self.runs_dir / run_id
+                if dst.exists():
+                    skipped.append({"trash_id": trash_id, "reason": f"a run called {run_id} exists again"})
+                    continue
+                try:
+                    _move_dir(src, dst)
+                except OSError as exc:
+                    reason = "in use by another program" if isinstance(exc, PermissionError) else f"{type(exc).__name__}: {exc}"
+                    skipped.append({"trash_id": trash_id, "reason": reason})
+                    continue
+                restored.append(run_id)
+        return {"restored": restored, "skipped": skipped}
+
     # -- scheduler ----------------------------------------------------------
 
     def tick(self) -> str | None:
@@ -394,6 +537,15 @@ class RunLauncher:
             self._fail(run_dir, f"Endpoint profile '{params['endpoint']}' no longer exists")
             return
         api_key = profile["api_key"] if profile else None
+        if profile is not None and "cost_config" not in run_json:
+            # The endpoint's cost settings as they are now: editing a price later only
+            # affects runs that start later.
+            run_json["cost_config"] = self.endpoints.frozen_cost_config(params["endpoint"])
+            try:
+                _atomic_write_json(run_dir / "run.json", run_json)
+            except OSError as exc:
+                self._fail(run_dir, f"Could not save the run's cost settings: {exc}")
+                return
 
         env = os.environ.copy()
         env["PYTHONUNBUFFERED"] = "1"

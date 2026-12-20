@@ -7,8 +7,10 @@ from scratch without copying a pre-tuned example glider.
 from __future__ import annotations
 
 import json
+from functools import cache
 from typing import Any
 
+from . import materials as mat
 from .schema import GliderDesign
 
 _MODEL_ORDER = (
@@ -23,36 +25,58 @@ _MODEL_ORDER = (
     "LaunchSpec",
 )
 
-_SEMANTIC_RULES = """\
-## Rules that validation adds beyond the field tables
+_SEMANTIC_RULES = f"""\
+## Assembly and validation rules
 
-These are enforced by `soarsim validate` but are not expressible as per-field JSON Schema
-constraints:
+### Placement
 
-- `booms` and `surfaces` must each contain at least one entry. Names must be unique within each
-  list and must not overlap between the two lists. At most one boom may set `is_primary: true`.
-- The primary boom is the one with `is_primary: true`, or the first boom with no `parent` when
-  none is marked. A primary boom cannot have a `parent`.
-- Every boom, surface, pod and ballast must connect to the primary boom through its `parent`
-  chain. A surface's `parent` may be a boom or another surface; a pod's or ballast's `parent`
-  must be a boom.
-- A surface has at least two sections. The root section (index 0) must have `length_m: 0`;
-  every later section must have `length_m > 0`.
-- Each airfoil supplies exactly one source: `naca4`, a `cst_upper` + `cst_lower` pair, or
-  `coordinates`. CST lists need at least two coefficients each; raw coordinates need at least
-  16 points.
-- A boom's `start` and `end` points must differ. Circular sections require `width_m ==
-  height_m`. Hollow sections require `wall_thickness_m`, and it must be less than half the
-  smaller outer dimension. Hollow spars have the same rule via `spar_wall_thickness_m`.
-- Ballast must specify exactly one of `position_frac` or `x_m`.
-- A pod's `length_m` must be at least 1.5 times `max_diameter_m`, and
-  `wall_thickness_m < 0.45 * max_diameter_m`.
-- The assembled airframe must fit the 1.5 m envelope, each surface's spar must fit inside the
-  local airfoil thickness, and the launch speed must not exceed the mass-dependent throw limit.
-  README.md describes these engineering limits in full.
+- Body coordinates are `[x, y, z]` in metres, with +x forward, +y right and +z down.
+  Boom and surface names must be unique across both lists. Names do not set orientation.
+- Mark at most one boom `is_primary: true`. It must have no parent. Otherwise the first
+  parentless boom is primary. Every component must physically connect back to it.
+  Secondary booms and surfaces can attach to booms or surfaces. A secondary boom with
+  no parent must touch another boom. Pods and ballast attach only to booms.
+- A surface's `root_le` sets the absolute root leading edge. If omitted, `parent_station`
+  places it along the parent boom from start to end (default 0.5) or along the parent
+  surface's leading edge from root to tip by distance (default 1). An explicit root
+  still has to meet the parent boom or the selected parent surface chord.
+- Set root `length_m` to 0. Each later section has positive length and sets sweep and
+  dihedral for the panel **ending** there. A dihedral of 0° extends right and +90° goes
+  up. `single` builds one side. `mirrored` reflects across y=0 and requires root y >= 0.
+  Each station's angle is `incidence_deg + twist_deg`.
+- Measure `position_frac` from boom start to end. Ballast requires exactly one of
+  `position_frac` or `x_m` within the boom's x range. Pod length must be at least
+  1.5 times its maximum diameter, with wall >= {mat.MIN_POD_WALL_M:g} m and < 45% of diameter.
 
-Use `soarsim validate design.yaml` after every substantive edit; its error messages give the
-exact offending component and field.
+### Airfoils
+
+- Supply exactly one source per section. Use `naca4` as a quoted four-digit string,
+  both `cst_upper` and `cst_lower` with at least two coefficients each (and optional
+  `te_thickness_frac`), or at least 16 `coordinates` in Selig order from trailing edge
+  to leading edge and back.
+- Use smooth, non-intersecting contours with monotone x on each side, trailing-edge
+  gap <= 2.5% of chord and maximum thickness 3–25% of chord. Validation checks
+  NeuralFoil confidence >= 0.75.
+
+### Construction and launch
+
+- Boom length must exceed 0.0001 m. Minimum width and height are {mat.MIN_BOOM_DIM_M:g} m for booms
+  and {mat.MIN_SPAR_DIM_M:g} m for spars. Height defaults to width and must equal it for circles.
+  Hollow shapes require a wall >= {mat.MIN_WALL_THICKNESS_M:g} m and < half the smaller dimension.
+- Every surface requires `structure.spar_width_m` in every construction class. At every
+  section, width must be <= 40% of chord. Height must fit the airfoil at `spar_x_frac`
+  (fraction of chord aft of the leading edge), leaving {mat.SKIN_CLEARANCE_M:g} m clearance on each side.
+- `balsa_rib` requires ribs >= {mat.MIN_RIB_THICKNESS_M:g} m thick, spacing {mat.MIN_RIB_SPACING_M:g}–{mat.MAX_RIB_SPACING_M:g} m and all leading
+  and trailing edge strip dimensions >= {mat.MIN_LE_TE_DIM_M:g} m.
+- `foamboard` uses `foam_layers` instead of ribs. Each section's maximum thickness
+  must accommodate a {mat.FOAMBOARD_SHEET_THICKNESS_M:g} m sheet (0.0001 m tolerance).
+- `printed_pla` requires shell walls {mat.MIN_PRINT_WALL_M:g}–{mat.MAX_PRINT_WALL_M:g} m thick and ribs at least
+  {mat.CONSTRUCTION_PROFILES["printed_pla"].min_rib_thickness_m:g} m thick.
+- Maximum length is {mat.MAX_LENGTH_M:g} m. Span and height are each limited to {mat.MAX_SPAN_M:g} m. For a surface
+  side spanning at least 0.15 m, 1g self-weight tip droop must be <= 50% of its span.
+- Launch speed in m/s must be <= `sqrt(2 * {mat.THROW_ENERGY_J:g} / ({mat.ARM_EFFECTIVE_MASS_KG:g} + mass_kg))` using total glider mass.
+
+Run `soarsim validate design.yaml` to check the assembled design after editing.
 """
 
 
@@ -132,28 +156,24 @@ def _default_text(node: dict[str, Any], required: bool) -> str:
     return "required" if required else "—"
 
 
+@cache
 def schema_markdown() -> str:
     """Render the complete agent-facing `design.yaml` reference as Markdown."""
     root = GliderDesign.model_json_schema()
+    # Pydantic omits factory defaults (pods and ballast) from JSON Schema.
+    for name, field in GliderDesign.model_fields.items():
+        if field.default_factory is not None:
+            root["properties"][name]["default"] = field.get_default(call_default_factory=True)
     defs = root.get("$defs") or {}
     models: dict[str, dict[str, Any]] = {"GliderDesign": root, **defs}
     lines = [
         "# SoarSim design schema (`design.yaml`)",
         "",
-        "This reference is generated from the simulator's own design schema. It lists every",
-        "field used by `design.yaml`, with types, defaults and field-level constraints.",
-        "Only fields described here affect the design; unknown keys are ignored by the loader,",
-        "so check spelling carefully (a typo can silently have no effect).",
-        "",
-        "How to read the tables:",
-        "",
-        "- **Required**: `yes` means the field must be present. Otherwise it may be omitted, in",
-        "  which case the default applies (`null` means the optional field is absent unless set).",
-        "- **Type**: `A | B` means either type/value is accepted. A type name such as",
-        "  `StructureSpec` refers to the matching section below; those objects are nested under",
-        "  the parent field rather than referenced by name in YAML.",
-        "- **Constraints**: numeric bounds and list-length bounds are inclusive unless shown",
-        "  otherwise. Additional cross-field rules are listed after the sections.",
+        "Write one YAML mapping using the unversioned v1 format. The loader ignores unknown",
+        "keys, so check spelling. The tables come from the simulator's design models.",
+        "Nest each named type under its field. A vertical bar separates alternatives.",
+        "Omitting an optional field uses its default. The assembly rules below explain",
+        "conditional requirements and how the simulator resolves missing dimensions.",
         "",
     ]
 

@@ -111,6 +111,17 @@
   }
 
   /* ---------- leaderboard ---------- */
+  // Cost comes only from cost_data.js (generated from each run's own cost record); a baseline
+  // design has no model run, and a run from before cost tracking shows a dash.
+  function costCell(row) {
+    if (!row.run) return '<span class="na">n/a</span>';
+    var c = window.GB_COST && window.GB_COST.runs ? window.GB_COST.runs[row.run] : null;
+    if (!c || c.usd == null) return '<span class="na" title="No cost recorded for this run">—</span>';
+    if (c.usd > 0 && c.usd < 0.0001) return '<span title="' + (c.basis === "energy" ? "electricity" : "API tokens") + '">&lt; $0.0001</span>';
+    var v = c.usd < 0.01 ? c.usd.toFixed(4) : c.usd < 10 ? c.usd.toFixed(3) : c.usd.toFixed(2);
+    var basis = c.basis === "energy" ? "electricity" : "API tokens";
+    return '<span title="' + basis + '">' + (c.status === "lower_bound" ? "≥ " : "") + "$" + v + '</span>';
+  }
   function buildLeaderboard() {
     var body = document.getElementById("lb-body");
     var ref = GB.ref_score;
@@ -133,10 +144,12 @@
       var tdMass = document.createElement("td"); tdMass.innerHTML = '<span class="mono">' + row.mass.toFixed(1) + ' g</span>';
       var tdBrk = document.createElement("td"); tdBrk.className = "brk-cell";
       tdBrk.innerHTML = '<span class="' + (row.br > 0 ? "brk" : "") + '">' + row.br.toFixed(1) + '%</span>';
+      var tdCost = document.createElement("td"); tdCost.className = "cost-cell";
+      tdCost.innerHTML = costCell(row);
       var tdNote = document.createElement("td"); tdNote.innerHTML = '<span class="note">' + row.note + '</span>';
 
       tr.appendChild(tdEntry); tr.appendChild(tdScore); tr.appendChild(tdBar);
-      tr.appendChild(tdMass); tr.appendChild(tdBrk); tr.appendChild(tdNote);
+      tr.appendChild(tdMass); tr.appendChild(tdBrk); tr.appendChild(tdCost); tr.appendChild(tdNote);
       body.appendChild(tr);
     });
   }
@@ -190,35 +203,70 @@
     });
   }
 
-  /* ---------- mission control fig ---------- */
-  function buildMcFig() {
-    var host = document.getElementById("mc-fig");
-    var svg = el("svg", { viewBox: "0 0 420 300", role: "img", "aria-label": "Stylised Mission Control console" }, null);
-    host.appendChild(svg);
-    // frame
-    el("rect", { x: 4, y: 4, width: 412, height: 292, rx: 4, fill: "var(--plate)", stroke: "var(--line-strong)" }, svg);
-    // app bar
-    el("rect", { x: 4, y: 4, width: 412, height: 26, rx: 4, fill: "var(--raised)", stroke: "var(--line)" }, svg);
-    el("circle", { cx: 18, cy: 17, r: 3, fill: "var(--ink-3)" }, svg);
-    txt(svg, 30, 21, "MISSION CONTROL", "tick-label", { "font-size": 10, "letter-spacing": ".1em" });
-    el("circle", { cx: 396, cy: 17, r: 4, fill: "var(--live)" }, svg); // live dot
-    // left: reasoning trace lines
-    for (var i = 0; i < 9; i++) {
-      el("rect", { x: 18, y: 44 + i * 16, width: (i % 3 === 0 ? 150 : i % 3 === 1 ? 110 : 130), height: 4, rx: 2, fill: "var(--ink-3)", opacity: i === 8 ? 1 : 0.45 }, svg);
-    }
-    // right top: 3D viewport
-    el("rect", { x: 214, y: 40, width: 188, height: 120, rx: 3, fill: "var(--ground)", stroke: "var(--line)" }, svg);
-    // a glider silhouette in the viewport
-    el("path", { d: "M232,120 L320,96 L390,104 L320,108 Z", fill: "var(--ink)", opacity: 0.9 }, svg);
-    el("path", { d: "M300,100 L330,78 L338,80 L312,102 Z", fill: "var(--ink-2)" }, svg);
-    txt(svg, 220, 56, "3D GEOMETRY", "tick-label", { "font-size": 9 });
-    // right bottom: telemetry + distance chart
-    el("rect", { x: 214, y: 170, width: 188, height: 110, rx: 3, fill: "var(--ground)", stroke: "var(--line)" }, svg);
-    el("polyline", { points: "222,262 240,240 258,228 276,210 294,196 312,188 330,182 348,178 366,180 384,176", fill: "none", stroke: "var(--live)", "stroke-width": 1.6 }, svg);
-    txt(svg, 220, 186, "DISTANCE / FLIGHT", "tick-label", { "font-size": 9 });
-    // bottom strip: flight credits
-    el("rect", { x: 18, y: 280, width: 384, height: 10, rx: 2, fill: "var(--ground)", stroke: "var(--line)" }, svg);
-    el("rect", { x: 18, y: 280, width: 384 * 0.55, height: 10, rx: 2, fill: "var(--ink-3)" }, svg);
+  /* ---------- scroll-driven flight strip ---------- */
+  var strip = document.getElementById("flight-strip");
+  var fsSvg = document.getElementById("fs-svg");
+  var fsGlider = document.getElementById("fs-glider");
+  var fsDist = document.getElementById("fs-dist");
+  var fsAlt = document.getElementById("fs-alt");
+  var FS = { w: 220, h: 40, groundY: 34, topY: 5, xMax: 32.5, zMax: 6.6 };
+  var fsPath = null, fsLen = 0, fsS = { x: 1, y: 1 };
+
+  function measureFs() {
+    var r = fsSvg.getBoundingClientRect();
+    fsS.x = (r.width / FS.w) || 1;
+    fsS.y = (r.height / FS.h) || 1;
+  }
+
+  function buildStrip() {
+    fsSvg.setAttribute("viewBox", "0 0 " + FS.w + " " + FS.h);
+    el("line", { x1: 0, y1: FS.groundY, x2: FS.w, y2: FS.groundY, stroke: "var(--line-strong)", "stroke-width": 1 }, fsSvg);
+    var d = "M" + flight.pts.map(function (p) {
+      var x = (p[0] / FS.xMax) * FS.w;
+      var y = FS.groundY - (p[1] / FS.zMax) * (FS.groundY - FS.topY);
+      return x.toFixed(1) + "," + y.toFixed(1);
+    }).join(" L");
+    fsPath = el("path", { d: d, fill: "none", stroke: "var(--ink-3)", "stroke-width": 1.2, opacity: 0.85 }, fsSvg);
+    fsLen = fsPath.getTotalLength();
+    measureFs();
+    updateStrip(0);
+  }
+
+  function updateStrip(progress) {
+    if (!fsPath) return;
+    var pt = fsPath.getPointAtLength(progress * fsLen);
+    fsGlider.style.left = (pt.x * fsS.x).toFixed(1) + "px";
+    fsGlider.style.top = (pt.y * fsS.y).toFixed(1) + "px";
+    fsDist.textContent = ((pt.x / FS.w) * FS.xMax).toFixed(1) + " m";
+    fsAlt.textContent = Math.max(0, ((FS.groundY - pt.y) / (FS.groundY - FS.topY)) * FS.zMax).toFixed(1) + " m";
+  }
+
+  var stripTicking = false;
+  function onFlightScroll() {
+    if (stripTicking) return;
+    stripTicking = true;
+    requestAnimationFrame(function () {
+      stripTicking = false;
+      if (reduce) return;
+      var max = document.documentElement.scrollHeight - window.innerHeight;
+      var progress = Math.min(1, Math.max(0, window.scrollY / max));
+      if (window.scrollY > window.innerHeight * 0.55) strip.classList.add("on");
+      else strip.classList.remove("on");
+      updateStrip(progress);
+    });
+  }
+
+  /* ---------- scroll reveals ---------- */
+  function initReveals() {
+    var targets = document.querySelectorAll(".panel, .hero-inner, .cmd-block, .flight-plate, .seeds");
+    if (reduce) { targets.forEach(function (t) { t.classList.add("revealed"); }); return; }
+    if (!("IntersectionObserver" in window)) { targets.forEach(function (t) { t.classList.add("revealed"); }); return; }
+    var io = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) { e.target.classList.add("revealed"); io.unobserve(e.target); }
+      });
+    }, { rootMargin: "0px 0px -12% 0px", threshold: 0.05 });
+    targets.forEach(function (t) { io.observe(t); });
   }
 
   /* ---------- copy button ---------- */
@@ -240,7 +288,10 @@
     buildLeaderboard();
     buildFlights();
     buildSeeds();
-    buildMcFig();
+    buildStrip();
+    initReveals();
+    window.addEventListener("scroll", onFlightScroll, { passive: true });
+    window.addEventListener("resize", function () { measureFs(); onFlightScroll(); }, { passive: true });
   }
   if (document.fonts && document.fonts.ready) {
     document.fonts.ready.then(init).catch(init);

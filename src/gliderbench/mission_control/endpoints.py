@@ -10,6 +10,7 @@ from pathlib import Path
 from typing import Any
 
 from gliderbench.agent_runner import _http_json, _normalize_base_url
+from gliderbench.cost import CostConfigError, freeze_cost_config, normalize_cost_settings
 
 NAME_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._-]{0,63}$")
 
@@ -26,7 +27,16 @@ def default_profile() -> dict[str, Any]:
         "base_url": os.environ.get(DEFAULT_BASE_URL_ENV) or FALLBACK_BASE_URL,
         "api_key": None,
         "default_model": None,
+        "cost": None,
     }
+
+
+def _cost_or_none(raw: Any) -> dict[str, Any] | None:
+    """Saved cost settings, or None when they are missing or no longer valid."""
+    try:
+        return normalize_cost_settings(raw)
+    except CostConfigError:
+        return None
 
 
 class ApiError(Exception):
@@ -62,15 +72,21 @@ class EndpointStore:
         self.path = Path(path) if path is not None else default_endpoints_path()
         self._lock = threading.RLock()
 
-    def _load(self) -> list[dict[str, Any]]:
+    def _load_doc(self) -> dict[str, Any] | None:
         if not self.path.exists():
-            return [default_profile()]
+            return None
         try:
             data = json.loads(self.path.read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
+            return None
+        return data if isinstance(data, dict) else None
+
+    def _load(self) -> list[dict[str, Any]]:
+        data = self._load_doc()
+        if data is None:
             return [default_profile()]
         out = []
-        for p in data.get("profiles", []) if isinstance(data, dict) else []:
+        for p in data.get("profiles", []):
             if isinstance(p, dict) and isinstance(p.get("name"), str) and isinstance(p.get("base_url"), str):
                 out.append(
                     {
@@ -78,14 +94,25 @@ class EndpointStore:
                         "base_url": p["base_url"],
                         "api_key": p.get("api_key") or None,
                         "default_model": p.get("default_model") or None,
+                        "cost": _cost_or_none(p.get("cost")),
                     }
                 )
         return out
 
-    def _save(self, profiles: list[dict[str, Any]]) -> None:
+    def _load_settings(self) -> dict[str, Any]:
+        """App-wide settings: today only the electricity price every local endpoint defaults to."""
+        data = self._load_doc() or {}
+        raw = data.get("settings") if isinstance(data.get("settings"), dict) else {}
+        kwh = raw.get("usd_per_kwh")
+        ok = isinstance(kwh, (int, float)) and not isinstance(kwh, bool) and kwh >= 0
+        return {"usd_per_kwh": float(kwh) if ok else None}
+
+    def _save(self, profiles: list[dict[str, Any]], settings: dict[str, Any] | None = None) -> None:
         self.path.parent.mkdir(parents=True, exist_ok=True)
+        if settings is None:
+            settings = self._load_settings()
         tmp = self.path.with_suffix(self.path.suffix + ".tmp")
-        tmp.write_text(json.dumps({"profiles": profiles}, indent=2), encoding="utf-8")
+        tmp.write_text(json.dumps({"profiles": profiles, "settings": settings}, indent=2), encoding="utf-8")
         try:
             os.chmod(tmp, 0o600)
         except OSError:
@@ -108,9 +135,40 @@ class EndpointStore:
                     "base_url": p["base_url"],
                     "default_model": p["default_model"],
                     "has_key": bool(p["api_key"]),
+                    "cost": p["cost"],
                 }
                 for p in self._load()
             ]
+
+    def settings(self) -> dict[str, Any]:
+        with self._lock:
+            return self._load_settings()
+
+    def save_settings(self, body: Any) -> dict[str, Any]:
+        if not isinstance(body, dict):
+            raise ApiError(400, "Body must be a JSON object")
+        with self._lock:
+            settings = self._load_settings()
+            if "usd_per_kwh" in body:
+                try:
+                    cfg = normalize_cost_settings({"usd_per_kwh": body["usd_per_kwh"]})
+                except CostConfigError:
+                    raise ApiError(400, "'usd_per_kwh' must be a number of 0 or more") from None
+                settings["usd_per_kwh"] = cfg["usd_per_kwh"] if cfg else None
+            self._save(self._load(), settings)
+            return settings
+
+    def frozen_cost_config(self, name: str | None) -> dict[str, Any] | None:
+        """The cost settings a run of endpoint ``name`` copies when it starts (None: not tracked)."""
+        with self._lock:
+            profile = self.get(name) if name else None
+            if profile is None:
+                return None
+            return freeze_cost_config(
+                profile.get("cost"),
+                global_usd_per_kwh=self._load_settings()["usd_per_kwh"],
+                source=f"endpoint:{name}",
+            )
 
     def upsert(self, body: dict[str, Any]) -> dict[str, Any]:
         name = body.get("name")
@@ -123,6 +181,12 @@ class EndpointStore:
             default_model = _opt_str(body["default_model"], "default_model")
         else:
             default_model = None
+        cost_given = "cost" in body
+        if cost_given:
+            try:
+                cost = normalize_cost_settings(body["cost"])
+            except CostConfigError as exc:
+                raise ApiError(400, str(exc)) from None
         api_key_given = "api_key" in body and body["api_key"] is not None
         if api_key_given and not isinstance(body["api_key"], str):
             raise ApiError(400, "'api_key' must be a string")
@@ -134,13 +198,27 @@ class EndpointStore:
             api_key = existing["api_key"] if existing else None
             if api_key_given:
                 api_key = body["api_key"] or None
-            new = {"name": name, "base_url": base_url.strip(), "api_key": api_key, "default_model": default_model}
+            if not cost_given:
+                cost = existing["cost"] if existing else None
+            new = {
+                "name": name,
+                "base_url": base_url.strip(),
+                "api_key": api_key,
+                "default_model": default_model,
+                "cost": cost,
+            }
             if existing is not None:
                 profiles[profiles.index(existing)] = new
             else:
                 profiles.append(new)
             self._save(profiles)
-        return {"name": name, "base_url": new["base_url"], "default_model": default_model, "has_key": bool(api_key)}
+        return {
+            "name": name,
+            "base_url": new["base_url"],
+            "default_model": default_model,
+            "has_key": bool(api_key),
+            "cost": cost,
+        }
 
     def delete(self, name: str) -> bool:
         with self._lock:

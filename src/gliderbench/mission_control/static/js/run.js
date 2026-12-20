@@ -3,7 +3,7 @@
 // (except on a stream `reset`), so anything the reader opened stays open.
 
 import { statusHTML, LIVE_STATUSES } from "./status.js";
-import { esc, fmtDuration, fmtMetres, fmtPercent, modelConfigLines, modelConfigSummary, modelName, modeLabel, startingLabel } from "./format.js";
+import { costView, esc, fmtDuration, fmtMetres, fmtPercent, modelConfigLines, modelConfigSummary, modelName, modeLabel, startingLabel } from "./format.js";
 import { createPlate } from "./plate3d.js";
 import { createProgression, createTelemetry, landingRuleSVG, windMarkSVG, breakMarkSVG } from "./charts.js";
 
@@ -244,6 +244,11 @@ export function mount(el, params, ctx) {
       const actionsEl = $(".rd-actions"), stripEl = $(".rd-strip"), errEl = $(".rd-err");
       let stopUI = { confirming: false, busy: false, error: "" };
       let lastStopSig = "";
+      // Run again and Delete sit beside Stop in the bar; Stop keeps its own slot so the two re-render apart.
+      const stopSlot = h("span", { class: "rd-act-stop" }), moreSlot = h("span", { class: "rd-act-more" });
+      actionsEl.append(stopSlot, moreSlot);
+      let delUI = { confirming: false, busy: false, error: "" };
+      let lastMoreSig = "";
       let errSig = "";
       let numsSig = "";
       let whoSigLast = "";
@@ -273,25 +278,25 @@ export function mount(el, params, ctx) {
       function renderStop() {
         const m = R.meta;
         const live = isLive();
-        const sig = [m.can_stop, live, stopUI.confirming, stopUI.busy, stopUI.error, R.stopRequested].join("|");
+        const sig = [m.can_stop, live, stopUI.confirming, stopUI.busy, stopUI.error, R.stopRequested, delUI.confirming].join("|");
         if (sig === lastStopSig) return;
         lastStopSig = sig;
-        const host = live ? stripActions : actionsEl;
-        (live ? actionsEl : stripActions)?.replaceChildren();
+        const host = live ? stripActions : stopSlot;
+        (live ? stopSlot : stripActions)?.replaceChildren();
         if (!host) return;
         host.replaceChildren();
         if (stopUI.error) host.append(h("span", { class: "rd-stop-err", role: "alert", text: stopUI.error }));
-        if (!m.can_stop || R.stopRequested) return;
+        if (!m.can_stop || R.stopRequested || delUI.confirming) return;   // the Delete question has the bar to itself
         if (stopUI.confirming) {
           host.append(
             h("span", { class: "rd-confirm-q", text: m.status === "queued" ? "Remove this queued run?" : "Stop this run?" }),
             h("button", { type: "button", class: "btn danger small rd-stop-go solid", disabled: stopUI.busy, text: stopUI.busy ? "Stopping…" : m.status === "queued" ? "Remove" : "Stop run", onclick: doStop }),
-            h("button", { type: "button", class: "btn small", disabled: stopUI.busy, text: "Keep running", onclick: () => { stopUI = { confirming: false, busy: false, error: "" }; renderStop(); } }),
+            h("button", { type: "button", class: "btn small", disabled: stopUI.busy, text: "Keep running", onclick: () => { stopUI = { confirming: false, busy: false, error: "" }; renderStop(); renderMore(); } }),
           );
           const first = host.querySelector(".rd-stop-go");
           if (first && !stopUI.busy) queueMicrotask(() => first.focus());
         } else {
-          host.append(h("button", { type: "button", class: "btn small rd-stop" + (live ? " solid" : " danger"), html: `${ICONS.stop}<span>Stop</span>`, onclick: () => { stopUI = { confirming: true, busy: false, error: "" }; renderStop(); } }));
+          host.append(h("button", { type: "button", class: "btn small rd-stop" + (live ? " solid" : " danger"), html: `${ICONS.stop}<span>Stop</span>`, onclick: () => { stopUI = { confirming: true, busy: false, error: "" }; renderStop(); renderMore(); } }));
         }
       }
       async function doStop() {
@@ -313,6 +318,49 @@ export function mount(el, params, ctx) {
         }
         lastStopSig = "";
         renderStop();
+        renderMore();
+      }
+
+      function renderMore() {
+        const m = R.meta;
+        const stopAsking = stopUI.confirming && !isLive();   // the Stop question has the bar to itself
+        const sig = [m.can_delete, delUI.confirming, delUI.busy, delUI.error, stopAsking].join("|");
+        if (sig === lastMoreSig) return;
+        lastMoreSig = sig;
+        moreSlot.replaceChildren();
+        if (delUI.error) moreSlot.append(h("span", { class: "rd-stop-err", role: "alert", text: delUI.error }));
+        if (delUI.confirming) {
+          moreSlot.append(
+            h("span", { class: "rd-confirm-q", text: "Delete this run?" }),
+            h("button", { type: "button", class: "btn danger small rd-del-go solid", disabled: delUI.busy, text: delUI.busy ? "Deleting…" : "Delete", onclick: doDelete }),
+            h("button", { type: "button", class: "btn small", disabled: delUI.busy, text: "Cancel", onclick: () => setDel({ confirming: false, busy: false, error: "" }) }),
+          );
+          const go = moreSlot.querySelector(".rd-del-go");
+          if (go && !delUI.busy) queueMicrotask(() => go.focus());
+          return;
+        }
+        if (stopAsking) return;
+        moreSlot.append(h("button", { type: "button", class: "btn small rd-again", text: "Run again", title: "Open New run with this run's settings", onclick: () => ctx.runAgain?.(R.meta) }));
+        if (m.can_delete) {
+          moreSlot.append(h("button", { type: "button", class: "btn small danger rd-del", text: "Delete", title: "Move this run to the trash", onclick: () => setDel({ confirming: true, busy: false, error: "" }) }));
+        }
+      }
+      function setDel(next) {
+        delUI = next;
+        renderStop();
+        renderMore();
+      }
+      async function doDelete() {
+        setDel({ confirming: true, busy: true, error: "" });
+        try {
+          const gone = await ctx.deleteRuns([runId]);
+          if (disposed) return;
+          if (gone.includes(runId)) { ctx.navigate("#/"); return; }
+          setDel({ confirming: false, busy: false, error: "" });   // skipped: the toast says why
+        } catch (e) {
+          if (disposed) return;
+          setDel({ confirming: true, busy: false, error: (e && e.message) || "Could not delete the run" });
+        }
       }
 
       function buildStrip() {
@@ -373,7 +421,7 @@ export function mount(el, params, ctx) {
       }
       const fitRO = new ResizeObserver(() => { cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(fitWho); });
       let fitRaf = 0;
-      for (const el of [barEl, numsEl, statusEl, backEl, idEl]) fitRO.observe(el);
+      for (const el of [barEl, numsEl, statusEl, backEl, idEl, actionsBox]) fitRO.observe(el);
       // web fonts change every width: measure again once they are in
       let fitDead = false;
       const refit = () => { if (fitDead) return; cancelAnimationFrame(fitRaf); fitRaf = requestAnimationFrame(fitWho); };
@@ -396,14 +444,18 @@ export function mount(el, params, ctx) {
           mcfgSum ? ["rd-cfg", `settings ${mcfgSum}`, 2] : null,
           ["rd-mode", modeLabel(m.mode), 0],
           ["rd-start", startingLabel(m.starting_design), 1],
-          ["rd-ep", m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || ""), 3],
+          ["rd-ep", m.endpoint ? `endpoint ${m.endpoint}` : (m.base_url || ""), 4],
+          // queued with Run again: links back to its source while that run is still there (outlasts the endpoint)
+          m.copied_from ? ["rd-from", `re-run of ${m.copied_from}`, 3, m.copied_from_exists ? m.copied_from : null] : null,
         ].filter((p) => p && p[1]);
-        const whoSig = [modelText, ...rest.map((p) => p[1])].join("\u0001");
+        const whoSig = [modelText, ...rest.map((p) => `${p[1]}${p[3] ? "\u0002" : ""}`)].join("\u0001");
         if (whoSig !== whoSigLast) {
           whoSigLast = whoSig;
           whoEl.replaceChildren(
             h("span", { class: "rd-model", title: modelText, text: modelText }),
-            ...rest.map(([cls, text, keep]) => h("span", { class: `rd-wp ${cls}`, "data-keep": String(keep), text: ` · ${text}` })));
+            ...rest.map(([cls, text, keep, linkTo]) => linkTo
+              ? h("span", { class: `rd-wp ${cls}`, "data-keep": String(keep) }, " · re-run of ", h("a", { href: `#/run/${encodeURIComponent(linkTo)}`, class: "mono", text: linkTo }))
+              : h("span", { class: `rd-wp ${cls}`, "data-keep": String(keep), text: ` · ${text}` })));
           fitNow = true;
         }
         // The full line stays on the id (a part that is hidden is also still in the accessibility tree, see fitWho).
@@ -415,7 +467,7 @@ export function mount(el, params, ctx) {
         const ref = R.paths && R.paths.reference && R.paths.reference.primary_score_m != null ? R.paths.reference : null;
         let best = null;
         if (sc == null) for (const f of R.flights) if (f.x_land_m != null && isFinite(f.x_land_m) && (!best || f.x_land_m > best.x_land_m)) best = f;
-        const sig = [m.turn, m.max_turns, m.flights_used, m.flight_budget, sc, ref && ref.name, ref && ref.primary_score_m, best && best.index, best && best.x_land_m, best && best.wind].join("|");
+        const sig = [m.turn, m.max_turns, m.flights_used, m.flight_budget, sc, ref && ref.name, ref && ref.primary_score_m, best && best.index, best && best.x_land_m, best && best.wind, JSON.stringify(m.cost || null)].join("|");
         if (sig !== numsSig) {
           numsSig = sig;
           let lead = "";
@@ -429,6 +481,7 @@ export function mount(el, params, ctx) {
               <div><dt>Turn</dt><dd>${m.turn}<span> / ${m.max_turns}</span></dd></div>
               <div><dt>Test flights</dt><dd>${m.flights_used}<span> / ${m.flight_budget}</span></dd></div>
               <div><dt>Elapsed</dt><dd class="rd-elapsed">${fmtDuration(elapsedNow())}</dd></div>
+              ${costHTML(m.cost)}
             </dl>${lead}`;
         }
         // first paint and any change of the who-line or the numbers: decide what fits now, not a frame later
@@ -461,6 +514,12 @@ export function mount(el, params, ctx) {
           }
         }
         renderStop();
+        renderMore();
+      }
+      function costHTML(c) {
+        const v = costView(c);
+        const basis = c && c.basis === "energy" ? "electricity" : c && c.basis === "api" ? "API" : "";
+        return `<div class="rd-cost" title="${esc(v.title)}"><dt>Cost${basis ? ` <span class="rd-basis">${basis}</span>` : ""}</dt><dd${v.known ? "" : ' class="dim"'}>${esc(v.text)}</dd></div>`;
       }
       function tick() {
         if (isLive()) {

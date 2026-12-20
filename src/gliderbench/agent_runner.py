@@ -27,6 +27,17 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from gliderbench.cost import (
+    CUT_OFF as USAGE_CUT_OFF,
+    FAILED as USAGE_FAILED,
+    MISSING as USAGE_MISSING,
+    REPORTED as USAGE_REPORTED,
+    CallRecord,
+    describe_cost,
+    normalize_usage,
+    resolve_rates,
+    summarize_cost,
+)
 from gliderbench.config import (
     EFFICIENCY_CHECKPOINTS,
     RunConfig,
@@ -56,10 +67,11 @@ from gliderbench.scoring import (
 )
 from gliderbench.seeds import SplitType, TrackType
 from gliderbench.workspace import ModeType, ProvisionedWorkspace, provision_workspace
+from soarsim import schema_docs
 from soarsim.cli import design_digest
 
 
-SYSTEM_PROMPT = """You are an aerospace design engineer helping design a high-performance hand-launched built-up balsa glider.
+SYSTEM_PROMPT = """You are an aerospace design engineer helping design a high-performance hand-launched glider.
 
 You have access to tools in your local engineering workspace:
 - `list_files`: inspect files in your workspace directory.
@@ -69,7 +81,7 @@ You have access to tools in your local engineering workspace:
 - `run_python`: run short Python scripts inside the workspace (e.g., with `csv`, `json`, `math`, `numpy`) to analyze flight-logger `telemetry.csv` and `events.json` files or run hand calculations.
 
 Work methodically like a practicing aerodynamicist:
-1. Read `README.md` and `DESIGN_SCHEMA.md` first to understand the exact schema, coordinate frame (FRD body frame, Z-up Earth frame), materials, and throw-speed curve. If `design.yaml` is present, inspect it; otherwise create it from the schema.
+1. Use the complete design schema in the task prompt. Read `README.md` for coordinate frames, materials and the throw-speed curve. Inspect `design.yaml` if present, or create it from the schema.
 2. Validate your geometry and mass/CG/inertia properties with `run_soarsim` (`validate`).
 3. If test flights are available, use them intentionally across multiple wind profiles (`calm`, `light_breeze`, `crosswind`, `gusty`), analyze the raw sensor data with `run_python`, diagnose pitch trim, lateral/dihedral stability, and structural stress ratios, and iterate.
 4. When your design is ready, run `run_soarsim` with `command="submit"` and `args=["design.yaml"]` to finalize your entry."""
@@ -145,7 +157,7 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                 "properties": {
                     "path": {"type": "string", "description": "Relative path within workspace."},
                     "start_line": {"type": "integer", "description": "1-based start line (default 1)."},
-                    "max_lines": {"type": "integer", "description": "Maximum lines to return (default 200)."},
+                    "max_lines": {"type": "integer", "description": "Maximum lines to return. Defaults to the entire generated DESIGN_SCHEMA.md or 200 lines for other files."},
                 },
                 "required": ["path"],
             },
@@ -234,6 +246,8 @@ class AgentRunResult:
     integrity: dict[str, Any] = field(default_factory=dict)
     # Held-out score of the design held after 1, 5, 10 and 20 test flights.
     efficiency: list[dict[str, Any]] = field(default_factory=list)
+    # What the run cost (see gliderbench.cost.summarize_cost): $, tokens, LLM seconds, rates used.
+    cost: dict[str, Any] = field(default_factory=dict)
 
 
 def _normalize_base_url(base_url: str) -> str:
@@ -280,21 +294,39 @@ def _http_chat_completion_stream(
     payload: dict[str, Any],
     on_update: Any = None,
     timeout: float = 300.0,
+    include_usage: bool = True,
+    info: dict[str, Any] | None = None,
 ) -> dict[str, Any]:
-    """Stream OpenAI-compatible chat completions via SSE, assembling content, reasoning_content, and tool_calls."""
+    """Stream OpenAI-compatible chat completions via SSE, assembling content, reasoning_content, and tool_calls.
+
+    ``include_usage`` asks the server for token usage (``stream_options.include_usage``). Usage
+    can arrive on a final chunk with no choices (OpenAI, llama.cpp, vLLM) or on the last choice
+    chunk (DeepSeek); the last non-null ``usage`` seen wins. ``info``, when given, is filled as
+    the stream goes: ``usage`` (the raw object, or None) and ``chunks`` (data chunks received),
+    so a caller can tell a call that was cut off from one that never started.
+    """
     headers = {"Content-Type": "application/json", "Accept": "text/event-stream"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
     stream_payload = dict(payload)
     stream_payload["stream"] = True
+    if include_usage:
+        stream_payload["stream_options"] = {"include_usage": True}
     data = json.dumps(stream_payload).encode("utf-8")
     req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+    if info is None:
+        info = {}
+    info.setdefault("usage", None)
+    info.setdefault("chunks", 0)
 
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
             ctype = (resp.headers.get("Content-Type") or "").lower()
             if "text/event-stream" not in ctype:
                 raw = json.loads(resp.read().decode("utf-8"))
+                info["chunks"] += 1
+                if isinstance(raw.get("usage"), dict):
+                    info["usage"] = raw["usage"]
                 choice0 = raw["choices"][0]
                 msg_raw = dict(choice0["message"])
                 if choice0.get("finish_reason"):
@@ -318,6 +350,11 @@ def _http_chat_completion_stream(
                     chunk = json.loads(body)
                 except json.JSONDecodeError:
                     continue
+                if not isinstance(chunk, dict):
+                    continue
+                info["chunks"] += 1
+                if isinstance(chunk.get("usage"), dict):
+                    info["usage"] = chunk["usage"]
                 choices = chunk.get("choices") or []
                 if not choices:
                     continue
@@ -550,10 +587,19 @@ def _execute_tool(
             if not target.exists() or not target.is_file():
                 return f"Error: file '{rel}' not found."
             start = max(1, int(arguments.get("start_line", 1)))
-            max_lines = max(1, min(500, int(arguments.get("max_lines", 200))))
-            all_lines = target.read_text(encoding="utf-8", errors="replace").splitlines()
+            content = target.read_text(encoding="utf-8", errors="replace")
+            # The workspace is writable. Only the simulator's own reference may bypass
+            # the line and character caps, even if an agent replaces DESIGN_SCHEMA.md.
+            is_schema = target == workspace.schema_path and content == schema_docs.schema_markdown()
+            all_lines = content.splitlines(keepends=is_schema)
+            if is_schema:
+                max_lines = max(1, int(arguments.get("max_lines", len(all_lines))))
+            else:
+                max_lines = max(1, min(500, int(arguments.get("max_lines", 200))))
             chunk = all_lines[start - 1 : start - 1 + max_lines]
             header = f"# {rel} (lines {start}-{start + len(chunk) - 1} of {len(all_lines)})\n"
+            if is_schema:
+                return header + "".join(chunk)
             return _truncate(header + "\n".join(chunk))
 
         if name == "write_file":
@@ -735,6 +781,7 @@ def run_openai_agent(
     python_sandbox: str = "auto",
     efficiency: bool = True,
     model_config: dict[str, Any] | None = None,
+    cost_config: dict[str, Any] | None = None,
 ) -> AgentRunResult:
     """Provision a sandboxed workspace, run an OpenAI-compatible agent, and score on held-out seeds.
 
@@ -743,6 +790,11 @@ def run_openai_agent(
     designs the agent held after 1, 5, 10 and 20 test flights. ``model_config`` says how the
     model is loaded and sampled (see ``gliderbench.model_config``); ``None`` leaves both to the
     server.
+
+    ``cost_config`` is the endpoint's cost settings frozen for this run (see
+    ``gliderbench.cost.freeze_cost_config``). When it is None, a ``cost_config`` already in
+    ``run.json`` (Mission Control writes one when it starts the run) is used. The rates are
+    resolved for the model once it is known and saved in ``run.json`` as ``cost_rates``.
     """
     t_start = time.perf_counter()
     model_config = normalize_model_config(model_config) if model_config is not None else None
@@ -798,10 +850,15 @@ def run_openai_agent(
                 "model_config": model_config,
             },
         }
+    if cost_config is not None:
+        run_meta["cost_config"] = cost_config
+    run_cost_config = run_meta.get("cost_config") if isinstance(run_meta.get("cost_config"), dict) else None
     _atomic_write_json(run_json_path, run_meta)
+    usage_path = run_root / "usage.json"
+    calls: list[dict[str, Any]] = []
 
     # --- live state (tolerates a missing ledger before provisioning) ---
-    ctx: dict[str, Any] = {"model": model, "ws": None, "last": None}
+    ctx: dict[str, Any] = {"model": model, "ws": None, "last": None, "rates": None, "include_usage": True}
     state_lock = threading.Lock()
 
     def _write_live_state(
@@ -846,6 +903,7 @@ def run_openai_agent(
             "streaming_reasoning": reasoning,
             "streaming_content": content,
             "elapsed_s": round(time.perf_counter() - t_start, 2),
+            "cost": summarize_cost(calls, ctx["rates"]),
             "updated_at": time.time(),
         }
         with state_lock:
@@ -924,11 +982,73 @@ def run_openai_agent(
             eval_dir=str(run_root / "eval"),
             transcript_path=str(transcript_path),
             scorecard={},
+            cost=summarize_cost(calls, ctx["rates"]),
         )
 
     def _check_stop() -> None:
         if stop_event.is_set():
             raise _StopRequested()
+
+    def _llm_call(turn: int, payload: dict[str, Any]) -> dict[str, Any]:
+        """One chat completion, timed, with its token usage recorded in ``usage.json``."""
+        info: dict[str, Any] = {"usage": None, "chunks": 0}
+        started_at = time.time()
+        t0 = time.perf_counter()
+        try:
+            if stream:
+                def _on_stream(r_text: str, c_text: str, n_tc: int) -> None:
+                    _check_stop()
+                    ph = "responding" if (c_text or n_tc > 0) else "thinking"
+                    _write_live_state(ph, turn, reasoning=r_text, content=c_text)
+
+                def _send() -> dict[str, Any]:
+                    return _http_chat_completion_stream(
+                        f"{root_url}/chat/completions",
+                        api_key=api_key,
+                        payload=payload,
+                        on_update=_on_stream,
+                        timeout=300.0,
+                        include_usage=ctx["include_usage"],
+                        info=info,
+                    )
+
+                try:
+                    msg = _send()
+                except RuntimeError as exc:
+                    # A server that refuses the stream_options field: ask again without it once,
+                    # and stop sending it for the rest of the run (its usage, if any, still counts).
+                    if not (ctx["include_usage"] and "HTTP 400" in str(exc) and "stream_options" in str(exc)):
+                        raise
+                    ctx["include_usage"] = False
+                    info.update(usage=None, chunks=0)
+                    msg = _send()
+            else:
+                resp = _http_json(f"{root_url}/chat/completions", api_key=api_key, payload=payload, timeout=300.0)
+                info["chunks"] = 1
+                info["usage"] = resp.get("usage") if isinstance(resp, dict) else None
+                choice0 = resp["choices"][0]
+                msg = dict(choice0["message"])
+                if choice0.get("finish_reason"):
+                    msg["_finish_reason"] = choice0["finish_reason"]
+        except BaseException as exc:
+            usage = normalize_usage(info.get("usage"))
+            if usage is not None:
+                source = USAGE_REPORTED
+            elif info["chunks"] > 0 or isinstance(exc, (_StopRequested, KeyboardInterrupt)):
+                source = USAGE_CUT_OFF  # the provider bills a call it already started
+            else:
+                source = USAGE_FAILED
+            _record_call(CallRecord(turn, started_at, time.perf_counter() - t0, source, usage, type(exc).__name__))
+            raise
+        usage = normalize_usage(info.get("usage"))
+        _record_call(
+            CallRecord(turn, started_at, time.perf_counter() - t0, USAGE_REPORTED if usage else USAGE_MISSING, usage)
+        )
+        return msg
+
+    def _record_call(rec: CallRecord) -> None:
+        calls.append(rec.to_dict())
+        _atomic_write_json(usage_path, {"rates": ctx["rates"], "calls": calls}, best_effort=True)
 
     try:
         _write_live_state("starting", 0, status="starting")
@@ -951,6 +1071,10 @@ def run_openai_agent(
 
         resolved_model = model or detect_loaded_model(root_url, api_key=api_key)
         ctx["model"] = resolved_model
+        # Rates are fixed now, for the model actually used, and kept with the run.
+        ctx["rates"] = resolve_rates(run_cost_config, resolved_model)
+        run_meta["cost_rates"] = ctx["rates"]
+        _atomic_write_json(run_json_path, run_meta)
         _check_stop()
 
         if has_load_settings(model_config):
@@ -1039,25 +1163,7 @@ def run_openai_agent(
                 **sampling_payload(model_config),
             }
             _write_live_state("thinking", turn)
-            if stream:
-                def _on_stream(r_text: str, c_text: str, n_tc: int) -> None:
-                    _check_stop()
-                    ph = "responding" if (c_text or n_tc > 0) else "thinking"
-                    _write_live_state(ph, turn, reasoning=r_text, content=c_text)
-
-                msg = _http_chat_completion_stream(
-                    f"{root_url}/chat/completions",
-                    api_key=api_key,
-                    payload=payload,
-                    on_update=_on_stream,
-                    timeout=300.0,
-                )
-            else:
-                resp = _http_json(f"{root_url}/chat/completions", api_key=api_key, payload=payload, timeout=300.0)
-                choice0 = resp["choices"][0]
-                msg = dict(choice0["message"])
-                if choice0.get("finish_reason"):
-                    msg["_finish_reason"] = choice0["finish_reason"]
+            msg = _llm_call(turn, payload)
             _check_stop()
 
             finish_reason = msg.get("_finish_reason")
@@ -1310,7 +1416,9 @@ def run_openai_agent(
             fingerprints=fingerprints,
             integrity=integrity,
             efficiency=efficiency_points,
+            cost=summarize_cost(calls, ctx["rates"]),
         )
+        _atomic_write_json(usage_path, {"rates": ctx["rates"], "calls": calls})
         _atomic_write_json(run_root / "run_summary.json", asdict(result))
         _write_live_state("completed", turns_used, status="completed")
 
@@ -1327,6 +1435,7 @@ def run_openai_agent(
                 f"Intact={card.intact_score_m:.2f} m | Break Rate={card.structural_failure_rate * 100:.1f}%",
                 flush=True,
             )
+            print(f"[gliderbench] Cost: {describe_cost(result.cost)}", flush=True)
             if integrity["sandbox_denials"] or integrity["ledger_tamper_events"]:
                 print(
                     f"[gliderbench] INTEGRITY: {integrity['sandbox_denials']} refused sandbox access attempt(s), "

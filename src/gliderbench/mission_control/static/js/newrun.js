@@ -28,24 +28,64 @@ function slugOf(model) {
   const last = String(model).replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop().toLowerCase();
   return last.replace(/[^a-z0-9]+/g, "_").replace(/^_+|_+$/g, "").slice(0, 40).replace(/_+$/, "") || "model";
 }
+const MODE_TAGS = { iterative: "iter", sample_efficient: "sampleeff", one_shot: "oneshot" };
 function nextName(model, mode, existing) {
-  const tag = mode === "iterative" ? "iter" : "oneshot";
+  const tag = MODE_TAGS[mode] || "iter";
   let n = 1, name;
   do { name = `${slugOf(model)}_${tag}_${String(n).padStart(2, "0")}`; n++; } while (existing.has(name));
   return name;
 }
 
+/* Settings a run records that the form has no field for (CLI and sweep runs); Run again carries them over unchanged. */
+const INHERITED = [
+  ["track", (v) => `track ${v}`],
+  ["split", (v) => `split ${v}`],
+  ["noisy_sensors", (v) => `noisy sensors ${v ? "on" : "off"}`],
+  ["construction_class", (v) => `class ${String(v).replace(/_/g, " ")}`],
+  ["python_sandbox", (v) => `Python sandbox ${v}`],
+];
+const normUrl = (u) => String(u || "").trim().toLowerCase().replace(/\/+$/, "").replace(/\/v1$/, "");
+
+/** The form values for queueing `meta`'s run again: its params, falling back to what the run page knows. */
+function sourceSettings(meta) {
+  const p = meta.params || {};
+  const pick = (v, d) => (v === undefined || v === null ? d : v);
+  const mode = pick(p.mode, meta.mode) || "iterative";
+  const model = pick(p.model, meta.model && meta.model !== "unknown" ? meta.model : null);
+  const inherited = Object.fromEntries(INHERITED.map(([k]) => [k, p[k]]).filter(([, v]) => v !== undefined && v !== null));
+  return {
+    run_id: meta.run_id, endpoint: p.endpoint || null, base_url: p.base_url || meta.base_url || "",
+    models: model ? [model] : [], repeats: 1, mode,
+    starting_design: pick(p.starting_design, meta.starting_design) === "blank" ? "blank" : "starter",
+    budget: mode === "one_shot" || p.budget == null ? "" : p.budget,
+    max_turns: pick(p.max_turns, meta.max_turns ?? DEFAULTS.max_turns),
+    temperature: pick(p.temperature, DEFAULTS.temperature), max_tokens: pick(p.max_tokens, DEFAULTS.max_tokens),
+    allow_python: pick(p.allow_python, true), stream: pick(p.stream, true),
+    model_config: p.model_config && Object.keys(p.model_config).length ? p.model_config : null,
+    inherited,
+  };
+}
+
 /* ================= New run ================= */
 
-export function openNewRun({ api, onCreated }) {
-  const saved = loadSaved();
+/** `from`: a run's meta. The dialog then becomes Run again, filled in with that run's settings; nothing is remembered until it is queued. */
+export function openNewRun({ api, onCreated, from = null }) {
+  const src = from ? sourceSettings(from) : null;
+  const saved = src || loadSaved();
   const S = {
     profiles: [], endpoint: saved.endpoint, models: [], modelsState: "loading", modelsError: "",
     picked: new Set(saved.models || []), existing: new Set(), nameTouched: false, filter: "", token: 0, busy: false,
     configs: loadConfigs(),   // { endpoint: { model id: model config } }
+    // Run again: the source's model stays offered even when the endpoint does not list it, and its
+    // settings apply to it (kept here, not in the remembered per-model settings).
+    keep: new Set(src ? src.models : []),
+    // Run again: the source's model gets exactly the source's settings, none included (never the ones remembered for that model)
+    srcCfg: src ? { model: src.models[0] ?? null, cfg: src.model_config } : null,
+    needPick: false, epResolved: !src,
   };
-  const cfgOf = (model) => S.configs[S.endpoint]?.[model] || null;
+  const cfgOf = (model) => (S.srcCfg && S.srcCfg.model === model ? S.srcCfg.cfg : S.configs[S.endpoint]?.[model]) || null;
   function setCfg(model, cfg) {
+    if (S.srcCfg && S.srcCfg.model === model) { S.srcCfg.cfg = cfg && Object.keys(cfg).length ? cfg : null; return; }
     const forEndpoint = { ...(S.configs[S.endpoint] || {}) };
     if (cfg && Object.keys(cfg).length) forEndpoint[model] = cfg; else delete forEndpoint[model];
     S.configs = { ...S.configs, [S.endpoint]: forEndpoint };
@@ -53,7 +93,7 @@ export function openNewRun({ api, onCreated }) {
   }
   const dlg = makeDialog(`
     <form id="nr" novalidate>
-      <div class="sheet-head"><h2>New run</h2>${closeBtn}</div>
+      <div class="sheet-head"><h2>${src ? `Run again <span class="dim mono">from ${esc(src.run_id)}</span>` : "New run"}</h2>${closeBtn}</div>
       <div class="sheet-body">
         <div class="banner-err" id="nr-top" role="alert"></div>
         <div class="field">
@@ -71,8 +111,9 @@ export function openNewRun({ api, onCreated }) {
         <div class="grid-3">
           <label class="field"><span class="lbl">Repeats</span><input class="input" id="nr-repeats" type="number" min="1" max="20" step="1"><span class="field-err" data-err="repeats"></span></label>
           <fieldset class="field"><legend>Mode</legend>
-            <div class="seg" role="radiogroup" aria-label="Mode">
+            <div class="seg${src && src.mode === "sample_efficient" ? " seg-tight" : ""}" role="radiogroup" aria-label="Mode">
               <label><input type="radio" name="mode" value="iterative">Iterative</label>
+              ${src && src.mode === "sample_efficient" ? `<label title="Sample-efficient"><input type="radio" name="mode" value="sample_efficient">Sample-eff.</label>` : ""}
               <label><input type="radio" name="mode" value="one_shot">One-shot</label>
             </div><span class="field-err" data-err="mode"></span></fieldset>
           <label class="field"><span class="lbl">Flight budget</span><input class="input" id="nr-budget" type="number" min="0" max="200" step="1"><span class="field-err" data-err="budget"></span></label>
@@ -98,6 +139,9 @@ export function openNewRun({ api, onCreated }) {
             </div>
           </div>
         </details>
+        ${src && Object.keys(src.inherited).length ? `<div class="field"><span class="lbl">Also from ${esc(src.run_id)}</span>
+          <span class="mono">${esc(INHERITED.filter(([k]) => k in src.inherited).map(([k, f]) => f(src.inherited[k])).join(" · "))}</span>
+          <span class="hint">The form has no field for these; the new run keeps them as they were.</span></div>` : ""}
         <label class="field" id="nr-name-wrap" hidden><span class="lbl">Run name</span><input class="input mono" id="nr-name" autocomplete="off" spellcheck="false"><span class="field-err" data-err="name"></span></label>
       </div>
       <div class="sheet-foot">
@@ -111,7 +155,7 @@ export function openNewRun({ api, onCreated }) {
 
   /* --- initial control values --- */
   $("#nr-repeats").value = saved.repeats;
-  form.elements.mode.value = saved.mode === "one_shot" ? "one_shot" : "iterative";
+  form.elements.mode.value = saved.mode === "one_shot" ? "one_shot" : src && saved.mode === "sample_efficient" ? "sample_efficient" : "iterative";
   form.elements.starting_design.value = saved.starting_design === "blank" ? "blank" : "starter";
   $("#nr-budget").value = saved.budget ?? "";
   $("#nr-turns").value = saved.max_turns;
@@ -143,9 +187,32 @@ export function openNewRun({ api, onCreated }) {
   }
 
   /* --- endpoints and models --- */
+  /* Run again, once the profiles are in: use the source's endpoint, or for a run started without a saved one
+     (CLI, sweep) a profile at the same address; otherwise leave the picker empty until one is chosen. */
+  function resolveSourceEndpoint() {
+    if (S.epResolved) return;
+    S.epResolved = true;
+    if (S.profiles.some((p) => p.name === S.endpoint)) return;
+    const match = !src.endpoint && src.base_url ? S.profiles.find((p) => normUrl(p.base_url) === normUrl(src.base_url)) : null;
+    if (match) { S.endpoint = match.name; return; }
+    S.endpoint = null;
+    S.needPick = true;
+    const note = dlg.querySelector('[data-err="endpoint"]');
+    note.textContent = src.endpoint
+      ? `Endpoint '${src.endpoint}' no longer exists. Pick one to run on.`
+      : `${src.run_id} ran on ${src.base_url || "an address"} directly, not a saved endpoint. Pick one to run on.`;
+    $("#nr-endpoint").setAttribute("aria-invalid", "true");
+  }
   function paintEndpoints() {
     const sel = $("#nr-endpoint");
-    sel.innerHTML = S.profiles.map((p) => `<option value="${esc(p.name)}">${esc(p.name)} · ${esc(p.base_url.replace(/^https?:\/\//, ""))}</option>`).join("") || `<option value="">No endpoints</option>`;
+    const opts = S.profiles.map((p) => `<option value="${esc(p.name)}">${esc(p.name)} · ${esc(p.base_url.replace(/^https?:\/\//, ""))}</option>`).join("");
+    if (S.needPick && opts) {
+      sel.innerHTML = `<option value="" disabled selected>Pick an endpoint</option>${opts}`;
+      sel.value = "";
+      paintDerived();
+      return;
+    }
+    sel.innerHTML = opts || `<option value="">No endpoints</option>`;
     if (!S.profiles.some((p) => p.name === S.endpoint)) S.endpoint = S.profiles[0]?.name ?? null;
     sel.value = S.endpoint ?? "";
   }
@@ -154,10 +221,13 @@ export function openNewRun({ api, onCreated }) {
     const token = ++S.token;
     S.modelsState = "loading";
     paintModels();
-    if (!S.endpoint) { S.modelsState = "error"; S.modelsError = "Add an endpoint first."; paintModels(); return; }
+    if (!S.endpoint) { S.modelsState = "error"; S.modelsError = S.needPick ? "Pick an endpoint to list its models." : "Add an endpoint first."; paintModels(); return; }
     try {
-      const { models } = await api.models(S.endpoint);
+      let { models } = await api.models(S.endpoint);
       if (token !== S.token) return;
+      // Run again: the source's model is asked for by name even if this endpoint does not list it
+      const listed = new Set(models.map((m) => m.id));
+      models = [...models, ...[...S.keep].filter((id) => !listed.has(id)).map((id) => ({ id, unlisted: true }))];
       S.models = models;
       S.modelsState = "ok";
       const ids = new Set(models.map((m) => m.id));
@@ -177,7 +247,9 @@ export function openNewRun({ api, onCreated }) {
     else {
       box.removeAttribute("aria-busy");
       if (S.modelsState === "error") {
-        box.innerHTML = `<div class="note"><span class="field-err">${esc(S.modelsError)}</span><br><button type="button" class="btn small" data-retry style="margin-top:8px">Retry</button></div>`;
+        box.innerHTML = S.needPick
+          ? `<div class="note">${esc(S.modelsError)}</div>`
+          : `<div class="note"><span class="field-err">${esc(S.modelsError)}</span><br><button type="button" class="btn small" data-retry style="margin-top:8px">Retry</button></div>`;
       } else if (!S.models.length) box.innerHTML = `<div class="note">The endpoint lists no models.</div>`;
       else {
         const f = S.filter.toLowerCase();
@@ -185,7 +257,7 @@ export function openNewRun({ api, onCreated }) {
         box.innerHTML = shown.map((m) => {
           const cfg = cfgOf(m.id), sum = modelConfigSummary(cfg);
           const tip = sum ? modelConfigLines(cfg).join("\n") : "Context, KV cache, speculative decoding, extra arguments, sampling";
-          return `<div class="m-row"><label><input type="checkbox" value="${esc(m.id)}" ${S.picked.has(m.id) ? "checked" : ""}><span class="mono" title="${esc(m.id)}">${esc(m.id)}</span>${m.loaded ? `<span class="loaded">loaded</span>` : ""}</label>` +
+          return `<div class="m-row"><label><input type="checkbox" value="${esc(m.id)}" ${S.picked.has(m.id) ? "checked" : ""}><span class="mono" title="${esc(m.id)}">${esc(m.id)}</span>${m.loaded ? `<span class="loaded">loaded</span>` : ""}${m.unlisted ? `<span class="dim" title="This endpoint does not list this model. The run asks for it by name anyway.">not listed</span>` : ""}</label>` +
             `<button type="button" class="btn small quiet m-set${sum ? " on" : ""}" data-settings="${esc(m.id)}" title="${esc(tip)}" aria-label="Model settings for ${esc(m.id)}${sum ? `: ${esc(sum)}` : ""}">${sum ? esc(sum) : "Settings"}</button></div>`;
         }).join("") || `<div class="note">No model matches.</div>`;
       }
@@ -195,9 +267,10 @@ export function openNewRun({ api, onCreated }) {
   function paintHint() {
     const n = S.picked.size;
     const custom = picked().filter((id) => cfgOf(id)).length;
+    const autoCfg = !n && cfgOf(null) ? ` · settings ${modelConfigSummary(cfgOf(null))}` : "";
     $("#nr-mhint").textContent = n
       ? `${n} model${n === 1 ? "" : "s"} selected${custom ? `, ${custom} with its own settings` : ""}.`
-      : "Auto-detect the loaded model";
+      : `Auto-detect the loaded model${autoCfg}`;
     paintDerived();
   }
 
@@ -207,7 +280,7 @@ export function openNewRun({ api, onCreated }) {
     const b = $("#nr-budget");
     b.disabled = one;
     if (one) b.value = "";
-    b.placeholder = one ? "0" : "20";
+    b.placeholder = one ? "0" : mode() === "sample_efficient" ? "5" : "20";
     const n = S.picked.size, r = parseInt($("#nr-repeats").value, 10) || 1, t = total();
     const wrap = $("#nr-name-wrap");
     wrap.hidden = t !== 1;
@@ -219,10 +292,22 @@ export function openNewRun({ api, onCreated }) {
     else what = n === 1 ? "1 model" : "the loaded model";
     $("#nr-summary").textContent = t === 1 ? `Queues 1 run on ${what}` : `Queues ${t} runs: ${what}, one at a time`;
     $("#nr-submit").textContent = t === 1 ? "Queue run" : `Queue ${t} runs`;
+    $("#nr-submit").disabled = S.busy || S.needPick;
   }
 
   /* --- events --- */
-  $("#nr-endpoint").addEventListener("change", (e) => { S.endpoint = e.target.value; S.picked.clear(); loadModels(); });
+  $("#nr-endpoint").addEventListener("change", (e) => {
+    S.endpoint = e.target.value;
+    if (S.needPick) {
+      S.needPick = false;
+      dlg.querySelector('[data-err="endpoint"]').textContent = "";
+      e.target.removeAttribute("aria-invalid");
+      paintEndpoints();
+      paintDerived();
+    }
+    if (!src) S.picked.clear();   // Run again keeps the source's model picked on any endpoint
+    loadModels();
+  });
   $("#nr-models").addEventListener("change", (e) => {
     if (e.target.type !== "checkbox") return;
     e.target.checked ? S.picked.add(e.target.value) : S.picked.delete(e.target.value);
@@ -253,7 +338,7 @@ export function openNewRun({ api, onCreated }) {
 
   form.addEventListener("submit", async (e) => {
     e.preventDefault();
-    if (S.busy) return;
+    if (S.busy || S.needPick) return;
     clearErrors();
     const num = (id, label, key) => {
       const v = $(id).value.trim();
@@ -276,6 +361,8 @@ export function openNewRun({ api, onCreated }) {
     if (total() === 1) body.name = $("#nr-name").value.trim();
     const configs = Object.fromEntries(picked().map((id) => [id, cfgOf(id)]).filter(([, c]) => c));
     if (Object.keys(configs).length) body.model_configs = configs;
+    if (!picked().length && cfgOf(null)) body.model_config = cfgOf(null);   // Run again of an auto-detected model that had settings
+    if (src) { Object.assign(body, src.inherited); body.copied_from = src.run_id; }
     S.busy = true;
     const btn = $("#nr-submit");
     btn.disabled = true;
@@ -294,6 +381,7 @@ export function openNewRun({ api, onCreated }) {
 
   async function refreshProfiles() {
     try { S.profiles = (await api.endpoints()).profiles; } catch (e) { S.profiles = []; $("#nr-top").textContent = e.message; }
+    resolveSourceEndpoint();
     paintEndpoints();
   }
 
@@ -310,7 +398,7 @@ export function openNewRun({ api, onCreated }) {
 /* ================= Endpoint manager ================= */
 
 export function openEndpointManager({ api, onChange }) {
-  const S = { profiles: [], current: null /* name, or null for a new profile */, confirmDelete: false, testToken: 0, changed: false };
+  const S = { profiles: [], settings: {}, current: null /* name, or null for a new profile */, confirmDelete: false, testToken: 0, changed: false };
   const dlg = makeDialog(`
     <div class="sheet-head"><h2>Endpoints</h2>${closeBtn}</div>
     <div class="ep-layout">
@@ -323,6 +411,25 @@ export function openEndpointManager({ api, onChange }) {
           <span class="row"><input class="input" id="ep-key" type="password" autocomplete="new-password"><button type="button" class="btn" id="ep-rmkey" hidden>Remove key</button></span></label>
         <label class="field"><span class="lbl">Default model</span><input class="input mono" id="ep-model" placeholder="Optional" autocomplete="off" spellcheck="false"></label>
         <div class="row"><button type="button" class="btn" id="ep-test">Test connection</button><span class="test-result" id="ep-result" role="status"></span></div>
+        <fieldset class="ep-cost">
+          <legend>Cost</legend>
+          <div class="seg" role="radiogroup" aria-label="How runs on this endpoint are charged">
+            <label><input type="radio" name="ep-cost-mode" value="">Not tracked</label>
+            <label><input type="radio" name="ep-cost-mode" value="tokens">API tokens</label>
+            <label><input type="radio" name="ep-cost-mode" value="energy">Electricity</label>
+          </div>
+          <p class="hint" id="ep-cost-hint"></p>
+          <div class="grid-2" id="ep-energy">
+            <label class="field"><span class="lbl">Power draw while the model answers (W)</span><input class="input mono" id="ep-watts" inputmode="decimal" placeholder="e.g. 450" autocomplete="off"><span class="field-err" data-err="watts"></span></label>
+            <label class="field"><span class="lbl">Electricity price for this endpoint ($/kWh)</span><input class="input mono" id="ep-kwh" inputmode="decimal" autocomplete="off"><span class="field-err" data-err="usd_per_kwh"></span></label>
+          </div>
+          <div class="ep-prices" id="ep-prices">
+            <div class="ep-prices-head"><span class="lbl" id="ep-prices-lbl"></span>
+              <span class="row"><button type="button" class="btn small" id="ep-load-models">Add listed models</button><button type="button" class="btn small" id="ep-prefill">Prefill prices</button><button type="button" class="btn small" id="ep-add-row">Add model</button></span></div>
+            <table class="ep-price-table"><thead></thead><tbody id="ep-price-rows"></tbody></table>
+            <p class="hint" id="ep-prices-note" role="status"></p>
+          </div>
+        </fieldset>
       </form>
     </div>
     <div class="sheet-foot">
@@ -330,15 +437,117 @@ export function openEndpointManager({ api, onChange }) {
       <span class="summary" id="ep-msg" role="status"></span>
       <button type="button" class="btn" data-close>Done</button>
       <button type="submit" form="ep-form" class="btn primary" id="ep-save">Save endpoint</button>
-    </div>`);
+    </div>`, "ep");
   const $ = (s) => dlg.querySelector(s);
   const cur = () => S.profiles.find((p) => p.name === S.current) || null;
 
   function paintList() {
     $("#ep-list").innerHTML =
       S.profiles.map((p) => `<button type="button" class="ep-item" role="listitem" data-name="${esc(p.name)}" aria-current="${p.name === S.current}"><b>${esc(p.name)}</b>${p.has_key ? ` <span class="dim">· key saved</span>` : ""}<span class="sub mono">${esc(p.base_url)}</span></button>`).join("") +
-      `<div style="padding:8px 16px"><button type="button" class="btn small" data-new>Add endpoint</button></div>`;
+      `<div style="padding:8px 16px"><button type="button" class="btn small" data-new>Add endpoint</button></div>` +
+      `<form class="ep-global" id="ep-global" novalidate><label class="field"><span class="lbl">Electricity price, all endpoints ($/kWh)</span>
+        <span class="row"><input class="input mono" id="ep-gkwh" inputmode="decimal" placeholder="e.g. 0.15" value="${esc(S.settings.usd_per_kwh ?? "")}" autocomplete="off"><button type="submit" class="btn small">Save</button></span></label>
+        <span class="hint">Used by every endpoint charged for electricity that has no price of its own.</span></form>`;
   }
+
+  /* ---- cost section ---- */
+  const COST_HINT = {
+    "": "Runs on this endpoint still record tokens and model time, but no dollar cost.",
+    tokens: "Each model call is charged for the tokens it used at the prices below ($ per 1M tokens). A model with no input or output price shows its cost as —. When the provider reports its own charge (OpenRouter does), that number is used.",
+    energy: "Each run is charged for the seconds the model spends answering × watts × $/kWh. Simulator and evaluation time are not counted.",
+  };
+  const costMode = () => dlg.querySelector("input[name=ep-cost-mode]:checked")?.value || "";
+  const numStr = (v) => (v == null ? "" : String(v));
+  function priceRowHTML(id, r = {}) {
+    const cell = (f, label) => `<td><input class="input mono" data-f="${f}" inputmode="decimal" value="${esc(numStr(r[f]))}" aria-label="${label} for ${esc(id || "new model")}" autocomplete="off"></td>`;
+    return `<tr><td><input class="input mono" data-f="id" value="${esc(id)}" placeholder="model id" aria-label="Model id" spellcheck="false" autocomplete="off"></td>` +
+      `${cell("input", "Input price")}${cell("output", "Output price")}${cell("cache_read", "Cache read price")}${cell("cache_write", "Cache write price")}${cell("watts", "Watts")}` +
+      `<td><button type="button" class="btn quiet small" data-rm aria-label="Remove ${esc(id || "row")}">×</button></td></tr>`;
+  }
+  function paintCostMode() {
+    const mode = costMode();
+    $("#ep-cost-hint").textContent = COST_HINT[mode];
+    $("#ep-energy").hidden = mode !== "energy";
+    $("#ep-prices").hidden = mode === "";
+    $("#ep-prices").dataset.mode = mode;
+    $("#ep-prefill").hidden = mode !== "tokens";
+    $("#ep-prices-lbl").textContent = mode === "energy" ? "Per-model power draw (W), overrides the endpoint's" : "Per-model prices, $ per 1M tokens";
+    dlg.querySelector(".ep-price-table thead").innerHTML = mode === "energy"
+      ? `<tr><th>Model</th><th class="f-watts">Watts</th><th></th></tr>`
+      : `<tr><th>Model</th><th>Input</th><th>Output</th><th>Cache read</th><th>Cache write</th><th></th></tr>`;
+    const g = S.settings.usd_per_kwh;
+    $("#ep-kwh").placeholder = g != null ? `App-wide: $${g}` : "Set an app-wide price, or one here";
+  }
+  function paintCost(p) {
+    const c = (p && p.cost) || {};
+    const mode = c.mode || "";
+    dlg.querySelectorAll("input[name=ep-cost-mode]").forEach((r) => { r.checked = r.value === mode; });
+    $("#ep-watts").value = numStr(c.watts);
+    $("#ep-kwh").value = numStr(c.usd_per_kwh);
+    const models = Object.entries(c.models || {}).filter(([id]) => id !== "*");
+    $("#ep-price-rows").innerHTML = models.map(([id, r]) => priceRowHTML(id, r)).join("");
+    $("#ep-prices-note").textContent = "";
+    paintCostMode();
+  }
+  const rowIds = () => [...dlg.querySelectorAll("#ep-price-rows input[data-f=id]")].map((n) => n.value.trim()).filter(Boolean);
+  function readCost() {
+    const num = (v, what) => {
+      const t = String(v).trim();
+      if (t === "") return null;
+      const n = Number(t);
+      if (!isFinite(n) || n < 0) throw new Error(`${what} must be a number of 0 or more`);
+      return n;
+    };
+    const cost = { mode: costMode() || null, watts: num($("#ep-watts").value, "Watts"), usd_per_kwh: num($("#ep-kwh").value, "Electricity price"), models: {} };
+    for (const tr of dlg.querySelectorAll("#ep-price-rows tr")) {
+      const id = tr.querySelector("[data-f=id]").value.trim();
+      const r = {};
+      for (const f of ["input", "output", "cache_read", "cache_write", "watts"]) r[f] = num(tr.querySelector(`[data-f=${f}]`).value, `${id || "A model"}'s ${f.replace("_", " ")}`);
+      if (!id) { if (Object.values(r).some((v) => v != null)) throw new Error("A price row has no model id"); continue; }
+      cost.models[id] = r;
+    }
+    return cost;
+  }
+
+  dlg.addEventListener("change", (e) => { if (e.target.name === "ep-cost-mode") paintCostMode(); });
+  $("#ep-price-rows").addEventListener("click", (e) => { const b = e.target.closest("[data-rm]"); if (b) b.closest("tr").remove(); });
+  $("#ep-add-row").addEventListener("click", () => {
+    $("#ep-price-rows").insertAdjacentHTML("beforeend", priceRowHTML(""));
+    $("#ep-price-rows tr:last-child input").focus();
+  });
+  $("#ep-load-models").addEventListener("click", async () => {
+    const note = $("#ep-prices-note"), p = cur(), url = $("#ep-url").value.trim(), key = $("#ep-key").value;
+    note.textContent = "Listing models…";
+    try {
+      const { models } = p && url === p.base_url && !key ? await api.models(p.name) : await api.models({ base_url: url, api_key: key || undefined });
+      const have = new Set(rowIds());
+      const add = models.map((m) => m.id).filter((id) => !have.has(id));
+      $("#ep-price-rows").insertAdjacentHTML("beforeend", add.map((id) => priceRowHTML(id)).join(""));
+      note.textContent = add.length ? `Added ${add.length} model${add.length === 1 ? "" : "s"}. Rows left blank are not saved.` : "Every listed model already has a row.";
+    } catch (err) { note.textContent = err.message; }
+  });
+  $("#ep-prefill").addEventListener("click", async () => {
+    const note = $("#ep-prices-note"), ids = rowIds();
+    if (!ids.length) { note.textContent = "Add the models first (Add listed models), then prefill their prices."; return; }
+    try {
+      const res = await api.priceSuggestions({ base_url: $("#ep-url").value.trim(), models: ids });
+      if (!res.source) { note.textContent = "No price snapshot is bundled with this install; enter prices by hand."; return; }
+      let filled = 0;
+      for (const tr of dlg.querySelectorAll("#ep-price-rows tr")) {
+        const sug = res.prices[tr.querySelector("[data-f=id]").value.trim()];
+        if (!sug) continue;
+        let any = false;
+        for (const f of ["input", "output", "cache_read", "cache_write"]) {
+          const inp = tr.querySelector(`[data-f=${f}]`);
+          if (inp.value.trim() === "" && sug[f] != null) { inp.value = String(sug[f]); any = true; }
+        }
+        if (any) { filled++; tr.title = `Prefilled from ${sug.source_key}`; }
+      }
+      const missed = ids.length - Object.keys(res.prices).length;
+      note.textContent = `Filled empty prices for ${filled} model${filled === 1 ? "" : "s"} from LiteLLM's price table (snapshot ${res.snapshot_date || "undated"}). Check them against your provider before saving.` +
+        (missed ? ` No match for ${missed}.` : "");
+    } catch (err) { note.textContent = err.message; }
+  });
 
   function paintForm() {
     const p = cur();
@@ -353,6 +562,7 @@ export function openEndpointManager({ api, onChange }) {
     $("#ep-delete").textContent = "Delete endpoint";
     S.confirmDelete = false;
     $("#ep-save").textContent = p ? "Save changes" : "Add endpoint";
+    paintCost(p);
     clearMsgs();
   }
   function clearMsgs() {
@@ -363,7 +573,7 @@ export function openEndpointManager({ api, onChange }) {
   }
 
   async function reload(select) {
-    try { S.profiles = (await api.endpoints()).profiles; } catch (e) { S.profiles = []; $("#ep-top").textContent = e.message; }
+    try { ({ profiles: S.profiles, settings: S.settings = {} } = await api.endpoints()); } catch (e) { S.profiles = []; $("#ep-top").textContent = e.message; }
     if (select !== undefined) S.current = select;
     if (S.current && !cur()) S.current = null;
     if (select === undefined && S.current === null && S.profiles.length && !S.initDone) S.current = S.profiles[0].name;
@@ -371,6 +581,17 @@ export function openEndpointManager({ api, onChange }) {
     paintList();
     paintForm();
   }
+
+  $("#ep-list").addEventListener("submit", async (e) => {
+    if (e.target.id !== "ep-global") return;
+    e.preventDefault();
+    const t = $("#ep-gkwh").value.trim();
+    try {
+      ({ settings: S.settings } = await api.saveCostSettings({ usd_per_kwh: t === "" ? null : Number(t) }));
+      paintCostMode();
+      $("#ep-msg").textContent = t === "" ? "App-wide electricity price cleared." : `App-wide electricity price saved: $${S.settings.usd_per_kwh}/kWh.`;
+    } catch (err) { $("#ep-top").textContent = err.message; }
+  });
 
   $("#ep-list").addEventListener("click", (e) => {
     const item = e.target.closest(".ep-item");
@@ -387,6 +608,7 @@ export function openEndpointManager({ api, onChange }) {
     if (key) body.api_key = key;
     if (!body.name) { dlg.querySelector("[data-err=name]").textContent = "Give the endpoint a name."; $("#ep-name").focus(); return; }
     if (!body.base_url) { dlg.querySelector("[data-err=base_url]").textContent = "Enter the base URL, e.g. http://localhost:8888/v1"; $("#ep-url").focus(); return; }
+    try { body.cost = readCost(); } catch (err) { $("#ep-top").textContent = err.message; return; }
     try {
       await api.saveEndpoint(body);
       S.changed = true;

@@ -22,6 +22,47 @@ export function fmtPercent(rate) {
   return rate == null || !isFinite(rate) ? "—" : `${Math.round(rate * 100)}%`;
 }
 
+/** "$0.0042", "$0.412", "$12.30"; "—" for missing. */
+export function fmtUsd(usd) {
+  if (usd == null || !isFinite(usd)) return "—";
+  if (usd === 0) return "$0";
+  if (usd < 0.0001) return "< $0.0001";
+  if (usd < 0.01) return `$${usd.toFixed(4)}`;
+  if (usd < 10) return `$${usd.toFixed(3)}`;
+  return `$${usd.toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+}
+
+/** "1.2M", "48.3K", "950". */
+export function fmtCount(n) {
+  if (n == null || !isFinite(n)) return "—";
+  if (n >= 1e6) return `${(n / 1e6).toFixed(n >= 1e7 ? 0 : 1)}M`;
+  if (n >= 1e4) return `${(n / 1e3).toFixed(n >= 1e5 ? 0 : 1)}K`;
+  return Number(n).toLocaleString();
+}
+
+const BASIS = { api: "API tokens", energy: "electricity" };
+
+/**
+ * A run's cost (the `cost` block from the API) as {text, title, known}:
+ * "$0.412" when complete, "≥ $0.31" when a call was cut off before its usage arrived,
+ * "—" with the reason in the title when it is unknown, unpriced or not tracked.
+ */
+export function costView(c) {
+  if (!c) return { text: "—", title: "No cost recorded (a run from before cost tracking, or not started yet)", known: false };
+  const tok = c.tokens || {};
+  const noUsage = c.calls > 0 && !(c.calls_by_usage && c.calls_by_usage.reported);
+  const tokens = noUsage ? "token usage not reported by the server" : `${fmtCount((tok.prompt || 0) + (tok.output || 0))} tokens (${fmtCount(tok.cached || 0)} cached)`;
+  const detail = `${tokens} · ${fmtDuration(c.llm_s)} of model time`;
+  const basis = BASIS[c.basis] ? `Charged for ${BASIS[c.basis]}. ` : "";
+  const why = (c.warnings || []).join(" ");
+  switch (c.status) {
+    case "complete": return { text: fmtUsd(c.usd), title: `${basis}${detail}`, known: true };
+    case "lower_bound": return { text: `≥ ${fmtUsd(c.usd)}`, title: `${basis}At least this much. ${why}\n${detail}`, known: true };
+    case "untracked": return { text: "—", title: `Cost is not tracked for this endpoint (set it in Manage endpoints).\n${detail}`, known: false };
+    default: return { text: "—", title: `Cost unknown. ${why}\n${detail}`, known: false };
+  }
+}
+
 export function fmtMass(kg) { return kg == null ? "—" : `${(kg * 1000).toFixed(1)} g`; }
 export function fmtMm(m) { return m == null ? "—" : `${Math.round(m * 1000)} mm`; }
 
@@ -51,7 +92,7 @@ export function modelName(id) {
   return String(id).replace(/\\/g, "/").replace(/\/+$/, "").split("/").pop();
 }
 
-export function modeLabel(mode) { return mode === "one_shot" ? "One-shot" : "Iterative"; }
+export function modeLabel(mode) { return mode === "one_shot" ? "One-shot" : mode === "sample_efficient" ? "Sample-efficient" : "Iterative"; }
 
 export function startingLabel(startingDesign) { return startingDesign === "blank" ? "Blank-slate" : "Starter"; }
 
