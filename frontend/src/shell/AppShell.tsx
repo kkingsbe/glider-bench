@@ -2,6 +2,7 @@ import { useQueryClient } from "@tanstack/react-query";
 import { lazy, Suspense, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
 import { createPortal } from "react-dom";
 import { Navigate, Route, Routes, useLocation, useNavigate, useParams } from "react-router";
+import { useDialogs } from "../dialogs/store";
 import { ENDPOINT_STATUS_KEY } from "../lib/endpointStatus";
 import { COMPARE_TITLE } from "../lib/routes";
 import { createShell } from "./actions";
@@ -16,6 +17,8 @@ import { Toast } from "./Toast";
 const ComparePage = lazy(() => import("../compare/ComparePage"));
 // The runs home carries the signature chart (Observable Plot) and is loaded on demand too.
 const HomePage = lazy(() => import("../home/HomePage"));
+// The New run, Run again and Endpoints dialogs are loaded the first time one is opened.
+const DialogHost = lazy(() => import("../dialogs/DialogHost"));
 
 /**
  * Renders React children into the shell's `main#view`, which legacy pages also draw into with
@@ -75,6 +78,7 @@ export function AppShell() {
   const queryClient = useQueryClient();
   const onCompare = pathname === "/compare";
   const [nonce, setNonce] = useState(0);
+  const dialogsOpen = useDialogs();
   const viewRef = useRef<HTMLElement>(null);
 
   // Callbacks handed to non-React code read the latest router state through this ref.
@@ -99,7 +103,7 @@ export function AppShell() {
   const { ctx, openNewRun, openEndpoints } = shell;
 
   useEffect(() => {
-    const onNewRun = () => void openNewRun();
+    const onNewRun = () => openNewRun();
     window.addEventListener("mc:new-run", onNewRun);
     return () => window.removeEventListener("mc:new-run", onNewRun);
   }, [openNewRun]);
@@ -125,23 +129,23 @@ export function AppShell() {
           <a id="tab-compare" href="#/compare" aria-current={onCompare ? "page" : undefined}>
             Compare
           </a>
-          <button id="tab-endpoints" type="button" onClick={() => void openEndpoints()}>
+          <button id="tab-endpoints" type="button" onClick={() => openEndpoints()}>
             Endpoints
           </button>
         </nav>
-        <EndpointStatusButton onClick={() => void openEndpoints()} />
+        <EndpointStatusButton onClick={() => openEndpoints()} />
         <ThemeToggle />
-        <button
-          id="new-run"
-          className="btn primary"
-          type="button"
-          onClick={() => void openNewRun()}
-        >
+        <button id="new-run" className="btn primary" type="button" onClick={() => openNewRun()}>
           New run
         </button>
       </header>
       <main id="view" tabIndex={-1} ref={viewRef}></main>
       <Toast />
+      {dialogsOpen.newRun || dialogsOpen.endpoints ? (
+        <Suspense fallback={null}>
+          <DialogHost />
+        </Suspense>
+      ) : null}
       <Routes>
         <Route path="/" element={<HomeRoute />} />
         <Route path="/run/*" element={<RunRoute />} />
