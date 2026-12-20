@@ -1,5 +1,15 @@
 # syntax=docker/dockerfile:1
 # GliderBench: Mission Control and the CLI. See compose.yaml for how it is meant to run.
+# Stage 1: build the Mission Control UI (React + TypeScript + Vite). Vite writes it to
+# ../src/gliderbench/mission_control/static relative to frontend/, hence the /app layout.
+FROM node:24-slim AS ui
+WORKDIR /app/frontend
+COPY frontend/package.json frontend/package-lock.json ./
+RUN npm ci
+COPY frontend ./
+RUN npm run build
+
+# Stage 2: the app.
 FROM python:3.11-slim
 
 ENV PYTHONDONTWRITEBYTECODE=1 \
@@ -24,6 +34,7 @@ COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
 COPY README.md ./
 COPY src ./src
+COPY --from=ui /app/src/gliderbench/mission_control/static ./src/gliderbench/mission_control/static
 COPY examples ./examples
 RUN uv sync --frozen --no-dev --no-editable
 

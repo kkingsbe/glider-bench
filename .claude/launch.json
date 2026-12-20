@@ -2,6 +2,13 @@
   "version": "0.0.1",
   "configurations": [
     {
+      "name": "frontend-dev",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": ["--prefix", "frontend", "run", "dev"],
+      "env": {"MC_API_URL": "http://127.0.0.1:8771"},
+      "port": 5173
+    },
+    {
       "name": "replay-viewer",
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["-m", "http.server", "8765", "--bind", "127.0.0.1"],

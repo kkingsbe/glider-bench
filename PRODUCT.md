@@ -52,8 +52,8 @@ built in 3D, and the simulated flights it ran, on one screen.
   reach the agent's workspace or prompt.
 - **Terminology:** run, turn, test flight, flight budget, iterative / one-shot mode,
   held-out seeds, scorecard, primary score, break (structural failure), endpoint, model.
-- Not firm constraints: no-build-step frontend and fully offline operation were considered
-  and not required.
+- Not firm constraints: fully offline operation was considered and not required. The
+  frontend has a build step (React + TypeScript + Vite).
 
 ## Brand Commitments
 

@@ -7,6 +7,10 @@ __pycache__/
 .pytest_tmp*/
 dist/
 build/
+node_modules/
+
+# Mission Control UI: build output of frontend/ (cd frontend && npm ci && npm run build)
+src/gliderbench/mission_control/static/
 
 # Docker compose: settings and everything the app writes
 .env
@@ -23,8 +27,7 @@ replays/
 ws_*/
 .soarsim_ledgers/
 *.html
-!src/gliderbench/mission_control/static/**/*.html
-!src/gliderbench/mission_control/static/index.html
+!frontend/**/*.html
 .evaluator/
 
 # OS / editor noise
