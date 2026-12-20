@@ -35,3 +35,16 @@ models:
     base_url: http://localhost:8888/v1
     api_key_env: UNSLOTH_API_KEY
     model: unsloth/LFM2.5-24B-A2B-GGUF
+
+  # A cloud model priced per token. `endpoint:` takes the prices saved on a Mission Control
+  # endpoint profile; an inline `cost:` block ($ per 1M tokens) works without one, or on top.
+  # - name: deepseek_chat
+  #   base_url: https://api.deepseek.com/v1
+  #   api_key_env: DEEPSEEK_API_KEY
+  #   model: deepseek-chat
+  #   endpoint: deepseek-platform
+  #   cost: {mode: tokens, input: 0.27, output: 1.10, cache_read: 0.07}
+  #
+  # A local model priced by electricity: watts while the model generates, times $/kWh
+  # (the app-wide price from Mission Control when usd_per_kwh is left out).
+  #   cost: {mode: energy, watts: 450, usd_per_kwh: 0.15}

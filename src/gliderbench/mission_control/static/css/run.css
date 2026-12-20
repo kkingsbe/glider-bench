@@ -50,6 +50,8 @@
 .rd-prog > div { border-top: 1px solid var(--line); padding-top: 4px; }
 .rd-prog dd { font: 400 16px/22px var(--font-mono); }
 .rd-prog dd span { font-size: var(--fs-xs); color: var(--ink-2); }
+.rd-prog .rd-cost { cursor: help; }
+.rd-prog .rd-basis { font-size: 10px; color: var(--ink-3); text-transform: uppercase; letter-spacing: .04em; margin-left: 2px; }
 .rd-lead { display: grid; grid-template-columns: auto auto; column-gap: var(--s2); align-items: baseline; justify-content: start;
   padding-left: var(--s4); border-left: 1px solid var(--line); }
 .rd-lead dt { grid-column: 1 / -1; }
@@ -58,7 +60,10 @@
 .rd-lead.prov .rd-fig { font-weight: 400; }   /* a provisional figure (best test flight) is not the score: only a final primary score is heavy */
 .rd-lead .rd-ref { font-size: var(--fs-xs); color: var(--ink-2); }
 .rd-actions { display: flex; align-items: center; gap: var(--s2); flex: none; }
-.rd-actions:empty { display: none; }
+.rd-actions:not(:has(.rd-act-stop > *, .rd-act-more > *)) { display: none; }
+.rd-act-stop, .rd-act-more { display: contents; }
+.rd-from a { color: inherit; text-decoration: underline; text-underline-offset: 2px; }
+.rd-from a:hover { color: var(--ink); }
 .rd-actions .btn svg, .rd-strip .btn svg { margin-right: -2px; }
 .rd-stop-err { color: var(--break-text); max-width: 40ch; }
 .rd-confirm-q { font-weight: 600; white-space: nowrap; }

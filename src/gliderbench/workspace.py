@@ -10,7 +10,7 @@ from typing import Literal
 
 from gliderbench.config import DEFAULT_BUDGET_BY_MODE, ConfigError, RunConfig, resolve_run_config
 from gliderbench.seeds import TrackType
-from soarsim.schema_docs import schema_markdown
+from soarsim import schema_docs
 
 ModeType = Literal["iterative", "sample_efficient", "one_shot"]
 
@@ -215,21 +215,20 @@ A working starter glider is provided in `design.yaml`. Inspect it, then improve 
 replace it with an entirely different design.
 """
 
-    return f"""# SoarSim Built-Up Balsa Glider Engineering Workspace
+    return f"""# SoarSim Glider Engineering Workspace
 
-Design a hand-launched, built-up balsa glider in `design.yaml` to achieve maximum downrange flight distance (`+x`) across calm and windy outdoor flying conditions.
+Design a hand-launched glider in `design.yaml` to achieve maximum downrange flight distance (`+x`) across calm and windy outdoor flying conditions.
 
 ## Design Schema
 
-`DESIGN_SCHEMA.md` is the complete field reference for `design.yaml`: every field it uses,
-its type, default, bounds and the cross-field rules. Read it before writing or changing a
-design. `soarsim validate design.yaml` includes the schema check and reports the exact
-offending field; unknown keys are ignored by the loader, so check spelling carefully.
+`DESIGN_SCHEMA.md` contains the same complete field reference as the task prompt.
+Run `soarsim validate design.yaml` to check your design. Check spelling carefully
+because the loader ignores unknown keys.
 
 {start_section}
 ## Physical Rules & Coordinate System
 
-- **Bounding envelope:** Total wingspan `<= 1.5 m`, total length `<= 1.5 m`.
+- **Bounding envelope:** Span, length and height must each be `<= 1.5 m`.
 - **Body coordinates (FRD):** `+x` forward (nose), `+y` starboard (right wing), `+z` down (belly; upward dihedral is `-z`).
 - **Inertial field coordinates:** `+x` downrange, `+y` lateral left, `+z` altitude above ground (`z = 0`).
 - **Release conditions:** Hand-launched at `z0 = 1.8 m` along heading `0 deg` (`+x`), with zero initial aerodynamic angle of attack relative to the inertial launch vector.
@@ -245,8 +244,8 @@ offending field; unknown keys are ignored by the loader, so check spelling caref
   - Lead ballast: `rho = 11,340 kg/m^3`
 - **Construction Classes (`construction` field in `design.yaml`):**
   - `balsa_rib` (default): built-up ribs + LE/TE + spar + film covering (`roughness_cd_factor = 1.00`)
-  - `foamboard`: 5 mm foamboard sheet (`foam_layers: 1` or `2` for KFm) + optional spar (`roughness_cd_factor = 1.12`; airfoils must be >= 5 mm thick)
-  - `printed_pla`: thin-walled 3D-printed shell (`shell_material: lw_pla|pla`, `shell_wall_thickness_m >= 0.0004 m`) + printed internal ribs + optional spar (`roughness_cd_factor = 1.04`)
+  - `foamboard`: 5 mm foamboard sheet (`foam_layers: 1` or `2` for KFm) + spar (`roughness_cd_factor = 1.12`)
+  - `printed_pla`: thin-walled 3D-printed shell (`shell_material: lw_pla|pla`, `shell_wall_thickness_m >= 0.0004 m`) + printed internal ribs + spar (`roughness_cd_factor = 1.04`)
 - **Streamlined Fuselage Pods (`pods` list, optional):** Hollow prolate ellipsoid pods mounted on a boom (`length_m`, `max_diameter_m`, `wall_thickness_m`, `material`), modeled with exact shell inertia and Hoerner wetted-area friction drag.
 
 ## CLI Reference
@@ -274,6 +273,7 @@ def generate_task_prompt(
     track: TrackType = "standard",
     noisy_sensors: bool = False,
     starting_design: str = "starter",
+    construction_class: str = "open",
 ) -> str:
     """Generate a realistic engineering task prompt for an agent inside the workspace.
 
@@ -282,12 +282,13 @@ def generate_task_prompt(
     """
     resolved_mode: ModeType = mode or ("iterative" if flight_budget > 0 else "one_shot")  # type: ignore[assignment]
     # Refuses a mode and budget that contradict each other (e.g. one_shot with flights).
-    resolve_run_config(
+    cfg = resolve_run_config(
         mode=resolved_mode,
         flight_budget=flight_budget,
         track=track,
         noisy_sensors=noisy_sensors,
         starting_design=starting_design,
+        construction_class=construction_class,
     )
     ws = Path(workspace_dir)
 
@@ -331,24 +332,26 @@ def generate_task_prompt(
             "and engineer the aerodynamics, static margin, dihedral stability, and structural sizing from first principles."
         )
 
-    if starting_design == "blank":
-        design_instr = (
-            "Read `README.md` and `DESIGN_SCHEMA.md`. No starter `design.yaml` is provided: "
-            "create `design.yaml` yourself from the schema."
-        )
-    else:
-        design_instr = (
-            "Read `README.md` and `DESIGN_SCHEMA.md`, and inspect the starter `design.yaml` "
-            "in your workspace."
-        )
+    design_instr = (
+        "No starter `design.yaml` is provided. Create it yourself from the schema."
+        if starting_design == "blank"
+        else "Inspect the starter `design.yaml` in your workspace."
+    )
+    construction_instr = (
+        f"Your design must use `construction: {cfg.allowed_construction}`."
+        if cfg.allowed_construction
+        else "You may use any construction class in the schema."
+    )
 
     return (
         f"You are working in `{ws}` on a hand-launched glider design task.\n\n"
         f"Your objective is to design a glider and launch specification in `design.yaml` that flies as far downrange (`+x`) as possible across {env_desc}\n\n"
-        f"{design_instr} "
+        f"Read `README.md` for the physical rules. {design_instr} {construction_instr} "
         "You may use `soarsim validate design.yaml` at any time to verify buildability, mass, CG, inertia tensor, and `v_max`. "
         f"{flight_instr}\n\n"
-        "When you are satisfied with your final glider, run `soarsim submit design.yaml` to lock your final entry."
+        "When you are satisfied with your final glider, run `soarsim submit design.yaml` to lock your final entry.\n\n"
+        "The complete design reference follows. A copy is available in `DESIGN_SCHEMA.md`.\n\n"
+        f"{schema_docs.schema_markdown()}"
     )
 
 
@@ -394,6 +397,14 @@ def provision_workspace(
 
     ws = Path(workspace_dir).resolve()
     ws.mkdir(parents=True, exist_ok=True)
+
+    schema_path = ws / "DESIGN_SCHEMA.md"
+    schema_text = schema_docs.schema_markdown()
+    if not overwrite and schema_path.exists() and schema_path.read_text(encoding="utf-8") != schema_text:
+        raise ConfigError(
+            "Existing DESIGN_SCHEMA.md differs from the simulator's schema. "
+            "Use a fresh workspace or pass --overwrite to replace workspace files."
+        )
 
     ws_id = uuid.uuid4().hex[:12]
 
@@ -442,9 +453,8 @@ def provision_workspace(
             encoding="utf-8",
         )
 
-    schema_path = ws / "DESIGN_SCHEMA.md"
     if overwrite or not schema_path.exists():
-        schema_path.write_text(schema_markdown(), encoding="utf-8")
+        schema_path.write_text(schema_text, encoding="utf-8")
 
     design_path = ws / "design.yaml"
     if config.starting_design == "blank":
@@ -470,6 +480,7 @@ def provision_workspace(
         track=track,
         noisy_sensors=noisy_sensors,
         starting_design=config.starting_design,
+        construction_class=config.construction_class,
     )
 
     return ProvisionedWorkspace(

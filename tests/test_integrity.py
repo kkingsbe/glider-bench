@@ -83,10 +83,17 @@ def test_schema_reference_is_provisioned_for_both_starting_points(tmp_path: Path
         assert ws.schema_path.exists() and ws.schema_path.name == "DESIGN_SCHEMA.md"
         text = ws.schema_path.read_text(encoding="utf-8")
         assert text == schema_markdown()
+        assert ws.prompt_text.count(text) == 1
+        reply = ar._execute_tool("read_file", {"path": "DESIGN_SCHEMA.md"}, ws, _ctx(ws))
+        assert reply.split("\n", 1)[1] == text
         for model_name, model in models.items():
-            assert f"## `{model_name}`" in text, model_name
-            for field_name in (model.get("properties") or {}):
-                assert f"`{field_name}`" in text, (model_name, field_name)
+            section = text.split(f"## `{model_name}`", 1)[1].split("\n## ", 1)[0]
+            fields = [row.split("`")[1] for row in section.splitlines() if row.startswith("| `")]
+            assert fields == list(model["properties"]), model_name
+        assert "| `pods` | list of PodSpec | no | `[]` |" in text
+        assert "| `ballast` | list of BallastSpec | no | `[]` |" in text
+        assert "structure.spar_width_m" in text
+        assert "schema_version" not in text
         assert "DESIGN_SCHEMA.md" in ws.prompt_text
         assert "DESIGN_SCHEMA.md" in ws.readme_path.read_text(encoding="utf-8")
         assert json.loads(ws.ledger_path.read_text(encoding="utf-8"))["starting_design"] == starting
@@ -97,6 +104,44 @@ def test_schema_reference_is_provisioned_for_both_starting_points(tmp_path: Path
     assert "No starter `design.yaml` is provided" in provision_workspace(
         blank_ws, starting_design="blank", ledger_dir=tmp_path / "blank" / "ledger2", overwrite=True
     ).prompt_text
+
+
+def test_schema_read_survives_both_tool_limits_and_respects_ranges(tmp_path: Path, monkeypatch) -> None:
+    from soarsim import schema_docs
+
+    # Exercise a future reference larger than both the 500-line and 8,000-character caps.
+    lines = [f"reference field {i:04d}\n" for i in range(600)]
+    document = "".join(lines)
+    monkeypatch.setattr(schema_docs, "schema_markdown", lambda: document)
+    ws = _workspace(tmp_path)
+    assert ws.prompt_text.count(document) == 1
+    ctx = _ctx(ws)
+
+    def read(path="DESIGN_SCHEMA.md", **options):
+        return ar._execute_tool("read_file", {"path": path, **options}, ws, ctx)
+
+    assert read() == "# DESIGN_SCHEMA.md (lines 1-600 of 600)\n" + document
+    assert read(start_line=51).split("\n", 1)[1] == "".join(lines[50:])
+    assert read(start_line=17, max_lines=3).split("\n", 1)[1] == "".join(lines[16:19])
+
+    # Neither a copy nor arbitrary data at the trusted pathname gets unlimited output.
+    (ws.workspace_dir / "copy.md").write_text(document, encoding="utf-8")
+    assert "(lines 1-200 of 600)" in read("copy.md")
+    ws.schema_path.write_text(document + "edited", encoding="utf-8")
+    assert "(lines 1-200 of 601)" in read()
+    capped = read(max_lines=600)
+    assert "(lines 1-500 of 601)" in capped and "[truncated " in capped
+
+
+def test_provision_does_not_silently_reuse_a_stale_schema(tmp_path: Path) -> None:
+    ws = _workspace(tmp_path)
+    ws.schema_path.write_text("old schema", encoding="utf-8")
+    with pytest.raises(ConfigError, match="DESIGN_SCHEMA.md"):
+        _workspace(tmp_path)
+    assert ws.schema_path.read_text(encoding="utf-8") == "old schema"
+    assert list(ws.ledger_path.parent.iterdir()) == [ws.ledger_path]
+    refreshed = _workspace(tmp_path, overwrite=True)
+    assert refreshed.prompt_text.endswith(ws.schema_path.read_text(encoding="utf-8"))
 
 
 def test_blank_start_removes_a_previous_starter_on_overwrite(tmp_path: Path) -> None:
@@ -611,7 +656,8 @@ def test_sweep_resume_requires_matching_fingerprints() -> None:
     assert "simulator" in resume_mismatch({"fingerprints": {**fps, "simulator": "0" * 16}}, fps)
 
 
-def test_sweep_fingerprint_matches_what_a_run_records(tmp_path: Path) -> None:
+@pytest.mark.parametrize("construction", ["open", "foamboard", "printed_pla", "balsa_rib"])
+def test_sweep_fingerprint_matches_what_a_run_records(tmp_path: Path, construction: str) -> None:
     from gliderbench.sweep import _entry_config, expected_fingerprints
 
     for starting in ("starter", "blank"):
@@ -621,11 +667,16 @@ def test_sweep_fingerprint_matches_what_a_run_records(tmp_path: Path) -> None:
             "mode": "sample_efficient",
             "noisy_sensors": True,
             "starting_design": starting,
+            "construction_class": construction,
         }
         cfg = _entry_config(entry)
         ws = provision_workspace(
             tmp_path / starting / "workspace", config=cfg, ledger_dir=tmp_path / starting / "led"
         )
+        if construction == "open":
+            assert "any construction class" in ws.prompt_text
+        else:
+            assert f"must use `construction: {construction}`" in ws.prompt_text
         recorded = ar.prompt_fingerprint(
             allow_python=cfg.allow_python,
             task_prompt=ws.prompt_text.replace(str(ws.workspace_dir), "<workspace>"),

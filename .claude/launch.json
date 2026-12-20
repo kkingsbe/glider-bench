@@ -51,6 +51,20 @@
       "port": 8794
     },
     {
+      "name": "mission-control-copydel",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./.pytest_tmp_claude/copydel_mc/runs", "--port", "8797"],
+      "env": {"GLIDERBENCH_HOME": "./.pytest_tmp_claude/copydel_mc/home"},
+      "port": 8797
+    },
+    {
+      "name": "mission-control-cost",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./.pytest_tmp_claude/cost_mc/runs", "--port", "8798"],
+      "env": {"GLIDERBENCH_HOME": "./.pytest_tmp_claude/cost_mc/home"},
+      "port": 8798
+    },
+    {
       "name": "stub-studio",
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": ["tests/stub_openai_server.py", "--port", "8795", "--script", "fly", "--delay", "2", "--studio"],

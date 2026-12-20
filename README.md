@@ -106,6 +106,8 @@ docker compose run --rm app eval /app/examples/classic_balsa.yaml --out /data/ev
 ```
 The app starts each `run_python` sandbox as a sibling container through the mounted Docker socket (pulling or building the sandbox image on first start), so every run uses the `docker` sandbox. A model server on this machine is reachable as `http://host.docker.internal:<port>/v1`; on Linux it must listen on more than `127.0.0.1`.
 
+To expose Mission Control through a token-managed Cloudflare Tunnel, set `CLOUDFLARE_TUNNEL_TOKEN` and `GLIDERBENCH_PUBLIC_URL=https://<public-host>` in `.env`, point the tunnel's public Hostname route at `http://app:8770` in the Cloudflare dashboard, and start `docker compose --profile tunnel up -d`. Use `app:8770`, not `localhost:8770`: inside the `cloudflared` container, localhost is cloudflared itself.
+
 ---
 
 ## Evaluation Protocol & Integrity
@@ -132,7 +134,11 @@ The flight ledger, the record of every test flight (the exact `design.yaml`, tel
 
 ### Design schema and starting design
 
-Every workspace gets `DESIGN_SCHEMA.md`, generated from the simulator's Pydantic design schema. It documents every field it uses, with types, defaults, bounds and cross-field rules; the agent is instructed to read it before writing or changing `design.yaml`.
+Every agent receives the complete `design.yaml` reference in the first model request, for both starter and blank runs. The field tables come from the simulator's Pydantic models and include types, defaults and bounds. The reference also explains placement, attachment, construction and launch checks. The task states any construction class required for that run.
+
+The workspace copy in `DESIGN_SCHEMA.md` matches the prompt. A default `read_file` call returns the entire generated reference, even when it exceeds the normal line or character limits. Explicit line ranges still work. Other files and edited copies retain the normal limits. When reusing a workspace, `provision` reports a stale schema before writing a new ledger. Choose a fresh directory to preserve the old files or use `--overwrite` to replace them.
+
+The active format is unversioned v1. The [v2 proposal](docs/design-v2/README.md) and its box-wing fixture are for development only.
 
 `starting_design` is independent of the flight-budget mode:
 
@@ -150,6 +156,25 @@ A run can say how its model is loaded and sampled. The settings are the ones in 
 - **Sweeps:** a `model_config:` mapping under `defaults` or one model in the roster.
 
 A config is sparse: a key that is absent is left to the server. With no load settings the run sends none and the server loads the model its own way (Unsloth Studio then uses the settings saved there). With any load setting the worker calls Studio's `POST /v1/load` before the first turn with exactly that config, and nothing is taken from Studio's saved settings; a refused load fails the run with the server's reason before any turn is taken. Load settings need an Unsloth Studio endpoint. Sampling settings are sent with every request and work on any OpenAI-compatible endpoint; a config's temperature overrides the run-wide one. The VRAM budget is a setting of the whole Studio server, and a run that sets it leaves it set. A non-empty config is recorded in `run.json` and is part of the run fingerprint, so a sweep will not resume across different model settings.
+
+### Cost
+
+Every run records each model call's token usage and the time spent waiting on the model (`usage.json`). If its endpoint has a cost mode set, the run also records a dollar cost (`cost` in `live_state.json` and `run_summary.json`).
+
+- **API tokens** (cloud models): tokens × the endpoint's per-model prices, in $ per 1M tokens. Input, output, cache-read and cache-write prices are set separately; a blank cache price falls back to the input price. When the provider reports its own charge (OpenRouter's `usage.cost`), that number is used, and the price-table figure is kept beside it.
+- **Electricity** (local models): seconds the model spent answering × watts × $/kWh. Simulator and evaluation time are not counted. Watts are set per endpoint and can be overridden per model. $/kWh is one app-wide setting that an endpoint can override.
+
+Set these in Mission Control → Manage endpoints → Cost. **Prefill prices** fills empty rows from a bundled snapshot of LiteLLM's price table; check those prices against your provider. When a run starts it copies its endpoint's rates into `run.json` (`cost_config`, `cost_rates`), so a later price edit never changes a past run's cost.
+
+The CLI takes `--endpoint <profile>` and/or `--cost file.json`. A sweep roster entry takes `endpoint:` and/or an inline `cost:` block (see `examples/sweep_roster.yaml`). Cost settings are not part of the fingerprint.
+
+Token counts are only ever what the server reported; nothing is estimated with a tokenizer. Every streamed request asks for usage (`stream_options.include_usage`). A server that rejects that field is asked again without it. The cost is reported as one of these:
+
+- **Unknown (—):** a model has no price, or a call finished without reporting usage. The run shows a warning.
+- **Lower bound (≥):** a call was cut off mid-stream (the run was stopped, or the connection dropped). The provider still bills it.
+- **Left out of leaderboard costs:** a run with unknown cost is left out of the dashboard's cost figures, not counted as $0. "n/N priced" says how many runs those figures cover.
+
+The dashboard shows each model's mean $ per run, score per dollar, mean tokens and model time, and a cost-vs-score chart that marks the models no other model beats on both cost and score. `python tools/landing_cost_data.py` regenerates the landing page's cost column from the runs' own records.
 
 ### Private test split
 

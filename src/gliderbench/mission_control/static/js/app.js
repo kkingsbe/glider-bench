@@ -29,19 +29,60 @@ paintThemeButton();
 
 /* ---------- toast ---------- */
 let toastTimer;
-function toast(msg) {
+/** `action`: {label, run} adds one button (e.g. Undo); the toast then stays longer, and while the pointer or focus is on it. */
+function toast(msg, { action = null, ms = action ? 8000 : 3200 } = {}) {
   const t = $("toast");
-  t.textContent = msg;
+  t.replaceChildren(document.createTextNode(msg));
+  if (action) {
+    const b = document.createElement("button");
+    b.type = "button";
+    b.className = "toast-act";
+    b.textContent = action.label;
+    b.addEventListener("click", () => { t.hidden = true; clearTimeout(toastTimer); action.run(); });
+    t.append(b);
+  }
   t.hidden = false;
   clearTimeout(toastTimer);
-  toastTimer = setTimeout(() => { t.hidden = true; }, 3200);
+  const arm = () => { clearTimeout(toastTimer); toastTimer = setTimeout(() => { t.hidden = true; }, ms); };
+  t.onpointerenter = t.onfocusin = () => clearTimeout(toastTimer);
+  t.onpointerleave = t.onfocusout = arm;
+  arm();
+}
+
+/* ---------- delete runs, with Undo ---------- */
+const plural = (n, one, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
+/** Moves runs to the trash and offers Undo. Resolves to the ids actually deleted; throws ApiError if the request failed. */
+async function deleteRuns(ids) {
+  const { deleted, skipped } = await api.deleteRuns(ids);
+  if (deleted.length) window.dispatchEvent(new CustomEvent("mc:runs-changed"));
+  const skip = skipped.length
+    ? skipped.length === 1 && !deleted.length
+      ? `Couldn't delete ${skipped[0].run_id}: ${skipped[0].reason}.`
+      : ` ${plural(skipped.length, "run")} skipped (${skipped.map((s) => `${s.run_id}: ${s.reason}`).join("; ")}).`
+    : "";
+  if (!deleted.length) { toast(skip.trim()); return []; }
+  const trashIds = deleted.map((d) => d.trash_id);
+  toast(`${deleted.length === 1 ? `Deleted ${deleted[0].run_id}.` : `Deleted ${plural(deleted.length, "run")}.`}${skip}`, {
+    action: { label: "Undo", run: () => restoreRuns(trashIds) },
+  });
+  return deleted.map((d) => d.run_id);
+}
+async function restoreRuns(trashIds) {
+  try {
+    const { restored, skipped } = await api.restoreRuns(trashIds);
+    const fail = skipped.length ? ` Couldn't restore ${skipped.map((s) => `${s.trash_id.replace(/__[^_]+$/, "")} (${s.reason})`).join(", ")}.` : "";
+    toast(`${restored.length ? `Restored ${restored.length === 1 ? restored[0] : plural(restored.length, "run")}.` : ""}${fail}`.trim());
+    if (restored.length) window.dispatchEvent(new CustomEvent("mc:runs-created", { detail: { ids: restored } }));
+  } catch (e) {
+    toast(`Undo failed: ${e.message}`);
+  }
 }
 
 /* ---------- router ---------- */
 function navigate(hash) {
   if (location.hash === hash) render(); else location.hash = hash;
 }
-const ctx = { api, navigate, theme, toast };
+const ctx = { api, navigate, theme, toast, deleteRuns, runAgain: (meta) => openNewRun({ from: meta }) };
 
 function parseRoute() {
   const h = decodeURIComponent(location.hash || "#/");
@@ -76,10 +117,12 @@ window.addEventListener("hashchange", render);
 /* ---------- dialogs ---------- */
 let newrunMod = null;
 async function loadNewrun() { return (newrunMod ||= await import("./newrun.js")); }
-async function openNewRun() {
+/** `from`: a run's meta, to queue it again with the same settings. */
+async function openNewRun({ from = null } = {}) {
   const m = await loadNewrun();
   m.openNewRun({
     api,
+    from,
     onCreated: (ids) => {
       toast(ids.length === 1 ? `Queued ${ids[0]}` : `Queued ${ids.length} runs`);
       if (parseRoute().name !== "home") navigate("#/");
@@ -92,10 +135,10 @@ async function openEndpoints() {
   const m = await loadNewrun();
   m.openEndpointManager({ api, onChange: refreshEndpointStatus });
 }
-$("new-run").addEventListener("click", openNewRun);
+$("new-run").addEventListener("click", () => openNewRun());
 $("tab-endpoints").addEventListener("click", openEndpoints);
 $("ep-status").addEventListener("click", openEndpoints);
-window.addEventListener("mc:new-run", openNewRun);
+window.addEventListener("mc:new-run", () => openNewRun());
 
 /* ---------- endpoint status ---------- */
 async function refreshEndpointStatus() {

@@ -36,9 +36,17 @@ const api = {
   flight: (runId, n) => request("GET", `/api/run/${enc(runId)}/flight/${enc(n)}`),
   createRuns: (body) => request("POST", "/api/runs", body),
   stopRun: (runId) => request("POST", `/api/run/${enc(runId)}/stop`, {}),
+  /** Moves finished/interrupted runs to the trash: {deleted: [{run_id, trash_id}], skipped: [{run_id, reason}]}. */
+  deleteRuns: (runIds) => request("POST", "/api/runs/delete", { run_ids: runIds }),
+  /** Undo for deleteRuns: {restored: [run_id], skipped: [{trash_id, reason}]}. */
+  restoreRuns: (trashIds) => request("POST", "/api/runs/restore", { trash_ids: trashIds }),
   endpoints: () => request("GET", "/api/endpoints"),
   saveEndpoint: (body) => request("POST", "/api/endpoints", body),
   deleteEndpoint: (name) => request("DELETE", `/api/endpoints/${enc(name)}`),
+  /** App-wide cost settings: {usd_per_kwh}. */
+  saveCostSettings: (body) => request("POST", "/api/cost-settings", body),
+  /** Prices from the bundled LiteLLM snapshot: {endpoint | base_url, models: [ids]}. */
+  priceSuggestions: (body) => request("POST", "/api/endpoints/price-suggestions", body),
   /** `bodyOrName`: a profile name, or {base_url, api_key?}. */
   models: (bodyOrName) =>
     request("POST", "/api/endpoints/models", typeof bodyOrName === "string" ? { endpoint: bodyOrName } : bodyOrName),
