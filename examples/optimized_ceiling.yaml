@@ -1,13 +1,14 @@
+frame: station
 name: optimized_ceiling
 description: Differential-evolution optimized polyhedral built-up balsa/carbon glider
 booms:
 - name: fuselage
   start:
-  - 0.42
+  - 0.0
   - 0.0
   - 0.0
   end:
-  - -0.6693194323737651
+  - 1.0893194323737652
   - 0.0
   - 0.0
   shape: hollow_circle

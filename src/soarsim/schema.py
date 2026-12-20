@@ -1,9 +1,21 @@
 """Pydantic v2 design schema and YAML serialization helpers for built-up balsa gliders.
 
-Body Coordinate Frame (FRD - Standard Aerospace):
+Two coordinate frames meet here.
+
+Station frame (what a `design.yaml` is written in, `frame: station`):
+    +x : aft, measured from a datum the designer picks (the nose at x = 0 is the usual choice)
+    +y : starboard (right wing)
+    +z : up
+
+Body frame (FRD, what every model in this module holds and the rest of the simulator uses):
     +x : forward (towards nose)
     +y : starboard (right wing)
     +z : down (towards belly; up is -z)
+
+The two differ by a half turn about +y, so a point converts as (x, y, z) -> (-x, y, -z) in either
+direction. The conversion happens once, in `design_from_yaml` and `design_to_yaml`. A v1 file
+with no `frame` key predates the station frame and is read as body-frame coordinates. A v2 file
+(`schema_version: 2`) is always in the station frame.
 """
 
 from __future__ import annotations
@@ -21,6 +33,31 @@ ConstructionType = Literal["balsa_rib", "foamboard", "printed_pla"]
 PrintedShellMaterial = Literal["pla", "lw_pla"]
 CrossSectionShape = Literal["solid_rect", "hollow_rect", "solid_circle", "hollow_circle"]
 SymmetryMode = Literal["mirrored", "single"]
+DesignFrame = Literal["station", "body_frd"]
+
+STATION_FRAME: DesignFrame = "station"
+BODY_FRAME: DesignFrame = "body_frd"
+DESIGN_FRAMES: tuple[str, ...] = (STATION_FRAME, BODY_FRAME)
+
+
+def flip_frame_point(point: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Convert one point between the station frame and the FRD body frame (self-inverse)."""
+    # Adding 0.0 turns the -0.0 that negating a zero produces back into 0.0.
+    return (-float(point[0]) + 0.0, float(point[1]), -float(point[2]) + 0.0)
+
+
+def body_to_frame(point: tuple[float, float, float], frame: str) -> tuple[float, float, float]:
+    """Express an internal FRD body-frame point in the frame a design file is written in."""
+    if frame == STATION_FRAME:
+        return flip_frame_point(point)
+    return (float(point[0]), float(point[1]), float(point[2]))
+
+
+def frame_axes_text(frame: str) -> str:
+    """One-line description of a design frame's axes, for reports."""
+    if frame == STATION_FRAME:
+        return "x aft of the datum, y right, z up"
+    return "x forward, y right, z down"
 
 
 class AirfoilSpec(BaseModel):
@@ -65,7 +102,7 @@ class AirfoilSpec(BaseModel):
 
 
 class BoomSpec(BaseModel):
-    """Structural fuselage or tail boom defined between two 3D body-frame points."""
+    """Structural fuselage or tail boom defined between two 3D points."""
 
     name: str = Field(min_length=1)
     start: tuple[float, float, float]
@@ -117,8 +154,9 @@ class SectionSpec(BaseModel):
     For station k >= 1, `length_m` is the projected span length in the y-z plane
     from station k-1 to station k:
         dy = length_m * cos(dihedral_deg)
-        dz = -length_m * sin(dihedral_deg)   (positive dihedral angles upward, -z)
-        dx = -length_m * tan(sweep_deg)      (positive sweep angles aft, -x)
+        dz = length_m * sin(dihedral_deg)    (positive dihedral angles upward, +z)
+        dx = length_m * tan(sweep_deg)       (positive sweep angles aft, +x)
+    The chord at each station runs aft (+x) from its leading edge.
     """
 
     length_m: float = Field(ge=0.0)
@@ -248,6 +286,9 @@ class LaunchSpec(BaseModel):
 class GliderDesign(BaseModel):
     """Complete glider specification supporting balsa_rib, foamboard, and printed_pla constructions."""
 
+    # The frame the design file is written in. Coordinates held by this model are always FRD
+    # body-frame values: `design_from_yaml` converts on the way in, `design_to_yaml` on the way out.
+    frame: DesignFrame = BODY_FRAME
     name: str = Field(default="glider", min_length=1)
     description: Optional[str] = None
     construction: ConstructionType = "balsa_rib"
@@ -376,6 +417,10 @@ class GliderDesignV2(_GraphSpec):
     """Connected physical members with optional lifting skins, shells and point masses."""
 
     schema_version: Literal[2]
+    # A v2 file is always written in the station frame, so the key is optional. `points_m` on
+    # this model holds FRD body-frame values: `design_from_yaml` converts on the way in and
+    # `design_to_yaml` on the way out. Validating a raw file mapping directly skips that step.
+    frame: Literal["station"] = STATION_FRAME
     name: str = Field(min_length=1)
     construction: ConstructionType
     reference_member: ID
@@ -456,28 +501,112 @@ class _DesignLoader(yaml.SafeLoader):
         return super().construct_mapping(node, deep=deep)
 
 
-def design_from_yaml(yaml_text: str) -> Design:
-    """Unversioned files retain the original loader. Explicit versions never fall back."""
+MISSING_FRAME_MESSAGE = (
+    "design.yaml has no top-level `frame` key. Add `frame: station` and write every coordinate "
+    "with x measured aft from your datum (nose at the smallest x, tail at the largest), y to the "
+    "right and z up."
+)
+
+
+def _is_point(value: object) -> bool:
+    return (
+        isinstance(value, (list, tuple))
+        and len(value) == 3
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)
+    )
+
+
+def _flip_raw_coordinates(raw: dict) -> dict:
+    """Return a copy of a raw design mapping with every absolute coordinate frame-flipped.
+
+    Only three kinds of field hold absolute coordinates: boom `start` / `end`, surface `root_le`
+    and ballast `x_m`. Anything malformed is left untouched for the model validation to report.
+    """
+    out = dict(raw)
+
+    def _flip_items(key: str, fields: tuple[str, ...], scalar_x: tuple[str, ...] = ()) -> None:
+        items = raw.get(key)
+        if not isinstance(items, list):
+            return
+        converted = []
+        for item in items:
+            if isinstance(item, dict):
+                item = dict(item)
+                for name in fields:
+                    if _is_point(item.get(name)):
+                        item[name] = list(flip_frame_point(item[name]))
+                for name in scalar_x:
+                    value = item.get(name)
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        item[name] = -float(value) + 0.0
+            converted.append(item)
+        out[key] = converted
+
+    _flip_items("booms", ("start", "end"))
+    _flip_items("surfaces", ("root_le",))
+    _flip_items("ballast", (), scalar_x=("x_m",))
+    return out
+
+
+def _flip_graph_points(raw: dict) -> dict:
+    """Return a copy of a raw v2 design mapping with every `points_m` entry frame-flipped.
+
+    `points_m` is the only place a v2 design holds absolute coordinates. Anything malformed is
+    left untouched for the model validation to report.
+    """
+    points = raw.get("points_m")
+    if not isinstance(points, dict):
+        return raw
+    return {
+        **raw,
+        "points_m": {key: list(flip_frame_point(value)) if _is_point(value) else value for key, value in points.items()},
+    }
+
+
+def design_from_yaml(yaml_text: str, *, require_frame: bool = False) -> Design:
+    """Parse a design from a YAML string, converting its coordinates to the body frame.
+
+    Unversioned files retain the original loader. Explicit versions never fall back.
+
+    A v2 file is always written in the station frame. A v1 file without a `frame` key is read
+    as legacy body-frame coordinates, unless ``require_frame`` is set: then it is refused, so
+    that a design written from scratch cannot fall into the legacy frame by leaving the key out.
+    """
     raw = yaml.load(yaml_text, Loader=_DesignLoader)
     if not isinstance(raw, dict):
         raise ValueError("Design YAML must deserialize to a mapping/object")
-    if "schema_version" not in raw:
-        return GliderDesign.model_validate(raw)
-    version = raw["schema_version"]
-    if type(version) is not int or version not in (1, 2):
-        raise ValueError(f"Unsupported schema_version {version!r}. Use integer 2 or legacy v1.")
-    return (GliderDesignV2 if version == 2 else GliderDesign).model_validate(raw)
+    if "schema_version" in raw:
+        version = raw["schema_version"]
+        if type(version) is not int or version not in (1, 2):
+            raise ValueError(f"Unsupported schema_version {version!r}. Use integer 2 or legacy v1.")
+        if version == 2:
+            return GliderDesignV2.model_validate(_flip_graph_points(raw))
+    frame = raw.get("frame")
+    if frame is None:
+        if require_frame:
+            raise ValueError(MISSING_FRAME_MESSAGE)
+        frame = BODY_FRAME
+    if frame not in DESIGN_FRAMES:
+        raise ValueError(f"Unknown design frame {frame!r}: use `frame: station`.")
+    if frame == STATION_FRAME:
+        raw = _flip_raw_coordinates(raw)
+    raw = {**raw, "frame": frame}
+    return GliderDesign.model_validate(raw)
 
 
-def load_design(path: str | Path) -> Design:
+def load_design(path: str | Path, *, require_frame: bool = False) -> Design:
     """Load and validate a GliderDesign from a YAML file path."""
     text = Path(path).read_text(encoding="utf-8")
-    return design_from_yaml(text)
+    return design_from_yaml(text, require_frame=require_frame)
 
 
 def design_to_yaml(design: Design) -> str:
-    """Serialize a GliderDesign to a clean YAML string."""
+    """Serialize a design to a clean YAML string, in the frame the design declares."""
     data = design.model_dump(mode="json", exclude_none=True)
+    if isinstance(design, GliderDesignV2):
+        data = _flip_graph_points(data)
+    elif design.frame == STATION_FRAME:
+        data = _flip_raw_coordinates(data)
     return yaml.safe_dump(data, sort_keys=False)
 
 

@@ -31,7 +31,7 @@ import numpy as np
 
 from gliderbench.cost import cost_brief
 from gliderbench.ledger_paths import recorded_path
-from soarsim.schema import load_design
+from soarsim.schema import body_to_frame, load_design
 from soarsim.structure import validate_design
 from soarsim.viewer import _extract_from_structural_model, _extract_mesh_from_sim_or_design
 from soarsim.wind import DEV_WIND_PROFILES, get_wind_profile
@@ -105,6 +105,10 @@ def _load_design_snapshot(design_path: Path) -> dict[str, Any]:
         "name": "unknown",
         "mass_kg": None,
         "cg_m": None,
+        # `cg_m` is in the body frame the mesh is drawn in. `frame` is the frame the YAML is
+        # written in and `cg_frame_m` the CG in that frame, for showing next to the YAML.
+        "frame": None,
+        "cg_frame_m": None,
         "span_m": None,
         "length_m": None,
         "v_max_mps": None,
@@ -127,6 +131,9 @@ def _load_design_snapshot(design_path: Path) -> dict[str, Any]:
         result["warnings"] = list(val.warnings)
         result["mass_kg"] = round(float(val.mass_kg), 6) if val.mass_kg is not None else None
         result["cg_m"] = [round(float(c), 5) for c in val.cg_m] if val.cg_m is not None else None
+        result["frame"] = design.frame
+        if val.cg_m is not None:
+            result["cg_frame_m"] = [round(float(c), 5) for c in body_to_frame(val.cg_m, design.frame)]
         result["span_m"] = round(float(val.span_m), 4) if val.span_m is not None else None
         result["length_m"] = round(float(val.length_m), 4) if val.length_m is not None else None
         result["v_max_mps"] = round(float(val.max_launch_speed_mps), 3) if val.max_launch_speed_mps else None

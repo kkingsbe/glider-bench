@@ -22,16 +22,16 @@ meaning. There is no aircraft type, wing role or implicit mirror operation.
 
 ## Follow the right tip
 
-1. `points_m.upper_right` fixes one position at `[0, 0.60, -0.18]`.
+1. `points_m.upper_right` fixes one position at `[0.30, 0.60, 0.18]`.
 2. `upper_spar` ends there and `right_post` starts there. The post runs down
    to `lower_right`. Their material and cross section come from `stock`.
 3. `joints.upper_right` bonds the incident beam segments. Its optional
    `seam` also requires the end chords of `upper_wing` and `right_panel`
    to coincide.
 4. Both surfaces use the `corner` section there. The spar lies 30% of
-   90 mm behind the leading edge, so the chord runs from x = +27 mm to
-   x = −63 mm. At zero incidence those positions agree even though the
-   surfaces meet at a right angle.
+   90 mm behind the leading edge, so the chord runs from x = 273 mm at
+   the leading edge to x = 363 mm at the trailing edge. At zero incidence
+   those positions agree even though the surfaces meet at a right angle.
 
 Changing `sections.corner.chord_m` once changes both sides of all four
 seams. To test a bare right strut, remove `right_panel` and the two
@@ -41,16 +41,22 @@ The exposed post still contributes mass and drag.
 
 ## Field contract
 
-Coordinates use the existing body axes in metres, with +x forward, +y
-right and +z down. Angles are degrees, mass is kg and speed is m/s.
+Coordinates use the station frame in metres: x is measured aft from a
+datum the designer picks (the nose in this example), +y is right and +z is
+up. This is the same frame a v1 file declares with `frame: station`. A v2
+file is always in it, so the `frame: station` key is optional. The loader
+converts to the simulator's body axes (+x forward, +z down) once, and
+`soarsim validate` reports positions back in the station frame.
+Angles are degrees, mass is kg and speed is m/s.
 Maps use unique, case-sensitive IDs. References resolve within the named
 collection regardless of declaration order. Only `path` order is geometric.
 
 | Field | Meaning |
 | --- | --- |
 | `schema_version`, `name`, `construction` | Required. Integer 2, a nonempty label and the construction class. This example covers `balsa_rib`. |
+| `frame` | Optional. Only `station` is accepted. |
 | `reference_member` | Required member ID for connectivity checks and tracking the surviving airframe. It confers no special support or stiffness. |
-| `points_m` | Named finite [x, y, z] positions. A point alone contributes no material. |
+| `points_m` | Named finite [x, y, z] positions in the station frame. A point alone contributes no material. |
 | `stock` | Named beam cross sections using the existing boom materials, shapes and wall rules. Circular width is outside diameter. The rectangular stock here is square. |
 | `sections` | Named chord, spar fraction, absolute incidence and inline [airfoil](../../src/soarsim/schema.py) definition. Require positive chord, 0.08 < spar fraction < 0.75 and incidence from −30° to +30°. |
 | `members` | Each references one stock and an ordered path of at least two point IDs. Consecutive points define straight beam segments. |
@@ -68,8 +74,8 @@ projected length on a surface. A longitudinal keel is fine as a bare member.
 At an interior station use the normalized sum of the two adjacent unit
 span directions. Reject a reversal that leaves the direction undefined.
 
-Let **x** be the forward unit vector. The upper-face direction at zero
-incidence is **n** = **s** × **x**. Both main spars run left to right so
+Let **x** be the aft unit vector (+x). The upper-face direction at zero
+incidence is **n** = **x** × **s**. Both main spars run left to right so
 their upper faces point up. The two posts run in opposite directions so
 their upper faces point outboard. This ordering matters for cambered
 sections. Mission Control's model view draws arrows toward the upper face.
@@ -78,7 +84,7 @@ For station position **P**, chord length *c*, spar fraction *f* and
 incidence *i*, resolve the chord as follows.
 
 ```text
-forward along chord = cos(i) x + sin(i) n
+forward along chord = −cos(i) x + sin(i) n
 leading edge        = P + f c (forward along chord)
 trailing edge       = P − (1 − f) c (forward along chord)
 ```

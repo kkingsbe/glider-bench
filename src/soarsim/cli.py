@@ -14,7 +14,8 @@ from typing import Any, Optional
 import typer
 
 from soarsim.airfoils import validate_airfoil
-from soarsim.schema import Design, design_version, load_design
+from soarsim.schema import Design, body_to_frame, design_version, frame_axes_text, load_design
+from soarsim.stability import layout_report, stability_report
 from soarsim.structure import ValidationResult, validate_design
 from soarsim.viewer import generate_replay_html
 from soarsim.wind import DEV_WIND_PROFILES, get_wind_profile
@@ -100,7 +101,9 @@ def _termination_of(sim_result: Any, events: list[dict[str, Any]]) -> str:
 
 
 def _run_static_validation(design_path: Path) -> tuple[Design, ValidationResult]:
-    design = load_design(design_path)
+    # Every command here refuses a v1 file with no `frame` key, so a design written from scratch
+    # cannot silently be read in the legacy body frame. A v2 file is always in the station frame.
+    design = load_design(design_path, require_frame=True)
     ledger_path = _resolve_ledger_path()
     ledger = _read_ledger(ledger_path) if ledger_path and ledger_path.is_file() else {}
     expected = ledger.get("design_version")
@@ -111,16 +114,63 @@ def _run_static_validation(design_path: Path) -> tuple[Design, ValidationResult]
     return design, res
 
 
+def _layout_and_stability_lines(design: Design, res: ValidationResult) -> list[str]:
+    """Where the parts sit and whether the glider is statically stable, in the file's own frame."""
+    layout = layout_report(res)
+    if layout is None:
+        return []
+
+    def x_of(x_body: float) -> float:
+        return body_to_frame((x_body, 0.0, 0.0), design.frame)[0]
+
+    lines = [f"  Layout   : nose at x={x_of(layout.nose_x_m):+.4f} m, tail at x={x_of(layout.tail_x_m):+.4f} m"]
+    width = max(len(sf.name) for sf in layout.surfaces)
+    for sf in layout.surfaces:
+        tag = " (main wing)" if sf.is_main else ""
+        if design_version(design) == 2:
+            # A v2 surface follows a spar path and has no root: quote its fore-aft extent.
+            where = f"foremost LE x={x_of(sf.le_front_x_m):+.4f}, aftmost TE x={x_of(sf.te_aft_x_m):+.4f} m"
+        else:
+            where = f"root LE x={x_of(sf.root_le_m[0]):+.4f}, root TE x={x_of(sf.root_te_m[0]):+.4f} m"
+        lines.append(f"    {sf.name:<{width}} : {where}, area={sf.area_m2:.4f} m^2{tag}")
+    if layout.cg_frac_mac is not None:
+        lines.append(
+            f"  Balance  : CG at {layout.cg_frac_mac * 100:+.1f}% MAC of {layout.main_surface!r} "
+            f"(MAC={layout.mac_m:.4f} m, MAC LE x={x_of(layout.mac_le_x_m):+.4f} m)"
+        )
+
+    try:
+        stab = stability_report(design, res, layout)
+    except Exception as exc:  # the aerodynamic model could not be built for this geometry
+        lines.append(f"  Stability: not available ({type(exc).__name__}: {exc})")
+        return lines
+    if stab is None:
+        lines.append("  Stability: not available (the design generates no usable lift slope)")
+        return lines
+
+    np_mac = f" ({stab.neutral_point_frac_mac * 100:+.1f}% MAC)" if stab.neutral_point_frac_mac is not None else ""
+    pitch = "stable" if stab.pitch_stable else "UNSTABLE: the CG is aft of the neutral point"
+    yaw = "stable" if stab.yaw_stable else "UNSTABLE: the side area acts ahead of the CG"
+    lines.append(
+        f"  Stability: at {stab.airspeed_mps:.1f} m/s, neutral point x={x_of(stab.neutral_point_x_m):+.4f} m{np_mac}"
+    )
+    lines.append(f"    pitch : static margin {stab.static_margin_frac_mac * 100:+.1f}% MAC ({pitch})")
+    lines.append(f"    yaw   : Cn_beta {stab.cn_beta_per_rad:+.4f} /rad ({yaw})")
+    return lines
+
+
 def _print_validation_summary(design: Design, res: ValidationResult) -> None:
     status = "PASS" if res.valid else "FAIL"
+    cg = body_to_frame(res.cg_m, design.frame)
     typer.echo(f"Validation: {status} ({design.name})")
+    typer.echo(f"  Frame    : {design.frame} ({frame_axes_text(design.frame)})")
     typer.echo(
         f"  Envelope : span={res.span_m:.3f} m, length={res.length_m:.3f} m, "
         f"wing_area={res.total_wing_area_m2:.4f} m^2"
     )
     typer.echo(
         f"  Mass/CG  : mass={res.mass_kg * 1000:.2f} g ({res.mass_kg:.5f} kg), "
-        f"CG=({res.cg_m[0]:+.4f}, {res.cg_m[1]:+.4f}, {res.cg_m[2]:+.4f}) m"
+        f"CG=({cg[0]:+.4f}, {cg[1]:+.4f}, {cg[2]:+.4f}) m"
     )
     ixx, iyy, izz = res.inertia_kg_m2[0][0], res.inertia_kg_m2[1][1], res.inertia_kg_m2[2][2]
     typer.echo(
@@ -131,6 +181,8 @@ def _print_validation_summary(design: Design, res: ValidationResult) -> None:
         f"(v_max={res.max_launch_speed_mps:.2f} m/s), "
         f"elevation={design.launch.elevation_deg:.1f} deg"
     )
+    for line in _layout_and_stability_lines(design, res):
+        typer.echo(line)
     if res.warnings:
         typer.echo("  Warnings:")
         for w in res.warnings:
@@ -417,7 +469,8 @@ def submit_cmd(
         "design_sha256": design_sha,
         "submitted_at_utc": datetime.now(timezone.utc).isoformat(),
         "mass_kg": round(res.mass_kg, 6),
-        "cg_m": [round(c, 5) for c in res.cg_m],
+        "frame": design.frame,
+        "cg_m": [round(c, 5) for c in body_to_frame(res.cg_m, design.frame)],
         "v_max_mps": round(res.max_launch_speed_mps, 4),
         "launch": {
             "elevation_deg": design.launch.elevation_deg,

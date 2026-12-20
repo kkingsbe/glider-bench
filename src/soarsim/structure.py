@@ -37,6 +37,7 @@ from soarsim.schema import (
     Design,
     GliderDesignV2,
     LiftingSurfaceSpec,
+    body_to_frame,
 )
 
 # ---------------------------------------------------------------------------
@@ -1301,9 +1302,12 @@ def validate_design(
             x_min = min(float(bm.start_m[0]), float(bm.end_m[0]))
             x_max = max(float(bm.start_m[0]), float(bm.end_m[0]))
             if x_target < x_min - 1e-4 or x_target > x_max + 1e-4:
+                # Quote the numbers in the frame the design file is written in.
+                shown = sorted(body_to_frame((x, 0.0, 0.0), design.frame)[0] for x in (x_min, x_max))
+                shown_target = body_to_frame((x_target, 0.0, 0.0), design.frame)[0]
                 errors.append(
-                    f"Ballast {bal.name!r} x_m={x_target:.4f} outside parent boom {bm.name!r} "
-                    f"x-range [{x_min:.4f}, {x_max:.4f}]"
+                    f"Ballast {bal.name!r} x_m={shown_target:.4f} outside parent boom {bm.name!r} "
+                    f"x-range [{shown[0]:.4f}, {shown[1]:.4f}]"
                 )
                 frac = 0.0
                 pos = bm.start_m.copy()

@@ -50,35 +50,29 @@ and fly. Scoring closed frames such as the box wing is not required first.
 Per-surface construction is added by this roadmap as an optional override on each
 surface, so files without it keep loading.
 
-### Before v2 merges
+### Raised by the v2 review
 
-A review of the uncommitted v2 loader on 2026-12-20 (its 36 tests pass, and its balsa
-starter flies within about 4% of the v1 starter) raised three items. All three were
-decided the same day.
+v2 merged to main on 2026-12-20. A review of it that day (its tests pass, and its balsa
+starter flies within about 4% of the v1 starter) raised three items.
 
-1. **Station frame.** v2 as built reads `points_m` in body axes (+x forward, +z down).
-   Design files use the station frame instead: x aft from a datum, y right, z up,
-   converted once at load and dump, with everything downstream unchanged. This was
-   decided for v1 after a blank-start run built its glider tail-first, and blank
-   start is the condition the class leaderboards are built on.
+1. **Station frame (done 2026-12-20).** v2 as first built read `points_m` in body axes
+   (+x forward, +z down). Design files now use the station frame in both formats: x aft
+   from a datum, y right, z up, converted once at load and dump, with everything
+   downstream unchanged. This was decided for v1 after a blank-start run built its
+   glider tail-first, and blank start is the condition the class leaderboards are
+   built on.
    - In v2 only `points_m` holds absolute coordinates, so the conversion is
-     (x, y, z) to (−x, y, −z) on that one map.
-   - No stored runs use v2 yet, so v2 can be station-frame only, with no `frame` key
-     and no legacy branch.
-   - To update with it: `starter_v2.yaml`, the box wing example and README in
-     `docs/design-v2`, the v2 rules text in `schema_docs.py`, and the literal
-     coordinates in `tests/test_design_v2.py`.
-   - In station terms the upper-face normal of a surface is x-aft × span direction,
-     so a spar ordered left to right has its upper face up. The rules text should say
-     this instead of the body-axis form.
-   - Coordinates shown back to the agent (`soarsim validate` CG, the submit manifest,
-     Mission Control's CG readout) are reported in the station frame too.
-   - The v1 station-frame work, including static margin and yaw stability in
-     `soarsim validate` (`stability.py`), is uncommitted on branch
-     `design-frame/station` and edits many of the same files as v2. The two need
-     merging in a set order, not in parallel.
+     (x, y, z) to (−x, y, −z) on that one map. A v2 file is always in the station
+     frame: `frame: station` is optional and no other value is accepted.
+   - In station terms the upper-face normal of a surface is +x × span direction, so a
+     spar ordered left to right has its upper face up.
+   - `soarsim validate` reports a v2 design in the station frame too, with the CG on
+     the main wing's MAC, the neutral point, pitch static margin and yaw stability
+     (`stability.py`).
+   - The v2 starter and the box wing example put the nose at x = 0. Their flights are
+     unchanged by the conversion.
 
-2. **Spar-less surfaces.** Every v2 surface must name a spar member that fits inside
+2. **Spar-less surfaces (open).** Every v2 surface must name a spar member that fits inside
    the airfoil. Solid sheet balsa, plates and bare foam cores have no spar: the sheet
    or core is the structure. Three of the four build methods below cannot be expressed
    until a surface can carry its own load.
@@ -86,21 +80,25 @@ decided the same day.
      lists its stations as an ordered point path, and the assembler derives the
      load-carrying beam (bending and torsional stiffness, and strength) from the
      surface's own sheet or core cross-section.
-   - This is additive to the v2 format, so it does not have to be built before the
-     merge. What must hold at the merge is that nothing new in v2 assumes every
-     surface has a spar member.
+   - This is additive to the v2 format. Until it is built, nothing new in v2 should
+     assume every surface has a spar member.
    - It is the first item of the physics step.
 
-3. **Launch-instant break.** The structural check at t = 0 records the stress but
-   never applies a break; breaks are only applied from the first integration step on.
-   The v2 balsa starter reaches a stress ratio of 1.21 at release in the `gusty`
-   profile and flies on intact. The gap predates v2. v2 exposes it because its solver
-   reports stress about 1.3 to 1.9 times higher than v1 for the same glider.
-   - Fix: apply the same failure handling to the t = 0 check in `sim.py`.
-   - Check first that the t = 0 figure is a real load. It falls from 1.21 to 0.65
-     within 0.02 s, which may be a release transient from starting at zero angular
-     rate.
-   - Add a test: a glider over its limit at release must break at release.
+3. **Launch-instant break (done 2026-12-20).** The structural check at t = 0 recorded
+   the stress but never applied a break; breaks were only applied from the first
+   integration step on. The gap predated v2. v2 exposed it because its solver reports
+   stress about 1.3 to 1.9 times higher than v1 for the same glider.
+   - The t = 0 figure is a real load, not a release transient. In the `gusty` profile
+     the v2 balsa starter is released into a downdraught at 15.7 m/s airspeed and sees
+     −4.1 g. The stress falls smoothly (1.21, 0.98, 0.80 over the first 10 ms) as the
+     airframe starts to plunge.
+   - Before the fix the outcome depended on the timestep: no break at the default
+     5 ms step, a break at a 1 ms step. Both now break at release.
+   - Consequence: all three v2 starters now lose their tail (`joint:rear`, bond
+     failure) at release in the `gusty` dev profile, and each breaks on 1 of the 20
+     validation seeds. The v1 starter is unaffected in `gusty` (peak 0.65). Whether
+     the starter's tail bond should be stronger belongs with the joint bond
+     assumptions under Hardening.
 
 ## Scope
 
@@ -152,9 +150,10 @@ Each surface chooses its own build method and covering, so one glider can mix th
   or sheeted D-box adds, which today only counts in bending.
 - Class rules enforced inside the workspace. Done in v2: `soarsim validate`, `fly`
   and `submit` read the run's class from the ledger.
-- The launch-instant break (see "Before v2 merges").
+- The launch-instant break. Done (see "Raised by the v2 review").
 - Joint bond mass, compliance and strength are engineering assumptions in v2. Source
-  them, or state them as rules of the benchmark.
+  them, or state them as rules of the benchmark. The v2 starter's tail bond is the
+  part that fails at release in gusty wind.
 - v2 versions of the tooling that is v1-only today: the red-team optimizer,
   cross-validation of the new v2 lifting-line aero path, calibration, and the example
   gliders.

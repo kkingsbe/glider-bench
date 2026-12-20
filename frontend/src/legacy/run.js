@@ -1122,7 +1122,7 @@ export function mount(el, params, ctx) {
             ["v_max", d.v_max_mps != null ? `${d.v_max_mps.toFixed(1)} m/s` : "—"],
             ["Span", d.span_m != null ? `${d.span_m.toFixed(2)} m` : "—"],
             ["Length", d.length_m != null ? `${d.length_m.toFixed(2)} m` : "—"],
-            ["CG x", d.cg_m ? `${(d.cg_m[0] * 1000).toFixed(1)} mm` : "—"],
+            ["CG x", (d.cg_frame_m || d.cg_m) ? `${((d.cg_frame_m || d.cg_m)[0] * 1000).toFixed(1)} mm` : "—"],
             ["Launch", d.launch ? `${d.launch.speed_mps.toFixed(1)} m/s @ ${d.launch.elevation_deg.toFixed(1)}°` : "—"],
           ], ["Design", "Static check", "Mass"]);
         }
