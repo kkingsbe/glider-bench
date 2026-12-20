@@ -47,6 +47,8 @@ See [docs/PHYSICS_VALIDATION.md](docs/PHYSICS_VALIDATION.md) for the standalone 
 ### Local Python 3.11 (`uv`)
 ```bash
 uv sync
+# Mission Control's UI is built once from frontend/ (Node 24); a fresh clone has no UI until then
+(cd frontend && npm ci && npm run build)
 # Linux / macOS:
 uv run pytest -v
 
@@ -85,6 +87,8 @@ gliderbench run-agent \
 # at http://<this-machine-ip>:8770/ (use --host 127.0.0.1 to keep it local-only).
 gliderbench ui --runs-dir ./agent_runs --port 8770
 
+# (Needs the UI built once: cd frontend && npm ci && npm run build. Docker images build it themselves.)
+
 # Build the interactive HTML leaderboard dashboard + 3D Ghost Race
 gliderbench dashboard --runs-dir ./agent_runs --out ./dashboard_out
 
@@ -95,7 +99,18 @@ gliderbench ghost-race examples/classic_balsa.yaml examples/canard.yaml examples
 gliderbench sweep examples/sweep_roster.yaml --out ./sweep_runs --resume
 ```
 
+### Working on the UI
+The Mission Control UI is React + TypeScript + Vite in `frontend/` (Node 24). `npm run build` there writes the bundle into `src/gliderbench/mission_control/static/`, which is git-ignored build output. For hot reload, start the server and the Vite dev server side by side:
+```bash
+gliderbench ui --runs-dir ./agent_runs --port 8770
+cd frontend && npm ci
+npm run dev        # http://localhost:5173, proxies /api and /brochure to http://127.0.0.1:8770
+# Server on another port? MC_API_URL=http://127.0.0.1:8771 npm run dev
+```
+`npm run typecheck`, `lint`, `format:check`, `test` and `build` are what CI runs. The Python tests need neither Node nor a built UI.
+
 ### Docker Compose (Mission Control + sandboxed runs)
+The image builds the UI itself; nothing to build by hand.
 ```bash
 cp .env.example .env      # optional: port, file owner, model server URL
 docker compose up -d      # pulls a release image, or builds this checkout if none is published

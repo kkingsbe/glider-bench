@@ -147,7 +147,7 @@ def test_workflows_parse_and_ci_is_reusable():
     ci = yaml.safe_load((ROOT / ".github" / "workflows" / "ci.yml").read_text(encoding="utf-8"))
     triggers = ci.get("on", ci.get(True))  # YAML 1.1 reads a bare `on` as true
     assert "workflow_call" in triggers
-    assert set(ci["jobs"]) == {"tests", "docker-smoke"}
+    assert set(ci["jobs"]) == {"tests", "frontend", "docker-smoke"}
     release = yaml.safe_load((ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8"))
     assert release["jobs"]["publish"]["needs"] == "checks"
 
