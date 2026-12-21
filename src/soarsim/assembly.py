@@ -112,7 +112,8 @@ def _layers(construction, st, pair, summaries):
     if construction == "foam_core":
         return _foam_core_layers(st, chord, front, [section_geometry(a) for a in summaries])
     if construction == "foamboard":
-        sheet = mat.FOAMBOARD_SHEET_THICKNESS_M * (1.5 if st.foam_layers == 2 else 1.0)
+        # Two layers are two full sheets laminated: twice the thickness, as the mass already counts.
+        sheet = mat.FOAMBOARD_SHEET_THICKNESS_M * st.foam_layers
         return [Layer.plate("sheet", mat.stock_material("foamboard"), chord, sheet, (0.5 - front) * chord)]
     if construction == "plate":
         # Camber adds no structural depth: a thin curved sheet flattens under load, so only its thickness counts.
@@ -152,6 +153,13 @@ def _skin(design, frame, name, path, stock, check_airfoil, errors):
     summaries = _check_surface(surf, method, check_airfoil, errors,
                                [sec.spar_x_frac for sec in sections], has_spar=stock is not None,
                                plate_thickness_m=spec.structure.plate_thickness_m if plate else None)
+    if method == "foamboard" and structure.foam_layers > 1:
+        laminate = mat.FOAMBOARD_SHEET_THICKNESS_M * structure.foam_layers
+        for idx, (sec, af) in enumerate(zip(sections, summaries)):
+            max_t_m = af.max_thickness_frac * sec.chord_m
+            if max_t_m < laminate - 1e-4:
+                errors.append(f"Surface {name!r} section {idx}: max airfoil thickness {max_t_m*1e3:.2f} mm is "
+                              f"thinner than the {laminate*1e3:.1f} mm of {structure.foam_layers} foamboard layers")
     if method == "printed_pla" and structure.rib_spacing_m < mat.MIN_RIB_SPACING_M:
         errors.append(f"Surface {name!r} printed rib spacing below {mat.MIN_RIB_SPACING_M} m")
     if errors:

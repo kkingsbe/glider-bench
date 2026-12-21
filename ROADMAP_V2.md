@@ -4,7 +4,8 @@ Agreed on 2026-12-20. [ROADMAP.md](ROADMAP.md) is kept unchanged as the history 
 Phases 1 to 5. This file covers what comes next.
 
 Items that are built say so, with the date. Everything else is still to do. Numbers that
-are still to be proposed are marked as such.
+are still to be proposed are marked as such. Every number or modelling choice in the v2 physics
+that has no cited source is listed in [docs/design-v2/assumptions.md](docs/design-v2/assumptions.md).
 
 ## Why a second roadmap
 
@@ -223,41 +224,61 @@ paper add mass only. Local buckling of sheeting and web is not modelled. Example
 
 ### Hardening
 
-- Strength checks for foam sheets, printed shells and solid sheets, so every build
-  method can fail structurally. Done in v2 for the three constructions that exist: the
-  balsa strips, the foamboard sheet and the printed shell are layers of the beam
-  section, share its strain and are checked against their own material. Still missing:
-  local buckling and crippling of a thin sheet. Balsa sheeting on a foam core and the
-  D-box now have a layer and a strength check. Film, tissue, tape and paper coverings add
-  mass only, by rule of the benchmark.
-- Torsion. The v2 beam solver carries torsion in each member and feeds aerodynamic
-  pitching moments into it. The strips, sheet and shell now add torsional stiffness
-  (open layers as b t³/3, a closed shell, foam-core sheeting or D-box by Bredt) and a
-  torsional shear check. A D-box and balsa sheeting add torsional stiffness and have a strength
-  check; film coverings add mass only by rule. Still missing: local buckling of the sheeting and
-  web, and shear-centre offset, since the elastic axis is taken at the member line.
-- Class rules enforced inside the workspace. Done in v2: `soarsim validate`, `fly`
-  and `submit` read the run's class from the ledger.
-- The launch-instant break. Done (see "Raised by the v2 review").
-- Joint bond mass, compliance and strength are engineering assumptions in v2. Source
-  them, or state them as rules of the benchmark. The v2 starter's tail bond used to fail
-  at release in gusty wind and no longer does since the surface layers share load.
-- v2 versions of the tooling that is v1-only today: the red-team optimizer,
-  cross-validation of the new v2 lifting-line aero path, calibration, and the example
-  gliders.
-- The per-method `n_crit` either passed to the polar model or removed.
-- The plate polar rests on Balla and Vad (2022) for alpha 0 to 8 degrees, camber 0 to 8 %,
-  Re 4e4 to 1.4e5 and 3 % thickness. Assumptions outside that, none with a source: the
-  thickness drag factor 1 + 4 (t/c - 0.03) floored at 0.9, the pitching moment (thin-airfoil
-  value times 0.6), the lift slope and drag below zero angle (slope of the fit at 2 degrees,
-  CD(0) + 0.0007 alpha²), the lower stall angle 6 degrees below zero lift, the values held
-  above 8 degrees until the blend into the post-stall model, and the deep-stall plateau 1.32
-  shared with the airfoils. Balla's drag is about twice Schmitz's (1942) at the same lift
-  for a 6 % plate and the benchmark uses Balla. Local buckling of a plate is not modelled,
-  and camber adds no structural depth.
-- An exploit review per class: an optimizer searches that class's whole design space,
+- **Strength checks for every build method: partly done.** The balsa strips, the foamboard
+  sheet, the printed shell, plates, foam cores, balsa sheeting and the D-box are layers of the
+  beam section, share its strain and are checked against their own material. Film, tissue, tape
+  and paper coverings add mass only, by rule of the benchmark. Remaining: local buckling and
+  crippling of a thin sheet or shell (see Open physics items).
+- **Torsion: partly done.** The v2 beam solver carries torsion in each member and feeds
+  aerodynamic pitching moments into it. The strips, sheet and shell add torsional stiffness (open
+  layers as b t³/3, closed shells, foam-core sheeting and the D-box by Bredt) and a torsional
+  shear check. Remaining: local buckling of the sheeting and web, and shear-centre offset, since
+  the elastic axis is taken at the member line.
+- **Class rules enforced inside the workspace: done.** `soarsim validate`, `fly` and `submit`
+  read the run's class from the ledger.
+- **The launch-instant break: done** (see "Raised by the v2 review").
+- **Joint bond mass, compliance and strength: done as stated rules (2026-12-20).** They have no
+  measured source, so they are not sourced. `docs/design-v2/README.md` states each constant with
+  its value and meaning as a rule of the benchmark, and a test compares that text with the
+  constants in `frame.py`. The v2 starter's tail bond no longer fails at release since the surface
+  layers share load. Open only if a bond measurement is found.
+- **v2 versions of the tooling that is v1-only today: open.** The red-team optimizer,
+  cross-validation of the new v2 lifting-line aero path, calibration, and the example gliders.
+  Moved to the Calibration step, where the class rules they search are defined.
+- **The per-method `n_crit`: done (2026-12-20), removed.** It never reached the polar model. Every
+  airfoil section uses one transition setting, and a build method's surface finish is represented
+  only by its profile-drag factor.
+- **The plate polar: partly done.** It rests on Balla and Vad (2022) for alpha 0 to 8 degrees,
+  camber 0 to 8 %, Re 4e4 to 1.4e5 and 3 % thickness. Everything outside that is an assumption with
+  no source: the thickness drag factor 1 + 4 (t/c - 0.03) floored at 0.9, the pitching moment
+  (thin-airfoil value times 0.6), the lift slope and drag below zero angle (slope of the fit at
+  2 degrees, CD(0) + 0.0007 alpha²), the lower stall angle 6 degrees below zero lift, the values
+  held above 8 degrees until the blend into the post-stall model, and the deep-stall plateau 1.32
+  shared with the airfoils. Balla's drag is about twice Schmitz's (1942) at the same lift for a
+  6 % plate and the benchmark uses Balla. All are recorded in the assumptions register. Still open:
+  a measurement that covers them. Local buckling of a plate is not modelled, and camber adds no
+  structural depth.
+- **The assumptions register: done (2026-12-20).**
+  [docs/design-v2/assumptions.md](docs/design-v2/assumptions.md) lists every unsourced number and
+  modelling choice in the v2 physics, with its value, where it lives in the code and what it
+  affects.
+- **An exploit review per class: open, part of the Calibration step.** An optimizer searches that class's whole design space,
   materials included, and its best designs are reviewed by hand before the class's
   leaderboard opens. The optimizer is not required to produce a ceiling.
+
+### Open physics items
+
+Not built, and not hidden: each is a known gap in the v2 physics.
+
+- **Local buckling and crippling of thin sheets and shells.** The main unmodelled failure for
+  printed shells and D-box sheeting. A layer is checked only against its material strength.
+- **Foamboard's mechanical values and packing tape's weight.** Awaiting a source: a bend test for
+  the foamboard, and a measured or datasheet areal density for the tape.
+- **Materials left out for lack of data:** lite-ply, EPS, EPP, Depron (use `xps`), balsa above
+  220 kg/m³, KFm stepped sections.
+- **Strength lost to ballast holes.** Lead let into a member does not weaken it in the model.
+- **v2 versions of the red-team optimizer, cross-validation and calibration.** Moved to the
+  Calibration step, where the class rules they search are defined.
 
 ## Classes
 
@@ -281,9 +302,38 @@ A class can set:
 
 All classes share one throw curve and release height.
 
-The rule numbers for each class are still to be proposed. They start from real
-competition and hobby conventions where one exists, are adjusted where the simulator
-needs it, and are approved before use.
+The rule numbers start from real competition and hobby conventions where one exists, are
+adjusted where the simulator needs it, and are approved before use.
+
+### Class rules
+
+Decided 2026-12-20 unless marked proposed. The carbon limits were approved 2026-12-20. The sizes
+of the four classes other than Open are proposed: they are the working values, and are constants
+that can be changed without other work.
+
+| Class | Build methods | Member stock | Skins | Span and length | Carbon stock |
+| :--- | :--- | :--- | :--- | :--- | :--- |
+| Chuck | `plate` of a balsa grade | balsa grades, basswood, spruce | none | 0.60 m (proposed) | none |
+| Built-up | `balsa_rib`, with or without the D-box | woods, bamboo, carbon | any covering | 1.50 m (proposed) | 20 g |
+| Foamie | `foamboard`, `plate` of `xps` or `foamboard`, `foam_core` | woods, bamboo, carbon | tape, film, paper; no balsa sheeting | 0.80 m (proposed) | 10 g |
+| Printed | `printed_pla` | `pla`, `lw_pla`, carbon | none | 1.00 m (proposed) | 15 g |
+| Open | all | all | all | 10 m | no limit |
+
+- **No mixing.** Every surface of a glider uses its class's own build methods. Mixing methods is
+  an Open-class freedom.
+- **Carbon is limited in grams,** as the total mass of carbon stock in the glider, not as a share
+  of its mass and not by the part it is used for. No real rulebook gives a number: F3-RES, the
+  wood class, limits carbon by role (spars, leading edges, joiners, the tail boom). The
+  numbers each allow one light spar and one tail boom at the class's size: for Foamie a
+  0.5 x 5 mm strip across 0.8 m (3 g) and 0.5 m of 6 mm tube (6.5 g).
+- **Open spans up to 10 m.** The schema's own limits (the 1.5 m envelope, pod length, rib
+  spacing) and the solver's cost at that size are to be checked before Open runs.
+- **No mass limits in any class.** The shared throw curve already penalises a glider that is
+  too heavy or too light.
+- **Where the sizes come from.** 1.50 m is the v1 envelope and the F3K hand-launch limit. The
+  AMA outdoor hand-launch glider limit is 1 m of projected span; two balsa kits read were 457 and
+  495 mm. 762 mm (30 inches) recurs for small foam and rubber models. No convention was found for
+  printed gliders. FAI F1N and the BMFA chuck glider rules could not be opened.
 
 Agents see the rules as competition class rules. The schema reference given to the
 agent carries the material property table.
@@ -300,7 +350,12 @@ All four must hold:
 ## Order of work
 
 1. **Physics.** Spar-less surfaces first, then all stock materials, build methods,
-   per-surface construction, design space additions and hardening.
+   per-surface construction, design space additions and hardening. Done 2026-12-20: spar-less
+   surfaces, the v2 stock materials and coverings, the five build methods with per-surface
+   construction, ballast fit, trim tabs, the launch-instant break, the removal of `n_crit`, the
+   joint rules stated, and the assumptions register. Open: the items under "Open physics items"
+   (local buckling and crippling, foamboard's mechanical values and tape's weight, the materials
+   left out, strength lost to ballast holes). The v2 tooling moves to step 2.
 2. **Calibration.** Class rule numbers, one hand-built reference glider per class, the
    exploit review per class.
 3. **Mission Control.** Built only in the new React frontend: a class picker in the

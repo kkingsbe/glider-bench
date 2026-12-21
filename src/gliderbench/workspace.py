@@ -11,6 +11,7 @@ from typing import Literal
 from gliderbench.config import DEFAULT_BUDGET_BY_MODE, ConfigError, RunConfig, resolve_run_config
 from gliderbench.seeds import TrackType
 from soarsim import schema_docs
+from soarsim.materials import CONSTRUCTION_PROFILES
 from soarsim.schema import (
     DEFAULT_DESIGN_VERSION,
     STATION_FRAME,
@@ -214,6 +215,25 @@ def _build_readme(
   - Lead ballast: `rho = 11,340 kg/m^3`
 """
     )
+    def rough(method: str) -> str:
+        return f"{CONSTRUCTION_PROFILES[method].roughness_cd_factor:.2f}"
+
+    construction_block = (
+        f"""  - A glider has a default build method, `construction`. Each surface may name its own with `structure.method`.
+  - `balsa_rib`: built-up ribs + LE/TE strips + spar + covering, optionally with a sheeted D-box (`roughness_cd_factor = {rough("balsa_rib")}`)
+  - `foamboard`: 5 mm foamboard sheet (`foam_layers: 1` or `2`) + spar or none (`roughness_cd_factor = {rough("foamboard")}`)
+  - `printed_pla`: thin-walled 3D-printed shell (`shell_material: lw_pla|pla`, `shell_wall_thickness_m >= 0.0004 m`) + printed internal ribs + spar or none (`roughness_cd_factor = {rough("printed_pla")}`)
+  - `plate`: flat or cambered sheet of one material as the whole surface, with its own polar (`roughness_cd_factor = {rough("plate")}`)
+  - `foam_core`: hot-wire cut `xps` foam core, optionally sheeted in balsa and covered (`roughness_cd_factor = {rough("foam_core")}`)
+  - A surface with a `path` and no `spar` is its own load-carrying member. Ballast (`masses`) must fit in the space at its point. A surface may carry fixed trim tabs. `DESIGN_SCHEMA.md` has the rules.
+  - All airfoil sections share one transition setting, so a method's surface finish enters only through its `roughness_cd_factor` on profile drag.
+"""
+        if design_version == 2 else
+        """  - `balsa_rib`: built-up ribs + LE/TE + spar + film covering (`roughness_cd_factor = 1.00`)
+  - `foamboard`: 5 mm foamboard sheet (`foam_layers: 1` or `2` for KFm) + spar (`roughness_cd_factor = 1.12`)
+  - `printed_pla`: thin-walled 3D-printed shell (`shell_material: lw_pla|pla`, `shell_wall_thickness_m >= 0.0004 m`) + printed internal ribs + spar (`roughness_cd_factor = 1.04`)
+"""
+    )
     pod_note = (
         "Use `bodies` for shells on member points and `masses` for lead ballast."
         if design_version == 2 else "Use `pods` for fuselage shells and `ballast` for lead trim masses."
@@ -309,10 +329,7 @@ Run `soarsim validate design.yaml` to check your design. {schema_note}
 - **Throw speed limit:** `v_max(m) = sqrt(2 * 24.0 / (0.12 + m))` where `m` is total glider mass in kg.
 - **Materials:**
 {materials_block}- **Construction Classes (`construction` field in `design.yaml`):**
-  - `balsa_rib`: built-up ribs + LE/TE + spar + film covering (`roughness_cd_factor = 1.00`)
-  - `foamboard`: 5 mm foamboard sheet (`foam_layers: 1` or `2` for KFm) + spar (`roughness_cd_factor = 1.12`)
-  - `printed_pla`: thin-walled 3D-printed shell (`shell_material: lw_pla|pla`, `shell_wall_thickness_m >= 0.0004 m`) + printed internal ribs + spar (`roughness_cd_factor = 1.04`)
-- {pod_note}
+{construction_block}- {pod_note}
 
 ## CLI Reference
 

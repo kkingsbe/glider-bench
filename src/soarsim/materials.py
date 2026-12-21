@@ -83,7 +83,6 @@ class ConstructionProfile:
 
     name: str
     roughness_cd_factor: float
-    n_crit: float
     min_rib_thickness_m: float
     description: str
 
@@ -92,21 +91,18 @@ CONSTRUCTION_PROFILES: dict[str, ConstructionProfile] = {
     "balsa_rib": ConstructionProfile(
         name="balsa_rib",
         roughness_cd_factor=1.00,
-        n_crit=5.5,
         min_rib_thickness_m=0.001,
         description="Built-up balsa ribs, LE/TE strips, spar, and tissue/film covering",
     ),
     "foamboard": ConstructionProfile(
         name="foamboard",
         roughness_cd_factor=1.12,
-        n_crit=3.0,
         min_rib_thickness_m=0.005,
         description="5 mm paper-faced foamboard folded/flat/KFm construction with optional spar",
     ),
     "printed_pla": ConstructionProfile(
         name="printed_pla",
         roughness_cd_factor=1.04,
-        n_crit=4.5,
         min_rib_thickness_m=0.0004,
         description="3D-printed thin-walled PLA/LW-PLA shell with internal print ribs and optional spar",
     ),
@@ -115,7 +111,6 @@ CONSTRUCTION_PROFILES: dict[str, ConstructionProfile] = {
     "foam_core": ConstructionProfile(
         name="foam_core",
         roughness_cd_factor=1.12,
-        n_crit=3.0,
         min_rib_thickness_m=0.001,
         description="Hot-wire cut XPS foam core to the station airfoils, optionally sheeted in balsa and covered",
     ),
@@ -123,7 +118,6 @@ CONSTRUCTION_PROFILES: dict[str, ConstructionProfile] = {
     "plate": ConstructionProfile(
         name="plate",
         roughness_cd_factor=1.00,
-        n_crit=5.5,
         min_rib_thickness_m=0.001,
         description="Flat or circular-arc cambered sheet of one material (balsa, xps, foamboard) as the whole surface",
     ),

@@ -4,68 +4,141 @@
     {
       "name": "frontend-dev",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "frontend", "run", "dev"],
-      "env": {"MC_API_URL": "http://127.0.0.1:8771"},
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev"
+      ],
+      "env": {
+        "MC_API_URL": "http://127.0.0.1:8771"
+      },
       "port": 5173
     },
     {
-      "name": "mc-stage4-base",
+      "name": "mc-stage5-base",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs", "--port", "8801"],
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs",
+        "--port",
+        "8801"
+      ],
       "env": {
-        "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\home-s4base",
+        "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\home-s5base",
         "GLIDERBENCH_DEFAULT_BASE_URL": "http://127.0.0.1:8795/v1",
-        "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-home\\src"
+        "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-dialogs\\src"
       },
       "port": 8801
     },
     {
-      "name": "mc-stage4",
+      "name": "mc-stage5",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs", "--port", "8802"],
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs",
+        "--port",
+        "8802"
+      ],
       "env": {
-        "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\home-s4",
+        "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\home-s5",
         "GLIDERBENCH_DEFAULT_BASE_URL": "http://127.0.0.1:8795/v1",
-        "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-dialogs\\src"
+        "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-run\\src"
       },
       "port": 8802
     },
     {
       "name": "replay-viewer",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "http.server", "8765", "--bind", "127.0.0.1"],
+      "runtimeArgs": [
+        "-m",
+        "http.server",
+        "8765",
+        "--bind",
+        "127.0.0.1"
+      ],
       "port": 8765
     },
     {
       "name": "mission-control",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./agent_runs", "--port", "8771"],
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "./agent_runs",
+        "--port",
+        "8771"
+      ],
       "port": 8771
     },
     {
       "name": "mission-control-sandbox",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./.mc_sandbox/agent_runs", "--port", "8772"],
-      "env": {"GLIDERBENCH_HOME": "./.mc_sandbox/home"},
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "./.mc_sandbox/agent_runs",
+        "--port",
+        "8772"
+      ],
+      "env": {
+        "GLIDERBENCH_HOME": "./.mc_sandbox/home"
+      },
       "port": 8772
     },
     {
       "name": "mission-control-integrity",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./.pytest_tmp_claude/mc_runs", "--port", "8791"],
-      "env": {"GLIDERBENCH_HOME": "./.pytest_tmp_claude/mc_home"},
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "./.pytest_tmp_claude/mc_runs",
+        "--port",
+        "8791"
+      ],
+      "env": {
+        "GLIDERBENCH_HOME": "./.pytest_tmp_claude/mc_home"
+      },
       "port": 8791
     },
     {
       "name": "stub-model",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["tests/stub_openai_server.py", "--port", "8773", "--script", "fly", "--delay", "4"],
+      "runtimeArgs": [
+        "tests/stub_openai_server.py",
+        "--port",
+        "8773",
+        "--script",
+        "fly",
+        "--delay",
+        "4"
+      ],
       "port": 8773
     },
     {
       "name": "mission-control-design-loop",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\AppData\\Local\\Temp\\claude\\s\\307582400332\\scratchpad\\instance\\runs", "--port", "8781"],
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "C:\\Users\\Kyle\\AppData\\Local\\Temp\\claude\\s\\307582400332\\scratchpad\\instance\\runs",
+        "--port",
+        "8781"
+      ],
       "env": {
         "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\AppData\\Local\\Temp\\claude\\s\\307582400332\\scratchpad\\instance\\home",
         "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\home-design-loop\\src"
@@ -75,40 +148,93 @@
     {
       "name": "mission-control-modelcfg",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./.pytest_tmp_claude/modelcfg/runs", "--port", "8794"],
-      "env": {"GLIDERBENCH_HOME": "./.pytest_tmp_claude/modelcfg/home"},
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "./.pytest_tmp_claude/modelcfg/runs",
+        "--port",
+        "8794"
+      ],
+      "env": {
+        "GLIDERBENCH_HOME": "./.pytest_tmp_claude/modelcfg/home"
+      },
       "port": 8794
     },
     {
       "name": "mission-control-copydel",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./.pytest_tmp_claude/copydel_mc/runs", "--port", "8797"],
-      "env": {"GLIDERBENCH_HOME": "./.pytest_tmp_claude/copydel_mc/home"},
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "./.pytest_tmp_claude/copydel_mc/runs",
+        "--port",
+        "8797"
+      ],
+      "env": {
+        "GLIDERBENCH_HOME": "./.pytest_tmp_claude/copydel_mc/home"
+      },
       "port": 8797
     },
     {
       "name": "mission-control-cost",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "./.pytest_tmp_claude/cost_mc/runs", "--port", "8798"],
-      "env": {"GLIDERBENCH_HOME": "./.pytest_tmp_claude/cost_mc/home"},
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "./.pytest_tmp_claude/cost_mc/runs",
+        "--port",
+        "8798"
+      ],
+      "env": {
+        "GLIDERBENCH_HOME": "./.pytest_tmp_claude/cost_mc/home"
+      },
       "port": 8798
     },
     {
       "name": "stub-studio",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["tests/stub_openai_server.py", "--port", "8795", "--script", "fly", "--delay", "2", "--studio"],
+      "runtimeArgs": [
+        "tests/stub_openai_server.py",
+        "--port",
+        "8795",
+        "--script",
+        "fly",
+        "--delay",
+        "2",
+        "--studio"
+      ],
       "port": 8795
     },
     {
       "name": "stub-plain",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["tests/stub_openai_server.py", "--port", "8796", "--script", "submit"],
+      "runtimeArgs": [
+        "tests/stub_openai_server.py",
+        "--port",
+        "8796",
+        "--script",
+        "submit"
+      ],
       "port": 8796
     },
     {
       "name": "mc-stage1-before",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs", "--port", "8785"],
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs",
+        "--port",
+        "8785"
+      ],
       "env": {
         "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\home-before",
         "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\home-design-loop\\src"
@@ -118,7 +244,15 @@
     {
       "name": "mc-stage1-after",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs", "--port", "8786"],
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs",
+        "--port",
+        "8786"
+      ],
       "env": {
         "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\home-after",
         "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\src"
@@ -128,14 +262,29 @@
     {
       "name": "mc-stage1-dev",
       "runtimeExecutable": "npm",
-      "runtimeArgs": ["--prefix", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\frontend", "run", "dev"],
-      "env": {"MC_API_URL": "http://127.0.0.1:8786"},
+      "runtimeArgs": [
+        "--prefix",
+        "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\frontend",
+        "run",
+        "dev"
+      ],
+      "env": {
+        "MC_API_URL": "http://127.0.0.1:8786"
+      },
       "port": 5173
     },
     {
       "name": "mc-stage2-demo",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\.pytest_tmp_claude\\compare_demo\\runs", "--port", "8787"],
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\.pytest_tmp_claude\\compare_demo\\runs",
+        "--port",
+        "8787"
+      ],
       "env": {
         "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\.pytest_tmp_claude\\compare_demo\\home",
         "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\src"
@@ -145,7 +294,15 @@
     {
       "name": "mc-stage2-stage1fixture",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs", "--port", "8789"],
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs",
+        "--port",
+        "8789"
+      ],
       "env": {
         "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\home-stage2",
         "GLIDERBENCH_DEFAULT_BASE_URL": "http://127.0.0.1:9/v1",
@@ -156,7 +313,15 @@
     {
       "name": "mc-stage3",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs", "--port", "8792"],
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\runs",
+        "--port",
+        "8792"
+      ],
       "env": {
         "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-shell\\.pytest_tmp_claude\\stage1\\home-stage3",
         "GLIDERBENCH_DEFAULT_BASE_URL": "http://127.0.0.1:9/v1",
@@ -167,7 +332,15 @@
     {
       "name": "mc-stage3-live",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-home\\.pytest_tmp_claude\\live\\runs", "--port", "8799"],
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-home\\.pytest_tmp_claude\\live\\runs",
+        "--port",
+        "8799"
+      ],
       "env": {
         "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-home\\.pytest_tmp_claude\\live\\home",
         "GLIDERBENCH_DEFAULT_BASE_URL": "http://127.0.0.1:8773/v1",
@@ -178,12 +351,58 @@
     {
       "name": "mc-stage2-real",
       "runtimeExecutable": ".venv/Scripts/python.exe",
-      "runtimeArgs": ["-m", "gliderbench.runner", "ui", "--runs-dir", "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\.pytest_tmp_claude\\real_copy\\runs", "--port", "8788"],
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\.pytest_tmp_claude\\real_copy\\runs",
+        "--port",
+        "8788"
+      ],
       "env": {
         "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\.pytest_tmp_claude\\real_copy\\home",
         "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-compare\\src"
       },
       "port": 8788
+    },
+    {
+      "name": "mc-stage5-live",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-run\\.pytest_tmp_claude\\live\\runs",
+        "--port",
+        "8803"
+      ],
+      "env": {
+        "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-run\\.pytest_tmp_claude\\live\\home",
+        "GLIDERBENCH_DEFAULT_BASE_URL": "http://127.0.0.1:8773/v1",
+        "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-run\\src"
+      },
+      "port": 8803
+    },
+    {
+      "name": "mc-stage5-base-live",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-dialogs\\.pytest_tmp_claude\\live\\runs",
+        "--port",
+        "8804"
+      ],
+      "env": {
+        "GLIDERBENCH_HOME": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-dialogs\\.pytest_tmp_claude\\live\\home",
+        "GLIDERBENCH_DEFAULT_BASE_URL": "http://127.0.0.1:8773/v1",
+        "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-dialogs\\src"
+      },
+      "port": 8804
     }
   ]
 }

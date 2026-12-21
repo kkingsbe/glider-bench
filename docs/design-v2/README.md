@@ -15,6 +15,8 @@ At the centreline, the lower spar is 240 mm forward of the upper spar. The
 two spars converge in plan view at each tip, where a short vertical panel
 joins them. A central mast connects the upper spar to the keel.
 
+The numbers in the physics that have no source are listed in [assumptions.md](assumptions.md).
+
 The important design choice is to **locate the spar first**. A beam, an
 airfoil section and a joint can refer to the same location. Moving that
 point changes every part that uses it. The names carry no aerodynamic
@@ -111,7 +113,7 @@ Every beam section is a stack of layers, each with its own material:
 | Construction | Layers beside the spar |
 | --- | --- |
 | `balsa_rib` | `le_strip` and `te_strip`, centred on the leading and trailing edges. With `dbox_sheet_thickness_m`, also `dbox`, a closed single cell. Ribs and film carry no spanwise load. |
-| `foamboard` | `sheet`, one 5 mm layer (7.5 mm for two) across the mean chord. An open section. |
+| `foamboard` | `sheet`, 5 mm per layer (10 mm for two, laminated full sheets) across the mean chord. An open section. |
 | `printed_pla` | `shell`, a closed thin-walled airfoil shell. |
 | `plate` | `sheet`, one layer of the plate's own material and thickness across the mean chord. An open section. |
 | `foam_core` | `core`, the solid foam section from the airfoil outline, and with `core_sheeting_thickness_m` also `sheeting`, a closed balsa shell around it. |
@@ -136,7 +138,8 @@ A surface is built by one of five methods: `balsa_rib`, `foamboard`, `printed_pl
 required and is the default method. Everything that depends on how a surface is made follows its own
 method: its mass and layers, its construction checks, the `covering` and `balsa_grade` rules (only a
 `balsa_rib` or `foam_core` surface takes them, except that a `plate` takes neither) and the roughness factor on its
-profile drag, which is applied strip by strip. One glider can therefore mix methods, for example a
+profile drag, which is applied strip by strip. All airfoil sections use one transition setting (`n_crit` 5.5 in the polar model), so a build
+method's surface finish is represented only by its roughness factor. One glider can therefore mix methods, for example a
 foamboard wing and a balsa_rib tail on a carbon boom. When a run restricts the construction class,
 every surface's method must equal that class, and the error names the surface that does not.
 
@@ -274,7 +277,7 @@ names that have no row, with the reason.
 - Count beam mass and stiffness once, even when a surface uses that beam.
   A balsa surface adds ribs, leading and trailing strips and covering.
   Retain the existing strip defaults, spar clearance, rib, envelope and
-  launch checks. The model also supports foamboard and printed PLA.
+  launch checks. The model also supports the other four build methods (see Build methods).
 
 ## What the simulation measures
 
@@ -287,18 +290,26 @@ six rigid-motion constraints give the free frame a unique displacement.
 The reference member never acts as a support.
 
 Each incident end at a joint gets a modelled pad. Its gauge is the larger
-stock dimension, or for a spar-less beam twice the section thickness. It adds 10% of the mass of one gauge length of section and
-spring compliance equivalent to half a gauge length in each axial, shear,
-bending and torsional mode. Its failure load is 80% of the incident stock
-capacity under the same combination of loads. The material model uses
-G = E / 2.6 and polar area moment as the torsion approximation.
-[Analytical tests](../../tests/test_design_v2.py) check the compliance against
-beam solutions and check load redistribution after a break.
+stock dimension, or for a spar-less beam twice the section thickness. The three
+numbers below are **rules of the benchmark**, not measurements. They have no
+experimental adhesive calibration, and they are set in
+[`frame.py`](../../src/soarsim/frame.py) under the names shown.
 
-These pad ratios are **provisional benchmark assumptions**. They have no
-experimental adhesive calibration. Treat v2 scores as simulation results.
-Real joint strength, local buckling and flexible aerodynamic feedback need
-physical validation before drawing conclusions about a built glider.
+| Constant | Value | Rule |
+| --- | --- | --- |
+| `PAD_MASS_FACTOR` | 0.10 | A pad adds 10% of the mass of one gauge length of the incident section. |
+| `PAD_COMPLIANCE_FACTOR` | 0.50 | A pad adds spring compliance equal to half a gauge length of the incident section, in each axial, shear, bending and torsional mode. |
+| `PAD_STRENGTH_FACTOR` | 0.80 | A bond fails at 80% of the incident section's capacity under the same combination of loads. |
+
+[A test](../../tests/test_stage5_docs.py) compares this table with the constants.
+The material model uses G = E / 2.6 and polar area moment as the torsion
+approximation. [Analytical tests](../../tests/test_design_v2.py) check the compliance
+against beam solutions and check load redistribution after a break. Treat v2 scores as
+simulation results. Real joint strength, local buckling and flexible aerodynamic
+feedback need physical validation before drawing conclusions about a built glider.
+
+[assumptions.md](assumptions.md) lists every number and modelling choice in the v2
+physics that is not read from a cited source, with where it lives in the code.
 
 The most overloaded segment or bond fails first. A failed bond frees all
 incident ends. The simulation recomputes reachability, mass, CG, inertia

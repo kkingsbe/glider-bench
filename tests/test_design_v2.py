@@ -504,3 +504,29 @@ def test_seam_and_bond_join_a_sparless_surface_to_members_and_breaking_it_detach
     data["sections"]["mismatch"] = {**data["sections"]["corner"], "incidence_deg": 1}
     data["surfaces"]["right_panel"]["stations"]["upper_right"] = "mismatch"
     assert "chord endpoints" in str(validate_design(GliderDesignV2.model_validate(data)).errors)
+
+def test_two_foamboard_layers_are_a_full_double_laminate():
+    """Two layers are two full 5 mm sheets: twice the sheet mass and thickness, so eight times the
+    sheet's flap stiffness. Every section must be thick enough to hold the laminate."""
+    def wing(layers, surface="main_wing"):
+        raw = yaml.safe_load(starter_for(2, "foamboard"))
+        raw["surfaces"][surface]["structure"]["foam_layers"] = layers
+        d = design_from_yaml(yaml.safe_dump(raw))
+        return d, validate_design(d)
+
+    (d, one), (_, two) = wing(1), wing(2)
+    assert one.valid and two.valid, two.errors
+    key = "segment:wing:0"
+    a = next(l for l in one.structural_model.frame.beams[key].layers if l.name == "sheet")
+    b = next(l for l in two.structural_model.frame.beams[key].layers if l.name == "sheet")
+    assert b.area == pytest.approx(2 * a.area)
+    assert b.i_flap == pytest.approx(8 * a.i_flap)
+    assert b.c_flap == pytest.approx(2 * a.c_flap)
+    # One more 5 mm layer of 115 kg/m3 board over the wing: two panels, tip chord 0.11 m, root 0.14 m.
+    half_span = float(np.linalg.norm(np.array(d.points_m["main_right"]) - np.array(d.points_m["center"])))
+    sheet_kg = 115 * 0.005 * 2 * half_span * (0.11 + 0.14) / 2
+    assert two.mass_kg - one.mass_kg == pytest.approx(sheet_kg, rel=5e-3)
+    # The tailplane's NACA 0009 is 7.2 mm at the root, too thin for 10 mm of board.
+    _, thin = wing(2, "h_stab")
+    assert not thin.valid
+    assert any("thinner than the 10.0 mm of 2 foamboard layers" in e for e in thin.errors)

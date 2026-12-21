@@ -186,15 +186,17 @@ _V2_RULES = f"""\
   airfoil at `spar_x_frac` with {mat.SKIN_CLEARANCE_M:g} m clearance per side.
 - `balsa_rib` uses ribs >= {mat.MIN_RIB_THICKNESS_M:g} m thick, spacing {mat.MIN_RIB_SPACING_M:g}–{mat.MAX_RIB_SPACING_M:g} m and
   leading and trailing edge strips with every dimension >= {mat.MIN_LE_TE_DIM_M:g} m.
-- `foamboard` uses `foam_layers` instead of ribs. Each section must accommodate
-  a {mat.FOAMBOARD_SHEET_THICKNESS_M:g} m sheet at maximum thickness (0.0001 m tolerance).
+- `foamboard` uses `foam_layers` instead of ribs. Two layers are two full sheets laminated: twice
+  the mass and twice the thickness. Each section must accommodate {mat.FOAMBOARD_SHEET_THICKNESS_M:g} m
+  per layer at maximum thickness (0.0001 m tolerance).
 - `printed_pla` uses shell walls {mat.MIN_PRINT_WALL_M:g}–{mat.MAX_PRINT_WALL_M:g} m thick, ribs at least
   {mat.CONSTRUCTION_PROFILES["printed_pla"].min_rib_thickness_m:g} m thick and spacing >= {mat.MIN_RIB_SPACING_M:g} m.
 - Each surface is built by one method: `balsa_rib`, `foamboard`, `printed_pla`, `plate` or `foam_core`. Set it
   with `structure.method`. When omitted the surface uses the design's `construction`, which stays
   required and is the default. The method decides the surface's mass and layers, its construction
   checks above, whether `covering` and `balsa_grade` apply (`balsa_rib` and `foam_core` only) and its profile-drag
-  roughness factor. One glider may mix methods, for example a `foamboard` wing and a `balsa_rib`
+  roughness factor, the only way surface finish enters the aerodynamics (every airfoil section uses one
+  transition setting). One glider may mix methods, for example a `foamboard` wing and a `balsa_rib`
   tail on a carbon boom. When the run restricts the construction class, every surface's method must
   equal that class.
 - A `plate` surface is a flat or circular-arc cambered sheet of one material and constant thickness,
@@ -213,7 +215,7 @@ _V2_RULES = f"""\
   because a thin curved sheet flattens under load. Local buckling is not modelled. Plate lift and
   drag come from Balla and Vad (2022) for alpha 0 to 8 degrees, camber 0 to 8 %, Re 4e4 to 1.4e5 and
   3 % thickness. Outside that the thickness drag factor, the pitching moment, the behaviour below zero
-  angle and the post-stall behaviour are assumptions. See `docs/design-v2/plate-polar.md`.
+  angle and the post-stall behaviour are assumptions.
 - A `foam_core` surface is a foam block hot-wire cut to the station airfoils (ordinary airfoils, so
   the usual polar). `core_material` is required and only `xps` is accepted, because the other foams
   have no sourced properties. `core_sheeting_thickness_m` ({CORE_SHEETING_THICKNESS_RANGE_M[0]:g} to
@@ -251,7 +253,7 @@ def _v2_materials_text() -> str:
         "", "", "## Materials and coverings", "",
         "`stock.material` and `bodies.material` take any name in the first table. `shell_material`",
         "takes only `pla` or `lw_pla`. Each value is a fixed nominal value, and the failure stress is",
-        "the strength named in its basis. The full sources are in `docs/design-v2/materials.md`.", "",
+        "the strength named in its basis.", "",
         mat.stock_table_markdown(), "",
         "A `balsa_rib` surface is covered on both sides, and a `foam_core` surface may be. `structure.covering` names the covering, and",
         "when omitted it is `film_light`. `structure.balsa_grade` (`balsa_light`, `balsa` or",
