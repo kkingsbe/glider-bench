@@ -6,12 +6,14 @@ interface Props {
   options: Plot.PlotOptions | null;
   /** Accessible name; omit for a decorative plot (aria-hidden). */
   label?: string | undefined;
+  /** Leave the svg without role or hidden state, so its text stays in the accessibility tree of whatever groups it. */
+  plain?: boolean | undefined;
   className?: string | undefined;
   style?: CSSProperties | undefined;
 }
 
 /** Draws an Observable Plot into a block that takes the plot's own size. */
-export const PlotSvg = memo(function PlotSvg({ options, label, className, style }: Props) {
+export const PlotSvg = memo(function PlotSvg({ options, label, plain, className, style }: Props) {
   const host = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const el = host.current;
@@ -22,7 +24,9 @@ export const PlotSvg = memo(function PlotSvg({ options, label, className, style 
     }
     const svg = Plot.plot(options);
     if (!(svg instanceof SVGSVGElement)) return;
-    if (label) {
+    if (plain) {
+      svg.removeAttribute("role");
+    } else if (label) {
       svg.setAttribute("role", "img");
       svg.setAttribute("aria-label", label);
     } else {
@@ -30,6 +34,6 @@ export const PlotSvg = memo(function PlotSvg({ options, label, className, style 
       svg.setAttribute("focusable", "false");
     }
     el.replaceChildren(svg);
-  }, [options, label]);
+  }, [options, label, plain]);
   return <div ref={host} className={className} style={style} />;
 });

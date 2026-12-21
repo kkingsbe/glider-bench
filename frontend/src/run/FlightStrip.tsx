@@ -1,7 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { breakMarkSVG, windMarkSVG } from "../legacy/charts.js";
+import { BreakMark, WindMark } from "./charts/marks";
 import { cx, sr } from "./classes";
-import { Raw } from "./common";
 import { edges, isDense, makeCueNeed, placeChip, type CueNeed, type StripMetrics } from "./strip";
 import { flightsSignature } from "./useRunData";
 import type { Flight } from "./types";
@@ -224,7 +223,7 @@ export function FlightStrip({ flights, selected, onSelect }: Props) {
           <>
             <span className={sr}>, </span>
             <span className={s.fsBrk}>
-              <Raw html={breakMarkSVG(10)} />
+              <BreakMark />
               <span>
                 <span className="num">{nb}</span> break{nb === 1 ? "" : "s"}
               </span>
@@ -264,13 +263,13 @@ export function FlightStrip({ flights, selected, onSelect }: Props) {
                   title={`Test flight ${f.index}, ${wordsOf(f.wind)}, landed ${f.x_land_m.toFixed(2)} m${brk ? `, break${f.break_component ? " at " + f.break_component : ""}` : ""}. Replay it.`}
                   onClick={() => onSelect(f.index)}
                 >
-                  <Raw html={windMarkSVG(f.wind, 10)} />
+                  <WindMark wind={f.wind} />
                   <span className="num">{f.index}</span>
                   <span className={cx("dim", dense && sr)}>{wordsOf(f.wind)}</span>
                   <b className="num">{f.x_land_m.toFixed(1)}</b>
                   {brk && (
                     <>
-                      <Raw html={breakMarkSVG(10)} />
+                      <BreakMark />
                       <span className={sr}>break</span>
                     </>
                   )}

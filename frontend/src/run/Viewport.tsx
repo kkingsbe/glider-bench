@@ -1,7 +1,7 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import type { Api } from "../legacy/api.js";
 import type { CameraName } from "../legacy/plate3d.js";
-import { useBox } from "../home/hooks";
+import { useBox } from "../lib/useBox";
 import { cx } from "./classes";
 import { Tablist, type TabItem } from "./common";
 import { FlightStrip } from "./FlightStrip";

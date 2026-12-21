@@ -1,13 +1,9 @@
-import { useEffect, useRef } from "react";
-import {
-  createProgression,
-  createTelemetry,
-  type Progression,
-  type Telemetry,
-} from "../legacy/charts.js";
+import { useEffect } from "react";
+import { Progression } from "./charts/Progression";
+import { Telemetry } from "./charts/Telemetry";
 import { cx } from "./classes";
 import { CopyButton, Tablist } from "./common";
-import { usePlateFrame, usePlateSnap, type PlateStore } from "./plateStore";
+import { usePlateSnap, type PlateStore } from "./plateStore";
 import { Scorecard } from "./Scorecard";
 import { DOCK_TABS, type DockTab } from "./scorecardLogic";
 import type { RunData } from "./useRunData";
@@ -21,7 +17,7 @@ interface Props {
   onSelectFlight: (index: number) => void;
 }
 
-/** Landing distance of every test flight, drawn by the legacy chart code (rebuilt in Observable Plot in pass B). */
+/** Landing distance of every test flight (Observable Plot; see charts/Progression). */
 function ProgressionPanel({
   data,
   active,
@@ -33,39 +29,9 @@ function ProgressionPanel({
   selected: number | null;
   onSelect: (i: number) => void;
 }) {
-  const host = useRef<HTMLDivElement>(null);
-  const chart = useRef<Progression | null>(null);
-  const pick = useRef(onSelect);
-  useEffect(() => {
-    pick.current = onSelect;
-  });
-  useEffect(() => {
-    if (!host.current) return;
-    const c = createProgression(host.current, { onSelect: (i) => pick.current(i) });
-    chart.current = c;
-    return () => {
-      c.dispose();
-      chart.current = null;
-    };
-  }, []);
   const reference = data.paths && data.paths.reference ? data.paths.reference : null;
   const score =
     data.scorecard && data.scorecard.valid ? (data.scorecard.primary_score_m ?? null) : null;
-  const refScore = reference ? (reference.primary_score_m ?? null) : null;
-  const refName = reference ? (reference.name ?? "") : "";
-  useEffect(() => {
-    chart.current?.update({
-      flights: data.flights,
-      score,
-      reference: refScore,
-      referenceName: refName,
-      selected,
-      budget: data.meta.flight_budget,
-    });
-  }, [data.flights, score, refScore, refName, selected, data.meta.flight_budget]);
-  useEffect(() => {
-    if (active) chart.current?.resize();
-  }, [active]);
   return (
     <div
       className={cx(s.panel, s.panelProgression)}
@@ -73,36 +39,23 @@ function ProgressionPanel({
       role="tabpanel"
       aria-labelledby="rd-tab-d-progression"
       hidden={!active}
-      ref={host}
-    />
+    >
+      <Progression
+        flights={data.flights}
+        score={score}
+        reference={reference ? (reference.primary_score_m ?? null) : null}
+        referenceName={reference ? (reference.name ?? "") : ""}
+        selected={selected}
+        budget={data.meta.flight_budget}
+        onSelect={onSelect}
+      />
+    </div>
   );
 }
 
-/** The four telemetry plots, synced to the replay's frame; drawn by the legacy chart code. */
+/** The four telemetry plots, synced to the replay's frame (Observable Plot with a light cursor overlay; see charts/Telemetry). */
 function TelemetryPanel({ store, active }: { store: PlateStore; active: boolean }) {
-  const host = useRef<HTMLDivElement>(null);
-  const chart = useRef<Telemetry | null>(null);
   const st = usePlateSnap(store);
-  const frame = usePlateFrame(store);
-  useEffect(() => {
-    if (!host.current) return;
-    const c = createTelemetry(host.current, { onSeek: (i) => store.plate?.seek(i) });
-    chart.current = c;
-    return () => {
-      c.dispose();
-      chart.current = null;
-    };
-  }, [store]);
-  const frames = st.replay ? st.replay.frames : null;
-  useEffect(() => {
-    if (frames) chart.current?.setFrames(frames);
-  }, [frames]);
-  useEffect(() => {
-    chart.current?.setCursor(frame);
-  }, [frame, frames]);
-  useEffect(() => {
-    if (active) chart.current?.resize();
-  }, [active]);
   return (
     <div
       className={cx(s.panel, s.panelTelemetry)}
@@ -111,8 +64,14 @@ function TelemetryPanel({ store, active }: { store: PlateStore; active: boolean 
       aria-labelledby="rd-tab-d-telemetry"
       tabIndex={0}
       hidden={!active}
-      ref={host}
-    />
+    >
+      <Telemetry
+        frames={st.replay ? st.replay.frames : null}
+        store={store}
+        active={active}
+        onSeek={(i) => store.plate?.seek(i)}
+      />
+    </div>
   );
 }
 

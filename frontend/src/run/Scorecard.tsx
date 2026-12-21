@@ -1,16 +1,16 @@
 import { useRef } from "react";
-import { useBox } from "../home/hooks";
-import { landingRuleSVG, breakMarkSVG } from "../legacy/charts.js";
+import { useBox } from "../lib/useBox";
 import { fmtMetres, fmtPercent } from "../legacy/format.js";
+import { BreakMark } from "./charts/marks";
+import { LandingRule } from "./charts/LandingRule";
 import { cx } from "./classes";
-import { Raw } from "./common";
 import { LinkIcon } from "./icons";
 import { breakName, noScoreWords, replayLink, ruleHeight } from "./scorecardLogic";
 import type { EvalReplay, Reference, Scorecard as ScorecardData } from "./types";
 import s from "./Scorecard.module.css";
 
-/** The 20 held-out landings on one metre rule; drawn by the legacy chart code, at the width the box has. */
-function LandingRule({
+/** The 20 held-out landings on one metre rule, at the width the box has. */
+function RuleBox({
   sc,
   reference,
   panelWidth,
@@ -21,16 +21,19 @@ function LandingRule({
 }) {
   const host = useRef<HTMLDivElement>(null);
   const box = useBox(host);
-  const html =
-    box.w > 0 && sc.seed_results
-      ? landingRuleSVG(sc.seed_results, {
-          score: sc.valid ? (sc.primary_score_m ?? null) : null,
-          reference: reference ? (reference.primary_score_m ?? null) : null,
-          width: Math.max(200, box.w),
-          ...ruleHeight(panelWidth),
-        })
-      : "";
-  return <div className={s.lr} ref={host} dangerouslySetInnerHTML={{ __html: html }} />;
+  return (
+    <div className={s.lr} ref={host}>
+      {box.w > 0 && sc.seed_results && (
+        <LandingRule
+          seeds={sc.seed_results}
+          score={sc.valid ? (sc.primary_score_m ?? null) : null}
+          reference={reference ? (reference.primary_score_m ?? null) : null}
+          width={Math.max(200, box.w)}
+          {...ruleHeight(panelWidth)}
+        />
+      )}
+    </div>
+  );
 }
 
 interface Props {
@@ -119,7 +122,7 @@ function ScorecardBody({
             </b>
           </div>
         </div>
-        <LandingRule sc={sc} reference={reference} panelWidth={panel.w} />
+        <RuleBox sc={sc} reference={reference} panelWidth={panel.w} />
         <div className={s.scLinks}>
           <small>{caption}</small>
           <div role="group" aria-label={caption}>
@@ -184,7 +187,7 @@ function ScorecardBody({
                 <td>
                   {r.structural_failure && (
                     <>
-                      <Raw html={breakMarkSVG(10)} />
+                      <BreakMark />
                       <span className="brk">{` break${r.break_component ? ", " + breakName(String(r.break_component)) : ""}`}</span>
                     </>
                   )}

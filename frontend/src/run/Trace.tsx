@@ -10,10 +10,9 @@ import {
   type MouseEvent,
   type ReactNode,
 } from "react";
-import { breakMarkSVG, windMarkSVG } from "../legacy/charts.js";
+import { BreakMark, WindMark } from "./charts/marks";
 import { LIVE_STATUSES } from "../legacy/status.js";
 import { cx, sr } from "./classes";
-import { Raw } from "./common";
 import { ChevronIcon, FailIcon, PassIcon } from "./icons";
 import {
   liveTurnActive,
@@ -140,10 +139,10 @@ function ReplayButton({
       onKeyUp={stop}
     >
       <span className={s.rpL} data-t={`Replay #${f.index}`}>{`Replay #${f.index}`}</span>
-      <Raw html={windMarkSVG(f.wind, 10)} />
+      <WindMark wind={f.wind} />
       {brk && (
         <>
-          <Raw html={breakMarkSVG(10)} />
+          <BreakMark />
           <span className={s.rpB}>break</span>
         </>
       )}

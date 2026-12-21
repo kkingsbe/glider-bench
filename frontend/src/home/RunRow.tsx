@@ -13,7 +13,7 @@ import { COL, COLUMNS } from "./columns";
 import { elapsedFor } from "./elapsed";
 import { useTick } from "./hooks";
 import type { CacheEntry } from "./paths";
-import { PlotSvg } from "./PlotSvg";
+import { PlotSvg } from "../lib/PlotSvg";
 import { emptyPlot, rowLabel, rowPlot } from "./signature";
 import { plotStyles, rowPlotClass } from "./styles";
 import type { Run } from "./types";
