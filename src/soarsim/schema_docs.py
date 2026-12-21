@@ -11,6 +11,7 @@ from functools import cache
 from typing import Any
 
 from . import materials as mat
+from .classes import CLASS_RULES
 from .schema import (
     CORE_SHEETING_THICKNESS_RANGE_M, DBOX_SHEET_THICKNESS_RANGE_M, DEFAULT_DESIGN_VERSION,
     FOAMBOARD_PLATE_THICKNESS_M, PLATE_CAMBER_MAX, PLATE_RATIO_RANGE, PLATE_THICKNESS_RANGE_M,
@@ -93,6 +94,7 @@ point, the pitch static margin and the yaw stability derivative.
 """
 
 
+_OTHER_SPANS = [r.max_span_m for name, r in CLASS_RULES.items() if name != "open"]
 _V2_ORDER = ("GliderDesignV2", "StockSpec", "MemberSpec", "StationSpec", "GraphAirfoil", "PlateAirfoil",
              "JointSpec", "SurfaceSpec", "PanelStructure", "BodySpec", "PointMassSpec", "GraphLaunch")
 
@@ -197,8 +199,8 @@ _V2_RULES = f"""\
   checks above, whether `covering` and `balsa_grade` apply (`balsa_rib` and `foam_core` only) and its profile-drag
   roughness factor, the only way surface finish enters the aerodynamics (every airfoil section uses one
   transition setting). One glider may mix methods, for example a `foamboard` wing and a `balsa_rib`
-  tail on a carbon boom. When the run restricts the construction class, every surface's method must
-  equal that class.
+  tail on a carbon boom. The run's class limits the methods a glider may use, and may forbid
+  mixing: its rules are in `README.md` and the task prompt.
 - A `plate` surface is a flat or circular-arc cambered sheet of one material and constant thickness,
   as the whole surface. It needs `plate_material` (`balsa_light`, `balsa`, `balsa_hard`, `basswood`,
   `xps` or `foamboard`) and `plate_thickness_m` ({PLATE_THICKNESS_RANGE_M[0]:g} to
@@ -235,7 +237,9 @@ _V2_RULES = f"""\
   spar line, plus a shear web of the same thickness at the spar, as tall as the section there. It is
   one closed cell (`dbox` layer) that adds bending and torsional stiffness and is strength checked.
   The covering still wraps the whole surface. Local buckling of the sheeting is not modelled.
-- Length <= {mat.MAX_LENGTH_M:g} m. Span and height each <= {mat.MAX_SPAN_M:g} m. For the static 1g check
+- Length, span and height are each limited by the run's class, {min(_OTHER_SPANS):g} m to {max(_OTHER_SPANS):g} m for the four
+  classes other than Open and {CLASS_RULES["open"].max_span_m:g} m for Open. The class rules in `README.md` and the task
+  prompt give the exact limits, and `soarsim validate` reports a size error naming the class. For the static 1g check
   the node nearest the CG is held fixed. At distances >= 0.15 m vertical
   deflection must be <= 50% of that distance.
 - Launch speed must be <= `sqrt(2 * {mat.THROW_ENERGY_J:g} / ({mat.ARM_EFFECTIVE_MASS_KG:g} + mass_kg))` using total glider mass.

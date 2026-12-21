@@ -1,0 +1,63 @@
+# Kept design 1 of the chuck class search (dev-profile mean 49.68 m, distance to the best 0.00). Written by gliderbench redteam-v2.
+schema_version: 2
+frame: station
+name: redteam_v2_chuck_01
+construction: balsa_rib
+reference_member: fuselage
+points_m:
+  nose: [0.0, 0.0, 0.0]
+  trim: [0.00625, 0.0, 0.0]
+  center: [0.01249, 0.0, 0.0]
+  rear: [0.28228, 0.0, 0.0]
+  wing_left: [0.01249, -0.14957, 0.00262]
+  wing_right: [0.01249, 0.14957, 0.00262]
+  tail_left: [0.28228, -0.044, 0.0]
+  tail_right: [0.28228, 0.044, 0.0]
+  fin_top: [0.28228, 0.0, 0.04003]
+stock:
+  fuselage: {shape: solid_circle, material: balsa, width_m: 0.00745}
+sections:
+  wing_root:
+    chord_m: 0.03505
+    spar_x_frac: 0.3
+    incidence_deg: 2.089
+    airfoil: &id001 {name: plate}
+  wing_tip:
+    chord_m: 0.0244
+    spar_x_frac: 0.3
+    incidence_deg: -0.604
+    airfoil: *id001
+  tail:
+    chord_m: 0.0182
+    spar_x_frac: 0.3
+    incidence_deg: 0.668
+    airfoil: *id001
+  fin:
+    chord_m: 0.01454
+    spar_x_frac: 0.3
+    incidence_deg: 0.0
+    airfoil: *id001
+members:
+  fuselage:
+    stock: fuselage
+    path: [nose, trim, center, rear]
+joints:
+  center: {kind: bonded}
+  rear: {kind: bonded}
+surfaces:
+  main_wing:
+    path: [wing_left, center, wing_right]
+    stations: {wing_left: wing_tip, center: wing_root, wing_right: wing_tip}
+    structure: {method: plate, plate_material: balsa_hard, plate_thickness_m: 0.00138, plate_camber_frac: 0.02019}
+  h_stab:
+    path: [tail_left, rear, tail_right]
+    stations: {tail_left: tail, rear: tail, tail_right: tail}
+    structure: {method: plate, plate_material: balsa_hard, plate_thickness_m: 0.00116, plate_camber_frac: 0.0}
+  v_fin:
+    path: [rear, fin_top]
+    stations: {rear: fin, fin_top: fin}
+    structure: {method: plate, plate_material: balsa_hard, plate_thickness_m: 0.00103, plate_camber_frac: 0.0}
+launch: {elevation_deg: -7.613, speed_mps: 18.1273}
+masses:
+  nose_weight: {at: nose, mass_kg: 0.009524, material: lead}
+  trim_weight: {at: trim, mass_kg: 0.009524, material: lead}

@@ -14,6 +14,7 @@ from gliderbench.config import CONSTRUCTION_CLASSES, PYTHON_SANDBOXES, ConfigErr
 from gliderbench.dashboard import generate_leaderboard_dashboard
 from gliderbench.mission_control import serve_mission_control
 from gliderbench.redteam import calibrate_canonical_baselines, run_redteam_optimization
+from gliderbench.redteam_v2 import DEFAULT_OUT as REDTEAM_V2_OUT, run_calibration, run_class, seeds_from_report
 from gliderbench.scoring import (
     EvalScorecard,
     evaluate_design,
@@ -31,6 +32,7 @@ from gliderbench.seeds import (
 )
 from gliderbench.sweep import run_model_sweep
 from gliderbench.workspace import ModeType, provision_workspace
+from soarsim.classes import LEGACY_CLASSES, V2_CLASSES
 from soarsim.ghost_race import generate_ghost_race_html
 from soarsim.schema import load_design
 from soarsim.viewer import generate_replay_html
@@ -49,6 +51,13 @@ def _checked_config(**kwargs):
         return resolve_run_config(**kwargs)
     except ConfigError as exc:
         raise typer.BadParameter(str(exc)) from None
+
+
+def _checked_eval_config(*, construction_class: str, **kwargs):
+    """`eval` and `compare` read the design format from each design file, so the class is not paired
+    with a version here: `validate_design` does that, and says so in the scorecard."""
+    version = 1 if construction_class in LEGACY_CLASSES else 2
+    return _checked_config(construction_class=construction_class, design_version=version, **kwargs)
 
 
 def _eval_seeds_or_exit(track: str, split: str) -> None:
@@ -133,12 +142,12 @@ def eval_cmd(
     out: Path = typer.Option(Path("eval_out"), "--out", "-o", help="Output directory for scorecards & replays."),
     track: str = typer.Option("standard", "--track", help="Environmental track: standard, thermal, or storm."),
     split: str = typer.Option("val", "--split", help="Seed split for standard track: val (20) or test (30)."),
-    construction_class: str = typer.Option("open", "--class", help="Construction class: open, balsa_rib, foamboard, or printed_pla."),
+    construction_class: str = typer.Option("open", "--class", help="Construction class. Design v2: open, chuck, built_up, foamie, or printed. Design v1: open, balsa_rib, foamboard, or printed_pla."),
     no_replays: bool = typer.Option(False, "--no-replays", help="Skip 3D HTML replay generation."),
     vs_starter: bool = typer.Option(True, "--vs-starter/--no-vs-starter", help="Report the paired improvement over the starter design on the same seeds."),
 ) -> None:
     """Evaluate a glider design across held-out wind seeds."""
-    cfg = _checked_config(track=track, split=split, construction_class=construction_class)
+    cfg = _checked_eval_config(track=track, split=split, construction_class=construction_class)
     _eval_seeds_or_exit(cfg.track, cfg.split)
     resolved = _resolve_design_path(design_path)
     out.mkdir(parents=True, exist_ok=True)
@@ -251,7 +260,7 @@ def compare_cmd(
     out: Path = typer.Option(Path("compare_out"), "--out", "-o", help="Output directory for leaderboard report."),
     track: str = typer.Option("standard", "--track", help="Environmental track: standard, thermal, or storm."),
     split: str = typer.Option("val", "--split", help="Seed split for standard track: val (20) or test (30)."),
-    construction_class: str = typer.Option("open", "--class", help="Construction class: open, balsa_rib, foamboard, or printed_pla."),
+    construction_class: str = typer.Option("open", "--class", help="Construction class. Design v2: open, chuck, built_up, foamie, or printed. Design v1: open, balsa_rib, foamboard, or printed_pla."),
 ) -> None:
     """Evaluate and compare multiple glider designs on the same held-out wind seeds.
 
@@ -260,7 +269,7 @@ def compare_cmd(
     """
     from gliderbench.stats import attach_starter_comparison, paired_comparison
 
-    cfg = _checked_config(track=track, split=split, construction_class=construction_class)
+    cfg = _checked_eval_config(track=track, split=split, construction_class=construction_class)
     _eval_seeds_or_exit(cfg.track, cfg.split)
     out.mkdir(parents=True, exist_ok=True)
     cards: list[EvalScorecard] = []
@@ -340,7 +349,7 @@ def run_agent_cmd(
     track: str = typer.Option("standard", "--track", help="Environmental track: standard, thermal, or storm."),
     split: str = typer.Option("val", "--split", help="Seed split for standard track: val (20) or test (30)."),
     noisy_sensors: bool = typer.Option(False, "--noisy-sensors", help="Enable noisy IMU/baro/GPS/pitot logger hard mode."),
-    construction_class: str = typer.Option("open", "--class", help="Construction class: open, balsa_rib, foamboard, or printed_pla."),
+    construction_class: str = typer.Option("open", "--class", help="Construction class. Design v2: open, chuck, built_up, foamie, or printed. Design v1: open, balsa_rib, foamboard, or printed_pla."),
     starting_design: str = typer.Option(
         "starter", "--starting-design", help="Starting workspace: starter (default) or blank (no design.yaml)."
     ),
@@ -505,6 +514,49 @@ def redteam_cmd(
         typer.echo("Running 20-seed canonical baseline calibration...")
         calibrate_canonical_baselines(ceiling_path=out_design, out_dir=out_dir)
         typer.echo(f"Calibration report written to {out_dir / 'calibration_report.md'}")
+
+
+@app.command("redteam-v2")
+def redteam_v2_cmd(
+    construction_class: str = typer.Option(..., "--class", "-c", help=f"Class to search: {', '.join(V2_CLASSES)}."),
+    maxiter: int = typer.Option(20, "--maxiter", help="Differential evolution generations after the initial population."),
+    popsize: int = typer.Option(4, "--popsize", help="Population size as a multiple of the number of variables."),
+    workers: int = typer.Option(8, "--workers", help="Worker processes (at most 14)."),
+    seed: int = typer.Option(0, "--seed", help="Optimizer RNG seed."),
+    out: Optional[Path] = typer.Option(None, "--out", "-o", help="Output directory (default calibration_out/v2/<class>)."),
+    max_minutes: float = typer.Option(0.0, "--max-minutes", help="Stop after the generation in which this wall time is used up (0: no limit)."),
+    keep: int = typer.Option(5, "--keep", help="How many designs to keep: the best, then the best that differ clearly from it."),
+    min_distance: float = typer.Option(0.3, "--min-distance", help="Least distance between kept designs (0 to 1, RMS over the variables)."),
+    seed_from: list[Path] = typer.Option([], "--seed-from", help="report.json of an earlier search of this class; its kept designs join the initial population. Repeatable."),
+) -> None:
+    """Search one v2 class for its best designs and audit them for exploits (dev profiles, then 20 validation seeds)."""
+    if construction_class not in V2_CLASSES:
+        raise typer.BadParameter(f"Unknown class {construction_class!r}; the classes are {', '.join(V2_CLASSES)}", param_hint="--class")
+    if not 1 <= workers <= 14:
+        raise typer.BadParameter("Use between 1 and 14 workers", param_hint="--workers")
+    extra = [vec for path in seed_from for vec in seeds_from_report(construction_class, path)]
+    report = run_class(construction_class, out=out, workers=workers, maxiter=maxiter, popsize=popsize, seed=seed,
+                       max_minutes=max_minutes, keep=keep, min_distance=min_distance, extra_seeds=extra)
+    for e in report["kept"]:
+        typer.echo(f"#{e['rank']} 20-seed score {e.get('score_20_m', 0.0):.2f} m (dev {e['dev_score_m']:.2f} m), {len(e['flags'])} flags: {e['design']}")
+        for fl in e["flags"]:
+            typer.echo(f"  [!] {fl}")
+
+
+@app.command("calibrate-v2")
+def calibrate_v2_cmd(
+    classes: Optional[list[str]] = typer.Option(None, "--class", "-c", help="Class to score (repeat for several; default all)."),
+    out: Path = typer.Option(REDTEAM_V2_OUT, "--out", "-o", help="Directory holding the per-class search output; the report goes here."),
+    workers: int = typer.Option(1, "--workers", help="Designs scored in parallel (at most 14)."),
+) -> None:
+    """Score each class's starter, reference and optimizer-kept designs on the 20 validation seeds, one table per class."""
+    chosen = list(classes) if classes else list(V2_CLASSES)
+    for c in chosen:
+        if c not in V2_CLASSES:
+            raise typer.BadParameter(f"Unknown class {c!r}; the classes are {', '.join(V2_CLASSES)}", param_hint="--class")
+    if not 1 <= workers <= 14:
+        raise typer.BadParameter("Use between 1 and 14 workers", param_hint="--workers")
+    run_calibration(chosen, out, workers=workers)
 
 
 @app.command("ghost-race")

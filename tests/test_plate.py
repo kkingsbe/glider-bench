@@ -39,12 +39,13 @@ def component_mass(result, prefix):
 
 # --- Additivity: designs that do not use the new fields keep their numbers ----------------------
 
-# Captured before this stage: mass (kg), calm distance (m), calm peak stress ratio.
+# Mass (kg), calm distance (m), calm peak stress ratio. Re-captured when the lift solve became Weissinger's method
+# (distances before: 25.40, 12.24, 9.36, 9.06 m).
 BEFORE = {
-    "v2_balsa": (0.08891418904604378, 25.40038686643628, 0.13780919681947332),
-    "v2_foamboard": (0.15002900851695267, 12.243139807935975, 0.06195855470583365),
-    "v2_printed_pla": (0.26677030150975944, 9.359255678292598, 0.03928753506471745),
-    "box_wing": (0.09922876187162373, 9.058961766400811, 0.034727938248874435),
+    "v2_balsa": (0.08891418904604378, 25.145255546154623, 0.12918390384106843),
+    "v2_foamboard": (0.15002900851695267, 11.596875894286523, 0.057132063853708656),
+    "v2_printed_pla": (0.26677030150975944, 9.004065501591098, 0.039612217747663166),
+    "box_wing": (0.09922876187162373, 8.551201466310582, 0.029766325678996987),
 }
 
 

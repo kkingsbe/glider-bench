@@ -14,6 +14,7 @@ from typing import Any, Optional
 import typer
 
 from soarsim.airfoils import validate_airfoil
+from soarsim.classes import CLASS_RULES, carbon_stock_mass_kg
 from soarsim.schema import Design, body_to_frame, design_from_yaml, design_version, frame_axes_text
 from soarsim.stability import layout_report, stability_report
 from soarsim.structure import ValidationResult, validate_design
@@ -100,6 +101,13 @@ def _termination_of(sim_result: Any, events: list[dict[str, Any]]) -> str:
     return "unknown"
 
 
+def _ledger_class() -> str | None:
+    """The construction class of this workspace's ledger (None if there is no ledger or no class)."""
+    ledger_path = _resolve_ledger_path()
+    ledger = _read_ledger(ledger_path) if ledger_path and ledger_path.is_file() else {}
+    return ledger.get("construction_class")
+
+
 def _run_static_validation(design_bytes: bytes) -> tuple[Design, ValidationResult]:
     # Every command here refuses a v1 file with no `frame` key, so a design written from scratch
     # cannot silently be read in the legacy body frame. A v2 file is always in the station frame.
@@ -176,6 +184,11 @@ def _print_validation_summary(design: Design, res: ValidationResult) -> None:
     typer.echo(
         f"  Inertia  : Ixx={ixx:.6f}, Iyy={iyy:.6f}, Izz={izz:.6f} kg*m^2"
     )
+    if design_version(design) == 2:
+        carbon_g = carbon_stock_mass_kg(design) * 1000
+        rules = CLASS_RULES.get(_ledger_class() or "open")
+        limit = f" (limit {rules.carbon_limit_g:g} g in class {rules.name})" if rules and rules.carbon_limit_g is not None else ""
+        typer.echo(f"  Carbon   : {carbon_g:.2f} g of carbon stock{limit}")
     typer.echo(
         f"  Launch   : speed={design.launch.speed_mps:.2f} m/s "
         f"(v_max={res.max_launch_speed_mps:.2f} m/s), "

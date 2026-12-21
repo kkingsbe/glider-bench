@@ -273,7 +273,8 @@ def evaluate_design(
     split:
         Seed split for ``"standard"`` track: ``"val"`` (20 seeds) or ``"test"`` (30 private seeds).
     allowed_construction:
-        Optional construction class enforcement (``"balsa_rib"``, ``"foamboard"``, ``"printed_pla"``, or None/``"open"``).
+        Optional class enforcement: a v2 class id (``"chuck"``, ``"built_up"``, ``"foamie"``, ``"printed"``), a legacy
+        build-method name for a v1 design (``"balsa_rib"``, ``"foamboard"``, ``"printed_pla"``), or None/``"open"``.
     sim_fn:
         Optional override simulation callable ``(design, val_res, aero_model, wind_field) -> sim_result``.
     return_sim_results:

@@ -1201,6 +1201,7 @@ def test_run_again_records_source_and_inherited_settings(env):
     st, body = env.post("/api/runs", {
         "endpoint": "local", "mode": "sample_efficient", "copied_from": "cli_run",
         "track": "thermal", "split": "val", "noisy_sensors": True, "construction_class": "balsa_rib", "python_sandbox": "jail",
+        "design_version": 1,  # a legacy class name pairs with a v1 design; v2 runs use the new class ids
     })
     assert st == 201 and body == {"run_ids": ["auto_sampleeff_01"]}
     rj = json.loads((env.runs / "auto_sampleeff_01" / "run.json").read_text())

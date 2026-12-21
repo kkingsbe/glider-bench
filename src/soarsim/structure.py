@@ -8,6 +8,7 @@ from typing import Any, Callable, Mapping, Optional, Sequence
 
 import numpy as np
 
+from soarsim.classes import LEGACY_CLASSES, V2_CLASSES, class_violations, envelope_rules
 from soarsim.materials import (
     BALLAST_DENSITY_KG_M3,
     FOAM_CORE_MIN_THICKNESS_M,
@@ -1328,18 +1329,36 @@ def validate_design(
     errors: list[str] = []
     warnings: list[str] = []
     construction = design.construction
-    if allowed_construction is not None and allowed_construction != "open":
+    rules = None
+    if allowed_construction in V2_CLASSES and allowed_construction != "open" and not isinstance(design, GliderDesignV2):
+        errors.append(f"Class {allowed_construction!r} needs `schema_version: 2`; this is a v1 design")
+    elif isinstance(design, GliderDesignV2):
+        # A v2 design is checked against its class's rules. No class is the Open class. A legacy class name
+        # keeps its one-method check and the 1.5 m envelope.
+        if allowed_construction is not None and allowed_construction not in (*V2_CLASSES, *LEGACY_CLASSES):
+            # An unknown name is reported, and the design is then checked as Open so the other errors still show.
+            errors.append(f"Unknown class {allowed_construction!r}; the classes are {', '.join(V2_CLASSES)}")
+            allowed_construction = None
+        rules = envelope_rules(allowed_construction)
+        if allowed_construction in LEGACY_CLASSES:
+            if construction != allowed_construction:
+                errors.append(
+                    f"Construction {construction!r} is not allowed in class {allowed_construction!r}"
+                )
+            for name, surface in design.surfaces.items():
+                method = surface.structure.method
+                if method is not None and method != allowed_construction:
+                    errors.append(
+                        f"Surface {name!r} uses build method {method!r}, which is not allowed in class "
+                        f"{allowed_construction!r}"
+                    )
+        else:
+            errors.extend(class_violations(design, rules))
+    elif allowed_construction is not None and allowed_construction != "open":
         if construction != allowed_construction:
             errors.append(
                 f"Construction {construction!r} is not allowed in class {allowed_construction!r}"
             )
-        for name, surface in (design.surfaces.items() if isinstance(design, GliderDesignV2) else ()):
-            method = surface.structure.method
-            if method is not None and method != allowed_construction:
-                errors.append(
-                    f"Surface {name!r} uses build method {method!r}, which is not allowed in class "
-                    f"{allowed_construction!r}"
-                )
 
     # Resolve airfoil validator (use external if provided; try default soarsim.airfoils if installed)
     ext_validator = airfoil_validator
@@ -1354,7 +1373,7 @@ def validate_design(
     if isinstance(design, GliderDesignV2):
         from .assembly import assemble
         try:
-            return assemble(design, _airfoil_checker(ext_validator), errors)
+            return assemble(design, _airfoil_checker(ext_validator), errors, rules)
         except (ValueError, ArithmeticError, RuntimeError, np.linalg.LinAlgError) as exc:
             return ValidationResult(False, errors + [str(exc)])
 

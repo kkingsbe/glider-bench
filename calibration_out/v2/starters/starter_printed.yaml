@@ -1,0 +1,51 @@
+schema_version: 2
+frame: station
+name: starter_printed_glider
+construction: printed_pla
+reference_member: fuselage
+points_m:
+  nose:       [0, 0, 0]
+  trim:       [0.045, 0, 0]
+  center:     [0.400, 0, 0]
+  rear:       [0.880, 0, 0]
+  main_left:  [0.405, -0.450, 0.030]
+  main_right: [0.405,  0.450, 0.030]
+  tail_left:  [0.890, -0.150, 0]
+  tail_right: [0.890,  0.150, 0]
+  fin_top:    [0.905, 0, 0.100]
+stock:
+  boom: {shape: hollow_circle, material: carbon, width_m: 0.006, wall_thickness_m: 0.0005}
+  main: {shape: hollow_circle, material: lw_pla, width_m: 0.008, wall_thickness_m: 0.0008}
+  tail: {shape: hollow_circle, material: lw_pla, width_m: 0.004, wall_thickness_m: 0.0006}
+members:
+  fuselage: {stock: boom, path: [nose, trim, center, rear]}
+  wing: {stock: main, path: [main_left, center, main_right]}
+  tailplane: {stock: tail, path: [tail_left, rear, tail_right]}
+  fin: {stock: tail, path: [rear, fin_top]}
+joints:
+  center: {kind: bonded}
+  rear: {kind: bonded}
+sections:
+  wing_root: {chord_m: 0.12, spar_x_frac: 0.30, incidence_deg: 2, airfoil: {naca4: "2410"}}
+  wing_tip: {chord_m: 0.10, spar_x_frac: 0.30, incidence_deg: 1, airfoil: {naca4: "2410"}}
+  tail_root: {chord_m: 0.07, spar_x_frac: 0.30, incidence_deg: -0.2, airfoil: {naca4: "0009"}}
+  tail_tip: {chord_m: 0.06, spar_x_frac: 0.30, incidence_deg: -0.2, airfoil: {naca4: "0009"}}
+  fin_root: {chord_m: 0.075, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {naca4: "0009"}}
+  fin_tip: {chord_m: 0.06, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {naca4: "0009"}}
+surfaces:
+  main_wing:
+    spar: wing
+    stations: {main_left: wing_tip, center: wing_root, main_right: wing_tip}
+    structure: {shell_wall_thickness_m: 0.0004, rib_thickness_m: 0.0008, rib_spacing_m: 0.08}
+  h_stab:
+    spar: tailplane
+    stations: {tail_left: tail_tip, rear: tail_root, tail_right: tail_tip}
+    structure: {shell_wall_thickness_m: 0.0004, rib_thickness_m: 0.0008, rib_spacing_m: 0.07}
+  v_fin:
+    spar: fin
+    stations: {rear: fin_root, fin_top: fin_tip}
+    structure: {shell_wall_thickness_m: 0.0004, rib_thickness_m: 0.0008, rib_spacing_m: 0.07}
+masses:
+  nose_trim: {at: trim, mass_kg: 0.020, material: lead}
+  nose_weight: {at: nose, mass_kg: 0.015, material: lead}
+launch: {elevation_deg: 0, speed_mps: 10.5}

@@ -773,8 +773,10 @@ def test_sweep_resume_requires_matching_fingerprints() -> None:
     assert "simulator" in resume_mismatch({"fingerprints": {**fps, "simulator": "0" * 16}}, fps)
 
 
-@pytest.mark.parametrize("construction", ["open", "foamboard", "printed_pla", "balsa_rib"])
-@pytest.mark.parametrize("version", [1, 2])
+@pytest.mark.parametrize("version,construction", [
+    (1, "open"), (1, "foamboard"), (1, "printed_pla"), (1, "balsa_rib"),
+    (2, "open"), (2, "chuck"), (2, "built_up"), (2, "foamie"), (2, "printed"),
+])
 def test_sweep_fingerprint_matches_what_a_run_records(tmp_path: Path, construction: str, version: int) -> None:
     from gliderbench.sweep import _entry_config, expected_fingerprints
 
@@ -792,7 +794,9 @@ def test_sweep_fingerprint_matches_what_a_run_records(tmp_path: Path, constructi
         ws = provision_workspace(
             tmp_path / starting / "workspace", config=cfg, ledger_dir=tmp_path / starting / "led"
         )
-        if construction == "open":
+        if version == 2:
+            assert f"Your run is in class `{construction}`" in ws.prompt_text
+        elif construction == "open":
             assert "any construction class" in ws.prompt_text
         else:
             assert f"must use `construction: {construction}`" in ws.prompt_text

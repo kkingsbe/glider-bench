@@ -15,12 +15,16 @@ from pathlib import Path
 from typing import Any, get_args
 
 from gliderbench.seeds import SplitType, TrackType
+from soarsim.classes import LEGACY_CLASSES, V2_CLASSES
 
 MODES: tuple[str, ...] = ("iterative", "sample_efficient", "one_shot")
 STARTING_DESIGNS: tuple[str, ...] = ("starter", "blank")
 TRACKS: tuple[str, ...] = get_args(TrackType)
 SPLITS: tuple[str, ...] = get_args(SplitType)
-CONSTRUCTION_CLASSES: tuple[str, ...] = ("open", "balsa_rib", "foamboard", "printed_pla")
+# The class ids a run may name depend on its design format: v2 has the five classes of
+# `soarsim.classes`, v1 keeps the four it always had.
+CLASSES_BY_VERSION: dict[int, tuple[str, ...]] = {1: ("open", *LEGACY_CLASSES), 2: V2_CLASSES}
+CONSTRUCTION_CLASSES: tuple[str, ...] = tuple(dict.fromkeys(c for ids in CLASSES_BY_VERSION.values() for c in ids))
 PYTHON_SANDBOXES: tuple[str, ...] = ("auto", "docker", "jail")
 
 DEFAULT_BUDGET_BY_MODE: dict[str, int] = {
@@ -126,7 +130,8 @@ def resolve_run_config(
       at least one. A budget override must agree with the mode; it can change how many flights
       an iterative or sample-efficient run gets, never whether there are any.
     * The private ``test`` split exists for the ``standard`` track only.
-    * ``construction_class`` None is the open class.
+    * ``construction_class`` None is the open class. A v2 run takes `open`, `chuck`, `built_up`, `foamie` or
+      `printed`, a v1 run `open`, `balsa_rib`, `foamboard` or `printed_pla`.
     * ``starting_design`` is independent of ``mode``: ``starter`` provisions the reference
       starter glider, ``blank`` provisions no ``design.yaml`` at all.
     """
@@ -146,8 +151,11 @@ def resolve_run_config(
         )
 
     cls = "open" if construction_class in (None, "") else str(construction_class)
-    if cls not in CONSTRUCTION_CLASSES:
-        raise ConfigError(f"construction class must be one of {', '.join(CONSTRUCTION_CLASSES)}; got {cls!r}")
+    if cls not in CLASSES_BY_VERSION[design_version]:
+        raise ConfigError(
+            f"a design v{design_version} run takes the construction class "
+            f"{', '.join(CLASSES_BY_VERSION[design_version])}; got {cls!r}"
+        )
 
     default_budget = DEFAULT_BUDGET_BY_MODE[mode]
     budget = default_budget if flight_budget is None else _as_int("flight_budget", flight_budget)

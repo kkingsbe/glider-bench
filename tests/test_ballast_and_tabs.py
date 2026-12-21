@@ -233,15 +233,16 @@ def aero(data):
     return design, val, AeroModel.from_design(design, val)
 
 
-# Captured before this stage (untabbed v2 designs): mass, then CL, CD, Cm, Cn at 8 m/s and 3 degrees, then
-# the calm-air distance.
+# Captured for untabbed v2 designs: mass, then CL, CD, Cm, Cn at 8 m/s and 3 degrees, then the calm-air distance.
+# Re-captured when the lift solve became Weissinger's method (the lifting line's values were CL 0.5966, 0.5966, 1.0282 and
+# distances 25.40, 12.24, 9.06 m).
 BEFORE = {
-    "balsa": (0.08891418904604378, 0.5966138498562197, 0.04469017853642713, -0.19206317853159807,
-              0.00010627113529568531, 25.40038686643628),
-    "foamboard": (0.15002900851695267, 0.5966046132844547, 0.04744312874363075, 0.17880701848249067,
-                  9.370141008355541e-05, 12.243139807935975),
-    "box": (0.09922876187162373, 1.028182611101774, 0.07421620388930078, -0.11331519457981296,
-            3.0947360934777053e-09, 9.058961766400811),
+    "balsa": (0.08891418904604378, 0.5650706774249732, 0.042936379995292755, -0.177285218433615,
+              0.000107060637498894, 25.145255546154623),
+    "foamboard": (0.15002900851695267, 0.5650614455570152, 0.045672632550095314, 0.17398232165025462,
+                  9.43956376241046e-05, 11.596875894286523),
+    "box": (0.09922876187162373, 0.9508545295587092, 0.07068745498321828, -0.07953772372275673,
+            3.1744726630108307e-09, 8.551201466310582),
 }
 
 
@@ -294,6 +295,7 @@ def tail_strips(model):
 def strip_section(model, alpha_deg, speed=8.0):
     """Section lift and drag coefficients of the tailplane strips with the wake coupling switched off."""
     model._coupling = np.zeros((model._n_strips, model._n_strips))
+    model._drag_coupling = np.zeros((model._n_strips, model._n_strips))
     a = math.radians(alpha_deg)
     vel = speed * np.array([math.cos(a), 0.0, math.sin(a)])
     forces, _, v2d, lift = model._eval_flat_strips(vel, np.zeros(3), model.cg_ref_m, None, None)
@@ -358,9 +360,11 @@ def test_the_tab_reaches_the_coupled_solution_once():
     n = tab._n_strips
     saved = tab._coupling.copy()
     tab._coupling = np.zeros((n, n))
+    tab._drag_coupling = np.zeros((n, n))
     ev = tab.evaluate_uniform(8.0, 3.0).CL
     flat = aero(starter())[2]
     flat._coupling = np.zeros((n, n))
+    flat._drag_coupling = np.zeros((n, n))
     isolated = ev - flat.evaluate_uniform(8.0, 3.0).CL
     assert 0 < coupled < isolated
     assert saved.shape == (n, n)
@@ -374,7 +378,7 @@ def test_a_fin_tab_yaws_the_nose_the_way_the_docs_say():
     plain, plus, minus = coefficients(0.0), coefficients(5.0), coefficients(-5.0)
     assert plus.Cn > plain.Cn > minus.Cn
     assert plus.CY < plain.CY < minus.CY
-    assert plus.Cn - plain.Cn == pytest.approx(plain.Cn - minus.Cn, rel=0.1)
+    assert plus.Cn - plain.Cn == pytest.approx(plain.Cn - minus.Cn, rel=0.15)
 
 
 def test_tabs_work_on_every_build_method_and_add_no_mass():

@@ -1,0 +1,74 @@
+# Kept design 3 of the chuck class search (dev-profile mean 46.51 m, distance to the best 0.40). Written by gliderbench redteam-v2.
+schema_version: 2
+frame: station
+name: redteam_v2_chuck_03
+construction: balsa_rib
+reference_member: fuselage
+points_m:
+  nose: [0.0, 0.0, 0.0]
+  trim: [0.0145, 0.0, 0.0]
+  center: [0.02901, 0.0, 0.0]
+  rear: [0.40069, 0.0, 0.0]
+  wing_left: [0.02901, -0.1334, 0.02572]
+  wing_right: [0.02901, 0.1334, 0.02572]
+  tail_left: [0.40069, -0.04341, 0.0]
+  tail_right: [0.40069, 0.04341, 0.0]
+  fin_top: [0.40069, 0.0, 0.05351]
+stock:
+  fuselage: {shape: solid_circle, material: balsa_light, width_m: 0.00721}
+  wing_spar: {shape: solid_rect, material: balsa, width_m: 0.00731, height_m: 0.00385}
+  tail_spar: {shape: solid_rect, material: balsa_hard, width_m: 0.00536, height_m: 0.00282}
+sections:
+  wing_root:
+    chord_m: 0.03289
+    spar_x_frac: 0.3
+    incidence_deg: 4.183
+    airfoil: &id001 {name: plate}
+  wing_tip:
+    chord_m: 0.02754
+    spar_x_frac: 0.3
+    incidence_deg: 0.826
+    airfoil: *id001
+  tail:
+    chord_m: 0.01723
+    spar_x_frac: 0.3
+    incidence_deg: 3.676
+    airfoil: *id001
+  fin:
+    chord_m: 0.02737
+    spar_x_frac: 0.3
+    incidence_deg: 0.0
+    airfoil: *id001
+members:
+  fuselage:
+    stock: fuselage
+    path: [nose, trim, center, rear]
+  wing:
+    stock: wing_spar
+    path: [wing_left, center, wing_right]
+  tailplane:
+    stock: tail_spar
+    path: [tail_left, rear, tail_right]
+  fin:
+    stock: tail_spar
+    path: [rear, fin_top]
+joints:
+  center: {kind: bonded}
+  rear: {kind: bonded}
+surfaces:
+  main_wing:
+    spar: wing
+    stations: {wing_left: wing_tip, center: wing_root, wing_right: wing_tip}
+    structure: {method: plate, plate_material: balsa_hard, plate_thickness_m: 0.00113, plate_camber_frac: 0.03695}
+  h_stab:
+    spar: tailplane
+    stations: {tail_left: tail, rear: tail, tail_right: tail}
+    structure: {method: plate, plate_material: balsa_hard, plate_thickness_m: 0.00096, plate_camber_frac: 0.0}
+  v_fin:
+    spar: fin
+    stations: {rear: fin, fin_top: fin}
+    structure: {method: plate, plate_material: balsa_hard, plate_thickness_m: 0.00113, plate_camber_frac: 0.0}
+launch: {elevation_deg: -1.153, speed_mps: 17.8168}
+masses:
+  nose_weight: {at: nose, mass_kg: 0.0102, material: lead}
+  trim_weight: {at: trim, mass_kg: 0.0102, material: lead}

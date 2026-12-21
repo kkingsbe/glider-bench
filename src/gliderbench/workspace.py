@@ -11,6 +11,7 @@ from typing import Literal
 from gliderbench.config import DEFAULT_BUDGET_BY_MODE, ConfigError, RunConfig, resolve_run_config
 from gliderbench.seeds import TrackType
 from soarsim import schema_docs
+from soarsim.classes import class_rules_markdown
 from soarsim.materials import CONSTRUCTION_PROFILES
 from soarsim.schema import (
     DEFAULT_DESIGN_VERSION,
@@ -53,6 +54,12 @@ class ProvisionedWorkspace:
 
 
 STARTER_DESIGN_YAML = Path(__file__).with_name("starter_v2.yaml").read_text(encoding="utf-8")
+# One starter per v2 class that cannot use the default one. `open` and `built_up` use STARTER_DESIGN_YAML.
+# Each is also saved as examples/starter_<class>_v2.yaml, and a test keeps the two equal.
+CLASS_STARTERS: dict[str, str] = {
+    name: Path(__file__).with_name(f"starter_{name}_v2.yaml").read_text(encoding="utf-8")
+    for name in ("chuck", "foamie", "printed")
+}
 
 LEGACY_STARTER_YAML = """frame: station
 name: starter_glider
@@ -180,8 +187,10 @@ launch:
 
 
 def starter_for(version: int, construction: str | None = None) -> str:
+    if version == 2 and construction in CLASS_STARTERS:
+        return CLASS_STARTERS[construction]
     text = STARTER_DESIGN_YAML if version == 2 else LEGACY_STARTER_YAML
-    if construction in (None, "open", "balsa_rib"):
+    if construction in (None, "open", "balsa_rib", "built_up"):
         return text
     if version == 1:
         return text.replace("name: starter_glider", f"construction: {construction}\nname: starter_glider", 1)
@@ -195,6 +204,7 @@ def _build_readme(
     noisy_sensors: bool = False,
     starting_design: str = "starter",
     design_version: int = DEFAULT_DESIGN_VERSION,
+    construction_class: str = "open",
 ) -> str:
     schema_note = (
         "Use `schema_version: 2`. Unknown fields and duplicate keys are errors."
@@ -233,6 +243,13 @@ def _build_readme(
   - `foamboard`: 5 mm foamboard sheet (`foam_layers: 1` or `2` for KFm) + spar (`roughness_cd_factor = 1.12`)
   - `printed_pla`: thin-walled 3D-printed shell (`shell_material: lw_pla|pla`, `shell_wall_thickness_m >= 0.0004 m`) + printed internal ribs + spar (`roughness_cd_factor = 1.04`)
 """
+    )
+    # A v2 run is held to the rules of its class, which include the size limits.
+    envelope_block = (
+        "- **Class rules:** this run's class sets the rules below. `soarsim validate` enforces them and reports your carbon mass.\n"
+        + "".join(f"  {line}\n" for line in class_rules_markdown(construction_class).splitlines())
+        if design_version == 2 else
+        "- **Bounding envelope:** Span, length and height must each be `<= 1.5 m`.\n"
     )
     pod_note = (
         "Use `bodies` for shells on member points and `masses` for lead ballast."
@@ -322,8 +339,7 @@ Run `soarsim validate design.yaml` to check your design. {schema_note}
 {start_section}
 ## Physical Rules & Coordinate System
 
-- **Bounding envelope:** Span, length and height must each be `<= 1.5 m`.
-- **Design coordinates (station frame, `frame: station` in `design.yaml`):** `x` is measured aft from a datum you choose, so the nose is at the smallest `x` and the tail at the largest; `+y` is starboard (right wing) and `+z` is up. Chords run aft (`+x`) from the leading edge. `soarsim validate` reports positions in this same frame.
+{envelope_block}- **Design coordinates (station frame, `frame: station` in `design.yaml`):** `x` is measured aft from a datum you choose, so the nose is at the smallest `x` and the tail at the largest; `+y` is starboard (right wing) and `+z` is up. Chords run aft (`+x`) from the leading edge. `soarsim validate` reports positions in this same frame.
 - **Field coordinates (telemetry position and velocity):** `+x` downrange, `+y` lateral left, `+z` altitude above ground (`z = 0`). These are a separate frame from the design coordinates: downrange `+x` is where the nose points at launch.
 - **Release conditions:** The CG starts at `(0, 0, 1.8)` m. The nose aligns with the initial ground velocity at heading 0 (field `+x`) and the chosen elevation. Wind can change the initial angle of attack and sideslip.
 - **Throw speed limit:** `v_max(m) = sqrt(2 * 24.0 / (0.12 + m))` where `m` is total glider mass in kg.
@@ -424,16 +440,22 @@ def generate_task_prompt(
         if starting_design == "blank"
         else "Inspect the starter `design.yaml` in your workspace."
     )
-    construction_instr = (
-        f"Your design must use `construction: {cfg.allowed_construction}`."
-        if cfg.allowed_construction
-        else "You may use any construction class in the schema."
-    )
+    if cfg.design_version == 2:
+        construction_instr = (
+            f"Your run is in class `{cfg.construction_class}`. `soarsim validate` rejects a design that breaks its rules:\n\n"
+            f"{class_rules_markdown(cfg.construction_class)}\n\n"
+        )
+    else:
+        construction_instr = (
+            f"Your design must use `construction: {cfg.allowed_construction}`. "
+            if cfg.allowed_construction
+            else "You may use any construction class in the schema. "
+        )
 
     return (
         f"You are working in `{ws}` on a hand-launched glider design task.\n\n"
         f"Your objective is to design a glider and launch specification in `design.yaml` that flies as far downrange (field `+x`) as possible across {env_desc}\n\n"
-        f"Read `README.md` for the physical rules. {design_instr} {construction_instr} "
+        f"Read `README.md` for the physical rules. {design_instr} {construction_instr}"
         "You may use `soarsim validate design.yaml` at any time to verify buildability, mass, CG, inertia tensor, and `v_max`. "
         f"{flight_instr}\n\n"
         "When you are satisfied with your final glider, run `soarsim submit design.yaml` to lock your final entry.\n\n"
@@ -562,6 +584,7 @@ def provision_workspace(
                 noisy_sensors=noisy_sensors,
                 starting_design=config.starting_design,
                 design_version=config.design_version,
+                construction_class=config.construction_class,
             ),
             encoding="utf-8",
         )

@@ -1,0 +1,57 @@
+# Open-class reference glider (hand-built, not an optimum): 1.5 m span, balsa-rib wing on a 4 mm carbon-tube spar,
+# 8 mm carbon boom, 3 mm carbon-rod tail, 8%-thick 1%-cambered section, 120 g of lead in a 12 cm pod at the wing (plus 0.9 g of trim lead in the nose).
+# Launch is a flat throw at 99% of the speed limit; wing loading about 1.4 kg/m2 was the best found.
+schema_version: 2
+frame: station
+name: reference_open_v2
+construction: balsa_rib
+reference_member: boom
+points_m:
+  nose:       [0, 0, 0]
+  ballast:    [0.04, 0, 0]
+  center:     [0.3300, 0, 0]
+  rear:       [0.9225, 0, 0]
+  main_left:  [0.3300, -0.7500, 0.04]
+  main_right: [0.3300, 0.7500, 0.04]
+  tail_left:  [0.9225, -0.2100, 0]
+  tail_right: [0.9225, 0.2100, 0]
+  fin_top:    [0.9225, 0, 0.1]
+stock:
+  boom: {shape: hollow_circle, material: carbon, width_m: 0.008, wall_thickness_m: 0.0006}
+  main: {shape: hollow_circle, material: carbon, width_m: 0.004, wall_thickness_m: 0.0004}
+  tail: {shape: solid_rect, material: balsa, width_m: 0.003, height_m: 0.0022}
+  tailc: {shape: solid_circle, material: carbon, width_m: 0.003}
+members:
+  boom: {stock: boom, path: [nose, ballast, center, rear]}
+  wing: {stock: main, path: [main_left, center, main_right]}
+  tailplane: {stock: tailc, path: [tail_left, rear, tail_right]}
+  fin: {stock: tailc, path: [rear, fin_top]}
+joints:
+  center: {kind: bonded}
+  rear: {kind: bonded}
+sections:
+  wing_root: {chord_m: 0.1, spar_x_frac: 0.30, incidence_deg: 0.0, airfoil: {naca4: "1408"}}
+  wing_tip: {chord_m: 0.0800, spar_x_frac: 0.30, incidence_deg: 0.0, airfoil: {naca4: "1408"}}
+  tail_root: {chord_m: 0.075, spar_x_frac: 0.30, incidence_deg: 0.0, airfoil: {naca4: "0009"}}
+  tail_tip: {chord_m: 0.0600, spar_x_frac: 0.30, incidence_deg: 0.0, airfoil: {naca4: "0009"}}
+  fin_root: {chord_m: 0.085, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {naca4: "0009"}}
+  fin_tip: {chord_m: 0.0595, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {naca4: "0009"}}
+bodies:
+  cpod: {shape: ellipsoid_shell, member: boom, center: center, length_m: 0.12, max_diameter_m: 0.04, wall_thickness_m: 0.0008, material: lw_pla}
+surfaces:
+  main_wing:
+    spar: wing
+    stations: {main_left: wing_tip, center: wing_root, main_right: wing_tip}
+    structure: {rib_thickness_m: 0.0015, rib_spacing_m: 0.06, le_width_m: 0.003, le_height_m: 0.003, te_width_m: 0.004, te_height_m: 0.0015}
+  h_stab:
+    spar: tailplane
+    stations: {tail_left: tail_tip, rear: tail_root, tail_right: tail_tip}
+    structure: {rib_thickness_m: 0.0012, rib_spacing_m: 0.05, le_width_m: 0.002, le_height_m: 0.002, te_width_m: 0.003, te_height_m: 0.0015, balsa_grade: balsa_light}
+  v_fin:
+    spar: fin
+    stations: {rear: fin_root, fin_top: fin_tip}
+    structure: {rib_thickness_m: 0.0012, rib_spacing_m: 0.05, le_width_m: 0.002, le_height_m: 0.002, te_width_m: 0.003, te_height_m: 0.0015, balsa_grade: balsa_light}
+masses:
+  nose_trim: {at: ballast, mass_kg: 0.00090, material: lead}
+  ballast_c: {at: center, mass_kg: 0.12, material: lead}
+launch: {elevation_deg: 3.0, speed_mps: 12.4}

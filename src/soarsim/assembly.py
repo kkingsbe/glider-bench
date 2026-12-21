@@ -8,6 +8,7 @@ from dataclasses import replace
 import numpy as np
 
 from . import materials as mat
+from .classes import OPEN, ClassRules
 from .frame import Beam, Frame, Layer, PAD_MASS_FACTOR
 from .schema import AirfoilSpec, GliderDesignV2, LiftingSurfaceSpec, PlateSection, SectionSpec, StructureSpec
 from .structure import (
@@ -200,6 +201,17 @@ def _skin(design, frame, name, path, stock, check_airfoil, errors):
     return panels, {p: np.array([le[i], te[i]]) for i, p in enumerate(path)}, layers
 
 
+def _shell_area_m2(body) -> float:
+    """Outside area of the ellipsoid shell (Knud Thomsen's approximation)."""
+    a, r = body.length_m / 2, body.max_diameter_m / 2
+    p = 1.6075
+    return 4 * np.pi * ((2 * (a*r)**p + (r*r)**p) / 3)**(1/p)
+
+
+def body_shell_mass_kg(body) -> float:
+    return mat.stock_material(body.material).density_kg_m3 * _shell_area_m2(body) * body.wall_thickness_m
+
+
 def _body(name, body, design, frame):
     path = design.paths()[body.member]
     k = path.index(body.center)
@@ -209,9 +221,8 @@ def _body(name, body, design, frame):
     axis = axes[max(0, k-1)]
     center = frame.points[body.center]
     a, r = body.length_m / 2, body.max_diameter_m / 2
-    p = 1.6075
-    area = 4 * np.pi * ((2 * (a*r)**p + (r*r)**p) / 3)**(1/p)
-    mass = mat.stock_material(body.material).density_kg_m3 * area * body.wall_thickness_m
+    area = _shell_area_m2(body)
+    mass = body_shell_mass_kg(body)
     basis = _orthonormal_basis_from_x(axis)
     inertia = basis @ (mass / 3 * np.diag([2*r*r, a*a+r*r, a*a+r*r])) @ basis.T
     key = f"body:{name}"
@@ -274,7 +285,7 @@ def _check_ballast(design: GliderDesignV2, points, errors) -> None:
                           f"({sum(m for _, m in items) * 1000:.1f} g) but only {space * 1e6:.2f} cm3 fits there: {source}")
 
 
-def assemble(design: GliderDesignV2, check_airfoil, errors) -> ValidationResult:
+def assemble(design: GliderDesignV2, check_airfoil, errors, rules: ClassRules = OPEN) -> ValidationResult:
     points = {name: np.array(xyz, dtype=float) for name, xyz in design.points_m.items()}
     frame = Frame(design.reference_member, points, set(design.joints))
     paths = design.paths()
@@ -376,8 +387,11 @@ def assemble(design: GliderDesignV2, check_airfoil, errors) -> ValidationResult:
     _check_ballast(design, points, errors)
     vertices = [tuple(map(float, v)) for group in frame.vertices.values() for v in group]
     length, span, height = map(float, np.ptp(vertices, axis=0))
-    if max(span, height) > mat.MAX_SPAN_M + 1e-6 or length > mat.MAX_LENGTH_M + 1e-6:
-        errors.append("Assembled airframe exceeds the 1.5 m envelope")
+    for label, value, limit in (("span", span, rules.max_span_m), ("height", height, rules.max_height_m),
+                                ("length", length, rules.max_length_m)):
+        if value > limit + 1e-6:
+            errors.append(f"Assembled airframe {label} {value:.3f} m exceeds the {limit:g} m envelope of "
+                          f"class {rules.name!r}")
     total, cg, inertia = aggregate_mass_properties(elements)
     if not np.isfinite(inertia).all() or np.linalg.eigvalsh(inertia)[0] <= 0:
         raise ValueError("Invalid mass or inertia")

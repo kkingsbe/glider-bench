@@ -85,6 +85,7 @@ def expected_fingerprints(merged: dict[str, Any], cfg: RunConfig) -> dict[str, s
         noisy_sensors=cfg.noisy_sensors,
         starting_design=cfg.starting_design,
         design_version=cfg.design_version,
+        construction_class=cfg.construction_class,
     )
     prompt_fp = prompt_fingerprint(
         allow_python=cfg.allow_python,

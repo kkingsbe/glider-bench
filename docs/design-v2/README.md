@@ -140,8 +140,8 @@ method: its mass and layers, its construction checks, the `covering` and `balsa_
 `balsa_rib` or `foam_core` surface takes them, except that a `plate` takes neither) and the roughness factor on its
 profile drag, which is applied strip by strip. All airfoil sections use one transition setting (`n_crit` 5.5 in the polar model), so a build
 method's surface finish is represented only by its roughness factor. One glider can therefore mix methods, for example a
-foamboard wing and a balsa_rib tail on a carbon boom. When a run restricts the construction class,
-every surface's method must equal that class, and the error names the surface that does not.
+foamboard wing and a balsa_rib tail on a carbon boom. A run in a class limits the methods a glider may
+use (see [Classes](#classes)), and the error names the surface that uses another.
 
 A `plate` surface is a flat or circular-arc cambered sheet of one material and constant thickness as
 the whole surface: chuck glider wings and tails, extruded polystyrene sheet, paper-faced foamboard.
@@ -259,6 +259,48 @@ that surface's ribs and leading and trailing edge strips. All values are fixed n
 [materials.md](materials.md) lists every value with its source, and the materials the roadmap
 names that have no row, with the reason.
 
+### Classes
+
+A class is a rule set with its own leaderboard. A v2 run is in one of five classes, and
+`soarsim validate` rejects a design that breaks the rules of the run's class. The table below is
+generated from `CLASS_RULES` in [src/soarsim/classes.py](../../src/soarsim/classes.py), and a test
+keeps the two equal, so a change to a rule is a change to that table.
+
+| Class | Build methods | Member and body materials | Plate materials | Coverings | Balsa sheeting | Span, height and length | Carbon stock |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| `open` | all | all | all | all | allowed | 10 m | no limit |
+| `chuck` | `plate` | `balsa_light`, `balsa`, `balsa_hard`, `basswood`, `spruce` | `balsa_light`, `balsa`, `balsa_hard` | none | no `core_sheeting_thickness_m` | 0.6 m | 0 g |
+| `built_up` | `balsa_rib` | `balsa_light`, `balsa`, `balsa_hard`, `basswood`, `spruce`, `bamboo`, `carbon` | none | `tissue`, `mylar_12`, `mylar_23`, `film_light`, `film_standard`, `paper`, `card`, `packing_tape` | allowed | 1.5 m | 20 g |
+| `foamie` | `foamboard`, `plate`, `foam_core` | `balsa_light`, `balsa`, `balsa_hard`, `basswood`, `spruce`, `bamboo`, `carbon`, `xps`, `foamboard` | `xps`, `foamboard` | `packing_tape`, `mylar_12`, `mylar_23`, `film_light`, `film_standard`, `paper`, `card` | no `core_sheeting_thickness_m` | 0.8 m | 10 g |
+| `printed` | `printed_pla` | `pla`, `lw_pla`, `carbon` | none | none | no `core_sheeting_thickness_m` | 1 m | 15 g |
+
+- **No mixing.** The design's `construction` and every surface's method (`structure.method`, else
+  `construction`) must be in the class's build methods. `construction` can only name `balsa_rib`,
+  `foamboard` or `printed_pla`, so a `chuck` design sets `method: plate` on every surface and
+  its `construction` is not checked. Lead `masses` are allowed in every class.
+- **Materials.** `stock.material` of every member and `bodies.material` must be in the class's
+  list. A `plate` surface's `plate_material` must be in its list. A surface's `covering`, when it
+  names one, must be in the class's coverings. A class with no coverings rejects any `covering`.
+  `foamie` rejects `core_sheeting_thickness_m`, the balsa sheeting of a `foam_core`.
+- **Size.** The assembled airframe's span, height and length are each compared with the class's
+  limit, and the error names the measured value, the limit and the class.
+- **Carbon.** The carbon stock is the total mass of carbon in the glider: every member whose stock
+  is `carbon` (cross-section area × path length × density) and every body made of carbon. Bond pads and
+  glue are not counted, and the schema offers no carbon plate. The limit is compared with a tolerance
+  of 1e-6 kg. `soarsim validate` prints the carbon stock and, when the class has a limit, the limit.
+- **Open and no class.** A v2 design validated with no class, or in `open`, is held to the 10 m
+  envelope and nothing else. The schema's own limits (pod length, rib spacing, plate thickness) still apply.
+- **Legacy class names.** `balsa_rib`, `foamboard` and `printed_pla` were the classes of earlier
+  runs. A v2 design validated under one keeps its one-method check and the 1.5 m envelope, and a v1
+  design keeps all of its checks. A v1 design validated under one of the five class ids other than
+  `open` is an error that says the class needs `schema_version: 2`. A new run takes the five class
+  ids with a v2 design and the legacy ids with a v1 design.
+
+Each class has a starter: `open` and `built_up` use the default starter, and `chuck`, `foamie` and
+`printed` have [starter_chuck_v2.yaml](../../examples/starter_chuck_v2.yaml),
+[starter_foamie_v2.yaml](../../examples/starter_foamie_v2.yaml) and
+[starter_printed_v2.yaml](../../examples/starter_printed_v2.yaml).
+
 ### Validation and scoring boundaries
 
 - Reject duplicate YAML keys, unknown fields, unresolved references,
@@ -319,11 +361,20 @@ with the most surviving reference length remains. Losing the entire
 reference member ends the flight.
 
 [Aerodynamics](../../src/soarsim/aero.py) couples the ordered quarter-chord
-edges of all panels through a linearized lifting-line solve. Shared trailing
-vortices cancel for equal circulation. The solver uses a finite vortex
-core of 2% of local chord and caps the linear response gain at two near
-coincident wakes. Section polars supply nonlinear lift, drag and pitching
-moment. This remains an approximation at high incidence and in separated flow.
+edges of all panels through a linearized lifting-surface solve (Weissinger's
+method). Each strip carries a horseshoe vortex: a bound segment along its
+quarter-chord edge and two trailing legs along the body axis. Shared trailing
+vortices cancel for equal circulation. The flow condition is met at the
+three-quarter chord of each strip, where the whole horseshoe of every strip
+acts. A strip's own section polar already contains the flow of a two-dimensional
+bound vortex, so that value is taken out again and only the angle the finite
+wing adds is applied. This lowers the lift slope of a low aspect ratio tail or
+fin below the Prandtl lifting-line value. Induced drag is the lift tilted by
+the downwash of the trailing wake alone at the quarter chord, so it is not
+raised by the three-quarter-chord angle. The solver uses a finite vortex core
+of 2% of local chord and caps the linear response gain at two near coincident
+wakes. Section polars supply nonlinear lift, drag and pitching moment. This
+remains an approximation at high incidence and in separated flow.
 
 ## Agent delivery requirements for v2
 

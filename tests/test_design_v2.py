@@ -118,7 +118,9 @@ def test_invalid_assemblies(case, expected):
         d["surfaces"]["lower_wing"]["structure"]["rib_spacing_m"] = .009
     if case == "projected":
         d["points_m"]["upper_left"] = [-.4, -.6, 0]
-    result = validate_design(GliderDesignV2.model_validate(d))
+    # With no class a design gets the Open envelope (10 m), so the span case is checked under the legacy
+    # class name, which keeps the 1.5 m envelope.
+    result = validate_design(GliderDesignV2.model_validate(d), allowed_construction="balsa_rib" if case == "span" else None)
     assert not result.valid and expected in str(result.errors), result.errors
 
 

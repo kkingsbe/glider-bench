@@ -1,0 +1,46 @@
+# Reference chuck glider (class chuck, design v2): a hand-built balsa plate glider.
+# All three surfaces are constant-thickness sheet balsa_light plates, on a balsa_hard stick with a
+# lead nose weight. The wing is 3 % cambered with -1.5 deg incidence against a flat tail (a fast
+# trim), and the glider is thrown at 16 m/s (88 % of the class throw limit) at 30 degrees.
+schema_version: 2
+frame: station
+name: reference_chuck_v2
+construction: balsa_rib
+reference_member: fuselage
+points_m:
+  nose:       [0.000, 0.000, 0.000]
+  trim:       [0.020, 0.000, 0.000]
+  center:     [0.065, 0.000, 0.000]
+  rear:       [0.295, 0.000, 0.000]
+  wing_left:  [0.065, -0.2250, 0.020]
+  wing_right: [0.065, 0.2250, 0.020]
+  tail_left:  [0.300, -0.0700, 0.000]
+  tail_right: [0.300, 0.0700, 0.000]
+  fin_top:    [0.305, 0.000, 0.065]
+stock:
+  stick: {shape: solid_rect, material: balsa_hard, width_m: 0.006, height_m: 0.008}
+sections:
+  wing: {chord_m: 0.075, spar_x_frac: 0.30, incidence_deg: -1.5, airfoil: {name: plate}}
+  tail: {chord_m: 0.04, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {name: plate}}
+  fin:  {chord_m: 0.06, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {name: plate}}
+members:
+  fuselage: {stock: stick, path: [nose, trim, center, rear]}
+joints:
+  center: {kind: bonded}
+  rear: {kind: bonded}
+surfaces:
+  main_wing:
+    path: [wing_left, center, wing_right]
+    stations: {wing_left: wing, center: wing, wing_right: wing}
+    structure: {method: plate, plate_material: balsa_light, plate_thickness_m: 0.0025, plate_camber_frac: 0.03}
+  h_stab:
+    path: [tail_left, rear, tail_right]
+    stations: {tail_left: tail, rear: tail, tail_right: tail}
+    structure: {method: plate, plate_material: balsa_light, plate_thickness_m: 0.0016, plate_camber_frac: 0.0}
+  v_fin:
+    path: [rear, fin_top]
+    stations: {rear: fin, fin_top: fin}
+    structure: {method: plate, plate_material: balsa_light, plate_thickness_m: 0.0016}
+masses:
+  nose_weight: {at: nose, mass_kg: 0.012, material: lead}
+launch: {elevation_deg: 30, speed_mps: 16}

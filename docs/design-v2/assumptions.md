@@ -115,7 +115,7 @@ thickness. Everything outside it is below.
 
 ## 6. Aerodynamics: constants on the v2 path
 
-None of these has a source. They are listed with their values and not sourced.
+None of these has a source for its number, except where the Why column names one for the method. They are listed with their values.
 
 | # | Item | Value | Where | Affects | Why |
 | :-- | :--- | :--- | :--- | :--- | :--- |
@@ -125,16 +125,19 @@ None of these has a source. They are listed with their values and not sourced.
 | 63 | Polar drag floor | 0.002 | `airfoils.py`, `_build_polar` | profile drag of every airfoil | numerical |
 | 64 | Transition setting | `n_crit` = 5.5 for every airfoil | `airfoils.py` | every airfoil polar | choice: one setting for all, since the per-method values never reached the polar model and were removed |
 | 65 | Reynolds number floor | 1.5e4 | `aero.py`, `_eval_flat_strips`; `airfoils.py`, `_RE_GRID` | strip polars at low speed | numerical |
-| 66 | Vortex core | 2 % of local chord | `aero.py`, `_build_influence` | the coupled lifting-line solve | numerical |
-| 67 | Gain limit of the coupling | singular values floored at 0.5 | `aero.py`, `_update_coupling` | near coincident wakes (a box wing, a tip fence) | numerical: caps the response at two near coincident wakes |
-| 68 | Ground effect | induced angle scaled by `g^2 / (1 + g^2)`, `g = 16 h / b`; lift raised by `1 + 0.14 (1 - g^2/(1+g^2))` | `aero.py`, `_eval_flat_strips` | flight within about a span of the ground | tuned: a McCormick style form, constants not fitted to data |
-| 69 | Strip width | 0.045 m target, 4 to 12 strips per panel | `aero.py`, `_discretize_side` | resolution of every surface | numerical |
-| 70 | Spanwise drag coefficient on strips | 0.012 | `aero.py`, `_eval_flat_strips` | drag from flow along the span | tuned |
-| 71 | Bare member drag | skin friction 0.015 on wetted area, 0.18 on frontal area, crossflow coefficient 1.5 (rectangular) or 1.05 (round) | `aero.py`, `_discretize_boom`, `evaluate_forces_and_moments` | drag of every member without a surface | textbook-style values, none cited |
-| 72 | Pod drag | skin friction `0.074 / Re^0.2`, Hoerner form factor `1 + 1.5 / f^1.5 + 7 / f^3` with fineness `f` at least 1.5, crossflow 0.45 | `aero.py`, `evaluate_forces_and_moments` | drag of every body | textbook: written from memory, none cited |
-| 73 | Body Reynolds number floor | 1e4 | same | pod skin friction | numerical |
-| 74 | Stability report constants | cruise CL 0.6, slopes fitted at 0, 2 and 4 degrees, 2 degrees of sideslip at 2 degrees of angle of attack, speed floor 3 m/s | `stability.py` | the figures `soarsim validate` reports. They do not change a flight | choice |
-| 75 | Throw curve | 24 J of energy, 0.12 kg effective arm mass | `materials.py`, `THROW_ENERGY_J`, `ARM_EFFECTIVE_MASS_KG` | the launch speed limit | rule: one curve for every class |
+| 66 | Vortex core | 2 % of the chord of the strip the flow is evaluated at, for the trailing legs and the bound segment | `aero.py`, `_build_influence` | the coupled lifting-surface solve | numerical |
+| 67 | Gain limit of the coupling | singular values of the lift system floored at 0.5 (the drag coupling is built from the limited solve) | `aero.py`, `_update_coupling` | near coincident wakes (a box wing, a tip fence) | numerical: caps the response at two near coincident wakes |
+| 68 | Ground effect | the wake part of the induced angle, for lift and for drag, scaled by `g^2 / (1 + g^2)`, `g = 16 h / b`; lift raised by `1 + 0.14 (1 - g^2/(1+g^2))` | `aero.py`, `_eval_flat_strips` | flight within about a span of the ground | tuned: a McCormick style form, constants not fitted to data |
+| 69 | Control point of the lift solve | the three-quarter-chord point of each strip, half a chord aft of its bound vortex, one chordwise panel per strip | `aero.py`, `_build_influence` | the lift slope of every surface, most at low aspect ratio | method: Weissinger, NACA TM 1120 (1947); the simulator's reduction factor was checked against a four-panel vortex lattice in `PHYSICS_VALIDATION_V2.md` |
+| 70 | Two-dimensional self value | `-1 / (2 pi)` per unit section lift coefficient, added back to the diagonal of the lift influence | `aero.py`, `_build_influence` | the same | method: a straight bound vortex through the quarter chord induces `Gamma / (pi c)` at the three-quarter chord, which is what gives a section the slope 2 pi, so the section polar already holds it; a rectangular wing of aspect ratio 1.5 to 10 comes within 6 % of Helmbold's (1942) slope (`tests/test_weissinger.py`) |
+| 71 | Drag angle | induced drag is the lift tilted by the downwash of the trailing legs alone, at the quarter-chord point, through a second coupling matrix | `aero.py`, `_update_coupling`, `_eval_flat_strips` | induced drag of every v2 surface | choice: the induced drag is the lift tilted by the flow at the bound vortex, which the trailing wake alone gives; the three-quarter-chord angle is the lift solve's flow condition and is larger |
+| 72 | Strip width | 0.045 m target; 4 to 12 strips per panel for design v1, 8 to 12 for design v2 (`FRAME_MIN_STRIPS`) | `aero.py`, `_discretize_side`, `from_design` | resolution of every surface | numerical: with the Weissinger solve a surface of few strips is too stiff in lift. Against the vortex lattice on the five references, the reduction factor with 4 strips was +1.4 % to +4.4 % high for wings, +4.0 % to +6.1 % for tailplanes and +12.6 % to +16.6 % for fins; with 8 strips it is +1.3 % to +2.1 % for wings, +1.9 % to +2.2 % for tailplanes and +4.7 % to +7.9 % for fins (the sixth design, a kept chuck search result, is included in the ranges). Flight time did not change measurably between 4, 8 and 12 strips |
+| 73 | Spanwise drag coefficient on strips | 0.012 | `aero.py`, `_eval_flat_strips` | drag from flow along the span | tuned |
+| 74 | Bare member drag | skin friction 0.015 on wetted area, 0.18 on frontal area, crossflow coefficient 1.5 (rectangular) or 1.05 (round) | `aero.py`, `_discretize_boom`, `evaluate_forces_and_moments` | drag of every member without a surface | textbook-style values, none cited |
+| 75 | Pod drag | skin friction `0.074 / Re^0.2`, Hoerner form factor `1 + 1.5 / f^1.5 + 7 / f^3` with fineness `f` at least 1.5, crossflow 0.45 | `aero.py`, `evaluate_forces_and_moments` | drag of every body | textbook: written from memory, none cited |
+| 76 | Body Reynolds number floor | 1e4 | same | pod skin friction | numerical |
+| 77 | Stability report constants | cruise CL 0.6, slopes fitted at 0, 2 and 4 degrees, 2 degrees of sideslip at 2 degrees of angle of attack, speed floor 3 m/s | `stability.py` | the figures `soarsim validate` reports. They do not change a flight | choice |
+| 78 | Throw curve | 24 J of energy, 0.12 kg effective arm mass | `materials.py`, `THROW_ENERGY_J`, `ARM_EFFECTIVE_MASS_KG` | the launch speed limit | rule: one curve for every class |
 
 ## Not in the register
 

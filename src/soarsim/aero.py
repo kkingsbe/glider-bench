@@ -26,6 +26,12 @@ from soarsim.structure import BoomModel, StructuralModel, SurfaceSideModel, Vali
 TAB_EFFECTIVENESS = 0.8
 
 
+# Fewest strips to a panel of a design v2 surface (a v1 surface keeps 4). The coupled solve needs them: against a
+# converged vortex-lattice solution a fin of one panel and aspect ratio 1 to 1.5 carries about 16 % too much lift
+# with 4 strips, 7 % with 8 and 5 % with 12; a tailplane 6 %, 2 % and 1 %. Flight time cost is not measurable.
+FRAME_MIN_STRIPS = 8
+
+
 def tab_increments(chord_frac: float, deflection_deg: float) -> tuple[float, float, float]:
     """Section increments of a plain flap of chord fraction `cf` deflected `delta`, trailing edge
     toward the lower face when positive: (lift shift in angle of attack, pitching moment about the
@@ -197,7 +203,9 @@ class AeroModel:
         self.cg_ref_m = cg_ref_m.copy()
         self.vlm_calibrated = vlm_calibrated
         self._influence = None
+        self._influence_wake = None
         self._coupling = None
+        self._drag_coupling = None
         self._removed = None
 
         # Fast index map by surface name
@@ -313,7 +321,7 @@ class AeroModel:
                     polar_cache[key] = (plate_polar(foil.camber_frac, foil.thickness_frac)
                                         if isinstance(foil, PlateSection) else parse_airfoil(foil, validate=False).polar())
                 polars.append(polar_cache[key])
-            batch = cls._discretize_side(side_model, polars)
+            batch = cls._discretize_side(side_model, polars, FRAME_MIN_STRIPS if model.frame is not None else 4)
             cls._apply_tabs(batch, design, s_name, side_model)
             # Roughness belongs to the surface's build method, which is the design's unless the surface names its own.
             batch.roughness = np.full(len(batch.chords), get_construction_profile(
@@ -387,8 +395,9 @@ class AeroModel:
     def _discretize_side(
         side_model: SurfaceSideModel,
         section_polars: list[AirfoilPolar],
+        min_strips: int = 4,
     ) -> _StripBatch:
-        """Discretize one surface side into spanwise aerodynamic strips."""
+        """Discretize one surface side into spanwise aerodynamic strips, at least `min_strips` to a panel."""
         le = side_model.station_le_m
         te = side_model.station_te_m
         n_sec = len(le)
@@ -409,7 +418,7 @@ class AeroModel:
 
         for p in range(n_sec - 1):
             panel_span = float(np.linalg.norm(le[p + 1] - le[p]))
-            n_sub = max(4, min(12, int(math.ceil(panel_span / 0.045))))
+            n_sub = max(min_strips, min(12, int(math.ceil(panel_span / 0.045))))
             pa = section_polars[p]
             pb = section_polars[p + 1]
             a0_a = sec_alpha0[p]
@@ -543,25 +552,53 @@ class AeroModel:
         )
 
     def _build_influence(self):
-        """Linearized lifting line using the actual ordered 3D quarter-chord edges.
+        """Weissinger lifting surface using the actual ordered 3D quarter-chord edges.
 
-        Each trailing leg is a semi-infinite vortex along -x. Opposite legs
-        with equal circulation cancel at a shared edge, including a seam.
-        A finite core regularizes near-coincident wake encounters.
+        Each strip is a horseshoe vortex: a bound segment along its quarter-chord edge and two semi-infinite
+        trailing legs along -x. Opposite legs with equal circulation cancel at a shared edge, including a seam.
+        A finite core regularizes near-coincident encounters.
+
+        Two matrices come out of it, both per unit section lift coefficient (Gamma/V = c*Cl/2):
+
+        * `_influence`, the lift influence. The flow condition is met at the 3/4-chord point of each strip, where the
+          whole horseshoe (bound segment and legs) acts. The strip's own section already contains the flow of a
+          two-dimensional bound vortex, whose value 1/(2 pi) per unit Cl at that point is taken out again, so what
+          is left is the induced angle of the finite wing. At high aspect ratio it is the lifting-line angle; at low
+          aspect ratio it is larger, so the lift slope is lower than Prandtl's.
+        * `_influence_wake`, the downwash of the trailing legs alone at the quarter-chord point. That is the angle
+          that tilts the lift into induced drag.
         """
         edges = np.vstack([b.edges_b for b in self._batches])
         wake_axis = np.array([-1., 0., 0.])
-        core2 = (0.02 * self._flat_chords[:, None])**2
+        chords = self._flat_chords
+        core2 = (0.02 * chords[:, None])**2
+        e_up = self._flat_e_up
 
-        def legs(origin):
-            r = self._flat_centers[:, None, :] - origin[None, :, :]
+        def legs(origin, point):
+            r = point[:, None, :] - origin[None, :, :]
             cross = np.cross(wake_axis, r)
             distance = np.sqrt(np.sum(r*r, axis=2) + core2)
             strength = (1 - r[:, :, 0] / distance) / (4*np.pi*(np.sum(cross*cross, axis=2) + core2))
-            return strength * np.einsum("ijk,ik->ij", cross, self._flat_e_up)
+            return strength * np.einsum("ijk,ik->ij", cross, e_up)
+
+        def bound(point):
+            # Straight vortex segment from A to B (Katz and Plotkin), the direction `legs(B) - legs(A)` implies.
+            r1 = point[:, None, :] - edges[None, :, 0, :]
+            r2 = point[:, None, :] - edges[None, :, 1, :]
+            r0 = (edges[:, 1] - edges[:, 0])[None, :, :]
+            cross = np.cross(r1, r2)
+            n1 = np.maximum(np.linalg.norm(r1, axis=2), 1e-9)
+            n2 = np.maximum(np.linalg.norm(r2, axis=2), 1e-9)
+            along = np.sum(r0 * (r1 / n1[:, :, None] - r2 / n2[:, :, None]), axis=2)
+            strength = along / (4*np.pi * (np.sum(cross*cross, axis=2) + core2 * np.sum(r0*r0, axis=2)))
+            return strength * np.einsum("ijk,ik->ij", cross, e_up)
 
         # Gamma/V = c*Cl/2. Solve all panels together, even at right-angle folds.
-        self._influence = (legs(edges[:, 1]) - legs(edges[:, 0])) * (0.5*self._flat_chords)
+        half_chord = 0.5 * chords
+        trailing = lambda point: legs(edges[:, 1], point) - legs(edges[:, 0], point)
+        control = self._flat_centers - half_chord[:, None] * self._flat_e_fwd
+        self._influence_wake = trailing(self._flat_centers) * half_chord
+        self._influence = (trailing(control) + bound(control)) * half_chord + np.eye(self._n_strips) / (2*np.pi)
         self._update_coupling(set())
 
     def _update_coupling(self, removed):
@@ -576,6 +613,8 @@ class AeroModel:
         # Limit gain for almost coincident wake lines.
         u, singular, vt = np.linalg.svd(system)
         self._coupling = (vt.T / np.maximum(singular, 0.5)) @ u.T - eye
+        # The trailing wake's induced angle for the circulation that solve gives.
+        self._drag_coupling = 2*np.pi * self._influence_wake * active @ (eye + self._coupling)
         self._removed = frozenset(removed)
 
     def _calibrate_lifting_line_fallback(self, model: StructuralModel) -> None:
@@ -772,9 +811,13 @@ class AeroModel:
         if self._coupling is not None:
             incidence = (alpha_geom - alpha0) * (1 - blend_stall)
             induced = self._coupling @ incidence
+            induced_wake = self._drag_coupling @ incidence
             if strip_alt_m is not None:
+                # The ground weakens the downwash of the trailing wake, not the lift's own flow condition.
                 g = 16 * np.maximum(strip_alt_m, 0.02) / self.ref_span_m
-                induced *= g*g / (1 + g*g)
+                phi = g*g / (1 + g*g)
+                induced = induced - (1 - phi) * induced_wake
+                induced_wake = phi * induced_wake
             alpha_lookup = alpha_tab + induced * (1 - blend_stall)
         re = np.maximum(v2d * chords / AIR_KINEMATIC_VISCOSITY_M2_S, 1.5e4)
 
@@ -839,9 +882,9 @@ class AeroModel:
         else:
             cd = cd_p + (1.0 - blend_stall) * k_ind * (cl * cl)
         if self._coupling is not None:
-            # Lift tilts aft by the induced angle. This replaces the isolated
+            # Lift tilts aft by the downwash angle of the trailing wake. This replaces the isolated
             # aspect-ratio term, so induced drag is counted only once.
-            cd = cd_p + np.maximum(0., (alpha_tab - alpha_lookup) * cl)
+            cd = cd_p + np.maximum(0., -induced_wake * (1 - blend_stall) * cl)
         q_dyn = 0.5 * AIR_DENSITY_KG_M3 * v2d_sq
         lift_mag = q_dyn * areas * cl
         drag_mag = q_dyn * areas * cd

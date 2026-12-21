@@ -300,7 +300,8 @@ A class can set:
 - reinforcement limits (how much carbon or spruce),
 - mass limits.
 
-All classes share one throw curve and release height.
+All classes share one throw curve and release height. Both were reviewed on 2026-12-21 and kept
+as they are: 24 J shared with a 0.12 kg arm, released at 1.8 m (see "Throw curve review").
 
 The rule numbers start from real competition and hobby conventions where one exists, are
 adjusted where the simulator needs it, and are approved before use.
@@ -311,11 +312,15 @@ Decided 2026-12-20 unless marked proposed. The carbon limits were approved 2026-
 of the four classes other than Open are proposed: they are the working values, and are constants
 that can be changed without other work.
 
+Enforced in code since 2026-12-21 for v2 designs: the values live in `CLASS_RULES` in
+`src/soarsim/classes.py`, with class ids `chuck`, `built_up`, `foamie`, `printed` and `open`.
+v1 designs and the legacy class names (`balsa_rib`, `foamboard`, `printed_pla`) are unchanged.
+
 | Class | Build methods | Member stock | Skins | Span and length | Carbon stock |
 | :--- | :--- | :--- | :--- | :--- | :--- |
 | Chuck | `plate` of a balsa grade | balsa grades, basswood, spruce | none | 0.60 m (proposed) | none |
 | Built-up | `balsa_rib`, with or without the D-box | woods, bamboo, carbon | any covering | 1.50 m (proposed) | 20 g |
-| Foamie | `foamboard`, `plate` of `xps` or `foamboard`, `foam_core` | woods, bamboo, carbon | tape, film, paper; no balsa sheeting | 0.80 m (proposed) | 10 g |
+| Foamie | `foamboard`, `plate` of `xps` or `foamboard`, `foam_core` | woods, bamboo, carbon, `xps`, `foamboard` | tape, film, paper; no balsa sheeting | 0.80 m (proposed) | 10 g |
 | Printed | `printed_pla` | `pla`, `lw_pla`, carbon | none | 1.00 m (proposed) | 15 g |
 | Open | all | all | all | 10 m | no limit |
 
@@ -326,14 +331,81 @@ that can be changed without other work.
   wood class, limits carbon by role (spars, leading edges, joiners, the tail boom). The
   numbers each allow one light spar and one tail boom at the class's size: for Foamie a
   0.5 x 5 mm strip across 0.8 m (3 g) and 0.5 m of 6 mm tube (6.5 g).
-- **Open spans up to 10 m.** The schema's own limits (the 1.5 m envelope, pod length, rib
-  spacing) and the solver's cost at that size are to be checked before Open runs.
+- **Open spans up to 10 m.** Checked 2026-12-21 with a 9 m, 2 kg test design: it validates and
+  flies (44 m in calm air), and one flight costs about four times the starter's. What limits a
+  glider that size is the throw (under 5 m/s at 2 kg), the room for lead at a ballast point,
+  the 3 m limit on one member segment and the 0.8 m pod. None of these was changed.
 - **No mass limits in any class.** The shared throw curve already penalises a glider that is
   too heavy or too light.
 - **Where the sizes come from.** 1.50 m is the v1 envelope and the F3K hand-launch limit. The
   AMA outdoor hand-launch glider limit is 1 m of projected span; two balsa kits read were 457 and
   495 mm. 762 mm (30 inches) recurs for small foam and rubber models. No convention was found for
   printed gliders. FAI F1N and the BMFA chuck glider rules could not be opened.
+
+### Reference gliders
+
+One hand-tuned design per class, `examples/reference_<class>_v2.yaml`, built 2026-12-21 for review.
+Each is legal in its class, statically stable and unbroken on all 20 seeds. Scores are the mean
+landing distance over the 20 standard-track validation seeds.
+
+| Class | Reference | Class starter | Mass | Span | Carbon | Launch |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Chuck | 23.4 m | 4.7 m | 24.9 g | 0.45 m | 0 g | 16.0 m/s at 30° |
+| Foamie | 31.0 m | 6.8 m | 34.5 g | 0.80 m | 8.7 g | 17.0 m/s at 15° |
+| Printed | 34.0 m | 23.4 m | 158.7 g | 0.90 m | 11.4 g | 12.6 m/s at 0° |
+| Built-up | 37.8 m | 19.7 m | 97.5 g | 0.90 m | 0 g | 14.0 m/s at 0° |
+| Open | 44.9 m | 19.7 m | 184.1 g | 1.50 m | 35.0 g | 12.4 m/s at 3° |
+
+What building them showed, for the exploit review:
+
+- **Launch speed is the main lever in every class.** Each reference is thrown at 88 to 99 % of the
+  throw limit, and each score rose with speed up to the limit. The flights last 3 to 6 s at an
+  effective glide ratio of 1.6 to 4.7: a fast dash, not a glide.
+- **Trim is a narrow peak.** One degree of wing or tail incidence moved the score by 10 to 20 m in
+  four classes, because the glider is released far above its trim speed.
+- **Open is not won by size.** Score against span peaked at 1.2 to 1.5 m (43 to 45 m) and fell to
+  41 m at 2 m and 33 m at 3 m, as the throw limit falls with mass. Nothing above 3 m was tried.
+- **Which limits bind.** Foamie used its whole 0.80 m. Built-up used 0.90 of 1.50 m and no carbon.
+  Chuck was flat from 0.40 to 0.55 m. The Open reference is a Built-up design with 35 g of carbon.
+- **No score kept rising toward an unbuildable value** of static margin, tail size or spar size.
+  Launch elevation above about 15° was not rewarded. The hand search also found no gain from
+  downward throws, but the throw curve review below did: Printed and Built-up score best thrown
+  9 to 12° downward.
+
+### Throw curve review
+
+Reviewed 2026-12-21 because every reference is won by launch speed. **Decision: the throw stays at
+24 J and the release at 1.8 m.** Each reference was re-tuned under each rule (launch speed, launch
+elevation and tailplane incidence only, by a short search on 5 seeds) and scored on the 20
+validation seeds. The airframes were not redesigned for the weaker throws.
+
+| Throw rule | Chuck | Foamie | Built-up | Printed | Open | Flight time | Lost per 1° of trim error |
+| :--- | ---: | ---: | ---: | ---: | ---: | :--- | ---: |
+| 24 J (kept) | 27.9 m | 32.4 m | 40.7 m | 41.4 m | 44.6 m | 3.4 to 5.9 s | 63 % |
+| 12 J | 23.2 m | 24.3 m | 27.4 m | 25.1 m | 26.1 m | 3.8 to 5.0 s | 46 % |
+| 6 J | 15.9 m | 17.5 m | 18.3 m | 15.2 m | 18.4 m | 3.1 to 4.4 s | 37 % |
+| 3 J | 10.3 m | 12.9 m | 12.3 m | 8.6 m | 8.9 m | 2.3 to 3.3 s | 28 % |
+| 6 J, released from 6 m | 33.5 m | 28.0 m | 41.7 m | 24.8 m | 28.0 m | 6.8 to 8.9 s | 40 % |
+
+- **The full throw was best in all 33 cases** (the 25 above and 8 starter cases). Throwing 20 %
+  softer costs about a third of the score at 24 J and at 6 J alike, so a weaker throw does not
+  make launch speed matter less. It does not make flights longer either; only a higher release does.
+- **A weaker throw softens the trim peak** and moves the advantage from heavy gliders to light
+  ones. It also unloads the structure: one flight in 20 broke for three designs at 24 J and
+  none at 6 J or below.
+- **Re-tuning beat the hand-built references at 24 J:** Printed 34.0 to 41.4 m and Built-up 37.8
+  to 40.7 m (one of 20 flights broken), both thrown downward at the full limit.
+- **Under 24 J the airframe is a small part of the score.** The Foamie starter, re-trimmed and
+  thrown at the limit, scores 32.1 m against the reference's 32.4 m. The Built-up and Printed
+  starters reach about 80 % of their references.
+- **Open for the exploit review: darts.** A Chuck-legal dart (14 cm span, 30 mm chord flat plate
+  wing, 17 g, lobbed at 30°) scores 28.1 m at 24 J, level with the best Chuck glider. A stone
+  thrown at the limit, without drag, would land at 35 m for Chuck and 33 m for Foamie. At 12 J
+  the glider beats the same dart 23.2 m to 17.3 m. Neither was optimised. If the exploit review
+  confirms it, the fix is a class rule (a minimum wing area, for example), not the throw.
+- **The curve is not strong by real standards.** One hobbyist source gives about 18 m/s for a
+  typical javelin-style throw of a radio-controlled hand-launch glider, where the curve gives
+  about 11 m/s at that weight. No measured data was found for either number.
 
 Agents see the rules as competition class rules. The schema reference given to the
 agent carries the material property table.
