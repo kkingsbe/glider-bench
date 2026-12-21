@@ -1,6 +1,6 @@
 import { useMemo, useRef } from "react";
-import { useBox } from "./hooks";
-import { PlotSvg } from "./PlotSvg";
+import { useBox } from "../lib/useBox";
+import { PlotSvg } from "../lib/PlotSvg";
 import { firstPlot, FIRST_H, SCORE_NOTE } from "./signature";
 import { plotStyles } from "./styles";
 import s from "./Panels.module.css";

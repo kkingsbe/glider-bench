@@ -25,7 +25,7 @@ import {
   type SortState,
 } from "./columns";
 import type { CacheEntry } from "./paths";
-import { PlotSvg } from "./PlotSvg";
+import { PlotSvg } from "../lib/PlotSvg";
 import { RunRow } from "./RunRow";
 import { axisPlot, SCORE_NOTE } from "./signature";
 import type { Run } from "./types";

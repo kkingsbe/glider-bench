@@ -6,7 +6,7 @@ import { useShell } from "../shell/ShellContext";
 import { RUNS_KEY, useRuns } from "./api";
 import { FieldPanel } from "./FieldPanel";
 import { FirstPanel } from "./FirstPanel";
-import { useSettled } from "./hooks";
+import { useSettled } from "../lib/useBox";
 import { LivePanel } from "./LivePanel";
 import { PathLoader, type CacheEntry } from "./paths";
 import { RunsSection } from "./RunsSection";

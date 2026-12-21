@@ -2,14 +2,6 @@ import { useEffect, useRef, useState, type KeyboardEvent } from "react";
 import { CheckIcon, CopyIcon } from "./icons";
 import c from "./common.module.css";
 
-/**
- * Markup from the legacy drawing code (a wind mark, a break mark, the status mark) that arrives as a string. The wrapper takes
- * no part in layout (`display: contents`), so the svg is laid out as the child of whatever holds it.
- */
-export function Raw({ html }: { html: string }) {
-  return <span style={{ display: "contents" }} dangerouslySetInnerHTML={{ __html: html }} />;
-}
-
 async function copyText(text: string): Promise<boolean> {
   try {
     await navigator.clipboard.writeText(text);
