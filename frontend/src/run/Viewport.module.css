@@ -1,0 +1,212 @@
+.expand {
+  flex: none;
+  margin-left: 4px;
+}
+.view {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+}
+/* Tabs left, tools right, never over each other. The tools drop their words (below, by the column's own width), and only as a last resort scroll. */
+.vbar {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  gap: var(--s2);
+  min-height: 36px;
+  padding: 0 var(--s2) 0 4px;
+  border-bottom: 1px solid var(--line);
+}
+.vbar :global(.tabs) {
+  flex: none;
+}
+.vtools {
+  display: flex;
+  align-items: center;
+  flex: 1 1 0;
+  min-width: 0;
+  padding: 0 3px;
+  overflow-x: auto;
+  overflow-y: hidden;
+}
+.vctl {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex: none;
+  margin-left: auto;
+}
+.vbar :global(.btn):global(.small) {
+  height: 24px;
+  min-width: 24px;
+}
+.vbar .tool {
+  gap: 6px;
+}
+.vbar .seg :global(.btn) {
+  gap: 0;
+}
+.seg {
+  display: inline-flex;
+}
+.seg :global(.btn) {
+  border-radius: 0;
+  margin-left: -1px;
+}
+.seg :global(.btn):first-child {
+  border-radius: var(--r) 0 0 var(--r);
+  margin-left: 0;
+}
+.seg :global(.btn):last-child {
+  border-radius: 0 var(--r) var(--r) 0;
+}
+.seg :global(.btn)[aria-pressed="true"] {
+  position: relative;
+  z-index: 1;
+}
+
+.stage {
+  position: relative;
+  flex: 1;
+  min-height: 120px;
+  background: var(--plate);
+}
+.plate {
+  position: absolute;
+  inset: 0;
+}
+.stageNote {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  text-align: center;
+  padding: var(--s5);
+  pointer-events: none;
+  color: var(--ink-2);
+}
+
+/* Standalone toggles (Wind, Auto-rotate): ink border, --raised fill, weight 600, and a 6px square that is filled when on. */
+:global(.rd) .tool[data-k] {
+  color: var(--ink-2);
+  border-color: var(--line);
+}
+:global(.rd) .tool[data-k]:hover:not(:disabled) {
+  color: var(--ink);
+}
+:global(.rd) .tool[data-k][aria-pressed="true"] {
+  color: var(--ink);
+  background: var(--raised);
+  border-color: var(--ink);
+  font-weight: 600;
+}
+:global(.rd) .tool[data-k] .lbl {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  color: inherit;
+  font-weight: inherit;
+}
+.mark {
+  flex: none;
+  width: 6px;
+  height: 6px;
+  border: 1px solid var(--ink-2);
+}
+:global(.rd) [aria-pressed="true"] .lbl > .mark {
+  background: var(--ink);
+  border-color: var(--ink);
+}
+
+/* One of many (camera): one joined control; the selected cell is inverted (--ink fill, --ground text); the others are quiet. */
+:global(.rd) .seg :global(.btn) {
+  color: var(--ink-2);
+  background: transparent;
+  border-color: var(--line);
+}
+:global(.rd) .seg :global(.btn):hover:not(:disabled) {
+  color: var(--ink);
+  background: var(--raised);
+}
+:global(.rd) .seg :global(.btn)[aria-pressed="true"],
+:global(.rd) .seg :global(.btn)[aria-pressed="true"]:hover:not(:disabled) {
+  position: relative;
+  z-index: 1;
+  color: var(--ground);
+  background: var(--ink);
+  border-color: var(--ink);
+  font-weight: 600;
+}
+:global(.rd) .seg :global(.btn):focus-visible {
+  position: relative;
+  z-index: 2;
+}
+
+/* The viewport bar adapts to the right column's own width (it also depends on the 980px single-column switch).
+   Order of giving up words: Reset view, Auto-rotate, Wind, Expand. The Chase/Orbit/Side/Top words go last: the tools scroll before that. */
+/* The viewport bar adapts to the right column's own width (it also depends on the 980px single-column switch).
+   Order of giving up words: Reset view, Auto-rotate, Wind, Expand. The Chase/Orbit/Side/Top words go last: the tools scroll before that. */
+@container viz (max-width: 720px) {
+  .vbar[data-view="replay"] .reset .lbl {
+    display: none;
+  }
+}
+@container viz (max-width: 670px) {
+  .vbar[data-view="replay"] .wind .lbl {
+    display: none;
+  }
+}
+@container viz (max-width: 620px) {
+  .vbar[data-view="replay"] .expand .lbl {
+    display: none;
+  }
+}
+@container viz (max-width: 600px) {
+  .vbar[data-view="model"] .reset .lbl {
+    display: none;
+  }
+}
+@container viz (max-width: 540px) {
+  .vbar[data-view="model"] .rotate .lbl {
+    display: none;
+  }
+}
+@container viz (max-width: 500px) {
+  .vbar[data-view="model"] .expand .lbl {
+    display: none;
+  }
+}
+@container viz (max-width: 460px) {
+  .vbar[data-view="exposure"] .reset .lbl {
+    display: none;
+  }
+}
+@container viz (max-width: 400px) {
+  .vbar[data-view="exposure"] .expand .lbl {
+    display: none;
+  }
+}
+
+@media (forced-colors: active) {
+  /* one of many (camera): the selected cell is Highlight */
+  :global(.rd) .seg :global(.btn)[aria-pressed="true"],
+  :global(.rd) .seg :global(.btn)[aria-pressed="true"]:hover:not(:disabled) {
+    forced-color-adjust: none;
+    color: HighlightText;
+    background: Highlight;
+    border-color: Highlight;
+  }
+  /* standalone toggles (Wind, Auto-rotate): Highlight border and text, and the 6px mark filled (on) or hollow (off) */
+  :global(.rd) .tool[data-k][aria-pressed="true"] {
+    border-color: Highlight;
+  }
+  .mark {
+    background: ButtonFace;
+    border-color: ButtonText;
+  }
+  :global(.rd) [aria-pressed="true"] .lbl > .mark {
+    background: Highlight;
+    border-color: Highlight;
+  }
+}

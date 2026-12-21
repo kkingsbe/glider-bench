@@ -11,7 +11,11 @@ from functools import cache
 from typing import Any
 
 from . import materials as mat
-from .schema import DEFAULT_DESIGN_VERSION, GliderDesign, GliderDesignV2
+from .schema import (
+    CORE_SHEETING_THICKNESS_RANGE_M, DBOX_SHEET_THICKNESS_RANGE_M, DEFAULT_DESIGN_VERSION,
+    FOAMBOARD_PLATE_THICKNESS_M, PLATE_CAMBER_MAX, PLATE_RATIO_RANGE, PLATE_THICKNESS_RANGE_M,
+    STATION_FRAME, TAB_CHORD_FRAC_RANGE, TAB_DEFLECTION_MAX_DEG, GliderDesign, GliderDesignV2,
+)
 
 _MODEL_ORDER = (
     "GliderDesign",
@@ -30,20 +34,26 @@ _SEMANTIC_RULES = f"""\
 
 ### Placement
 
-- Body coordinates are `[x, y, z]` in metres, with +x forward, +y right and +z down.
-  Boom and surface names must be unique across both lists. Names do not set orientation.
+- Start the file with `frame: station`. Coordinates are `[x, y, z]` in metres: x is measured
+  **aft** from a datum you choose (putting the nose at x = 0 is usual), y is to the right and
+  z is up. The nose is the end of the airframe with the smallest x and the tail is the end
+  with the largest x. The glider is thrown nose first. Names do not set orientation.
+- Boom and surface names must be unique across both lists. A boom's `start` and `end` can be
+  given in either order.
 - Mark at most one boom `is_primary: true`. It must have no parent. Otherwise the first
   parentless boom is primary. Every component must physically connect back to it.
   Secondary booms and surfaces can attach to booms or surfaces. A secondary boom with
   no parent must touch another boom. Pods and ballast attach only to booms.
-- A surface's `root_le` sets the absolute root leading edge. If omitted, `parent_station`
-  places it along the parent boom from start to end (default 0.5) or along the parent
-  surface's leading edge from root to tip by distance (default 1). An explicit root
-  still has to meet the parent boom or the selected parent surface chord.
+- A surface's `root_le` sets the absolute root leading edge. The chord runs aft from it, so
+  the root trailing edge is at `root_le` x + `chord_m` (at zero incidence). If `root_le` is
+  omitted, `parent_station` places it along the parent boom from start to end (default 0.5)
+  or along the parent surface's leading edge from root to tip by distance (default 1). An
+  explicit root still has to meet the parent boom or the selected parent surface chord.
 - Set root `length_m` to 0. Each later section has positive length and sets sweep and
   dihedral for the panel **ending** there. A dihedral of 0° extends right and +90° goes
-  up. `single` builds one side. `mirrored` reflects across y=0 and requires root y >= 0.
-  Each station's angle is `incidence_deg + twist_deg`.
+  up (+z). Positive sweep moves the next leading edge aft (+x). `single` builds one side.
+  `mirrored` reflects across y=0 and requires root y >= 0. Each station's angle is
+  `incidence_deg + twist_deg`, positive leading edge up.
 - Measure `position_frac` from boom start to end. Ballast requires exactly one of
   `position_frac` or `x_m` within the boom's x range. Pod length must be at least
   1.5 times its maximum diameter, with wall >= {mat.MIN_POD_WALL_M:g} m and < 45% of diameter.
@@ -76,11 +86,14 @@ _SEMANTIC_RULES = f"""\
   side spanning at least 0.15 m, 1g self-weight tip droop must be <= 50% of its span.
 - Launch speed in m/s must be <= `sqrt(2 * {mat.THROW_ENERGY_J:g} / ({mat.ARM_EFFECTIVE_MASS_KG:g} + mass_kg))` using total glider mass.
 
-Run `soarsim validate design.yaml` to check the assembled design after editing.
+Run `soarsim validate design.yaml` to check the assembled design after editing. Besides
+the checks above it reports, in the same station frame: where the nose, tail and each surface
+sit, the CG as a percentage of the main wing's mean aerodynamic chord (MAC), the neutral
+point, the pitch static margin and the yaw stability derivative.
 """
 
 
-_V2_ORDER = ("GliderDesignV2", "StockSpec", "MemberSpec", "StationSpec", "GraphAirfoil",
+_V2_ORDER = ("GliderDesignV2", "StockSpec", "MemberSpec", "StationSpec", "GraphAirfoil", "PlateAirfoil",
              "JointSpec", "SurfaceSpec", "PanelStructure", "BodySpec", "PointMassSpec", "GraphLaunch")
 
 _V2_RULES = f"""\
@@ -90,7 +103,9 @@ _V2_RULES = f"""\
   without whitespace. Quote IDs that YAML interprets as numbers or booleans.
   Resolve references within each named map. Declaration order is irrelevant.
   All numbers must be finite. Use metres, kilograms, degrees and m/s.
-- `points_m` holds [x, y, z] in body axes (+x forward, +y right, +z down).
+- `points_m` holds [x, y, z] in the station frame: x is measured aft from a datum
+  you choose, so the nose is at the smallest x and the tail at the largest. +y is
+  right and +z is up. `frame: station` is optional and the only frame accepted.
   Each member names one `stock` ID and a `path` of point IDs. Each consecutive pair
   defines a straight segment longer than 0.0001 m. Never duplicate segments.
 - All members must connect to `reference_member`. Cycles are allowed. Use a joint
@@ -104,13 +119,29 @@ _V2_RULES = f"""\
   surface. Its spar is counted once. Uncovered members also contribute drag.
   Map every point on the spar exactly once to a `sections` ID in `stations`.
   There is no implicit mirroring. Supply every segment explicitly.
+- A surface may instead give a `path` of at least two point IDs and no `spar`.
+  Give exactly one of the two. A spar-less surface is its own member, named by
+  the surface ID, which must not equal a `members` ID. Its structure is only its
+  own sheet, shell or strips. It needs no stock, and the spar size and spar
+  fit checks do not apply. `reference_member`, a joint, a seam, a body's `member`
+  and a mass may name it or its points. `members` may be empty if at least one
+  surface has a `path`. Its stations must cover `path` exactly.
+- Every load-carrying layer of a surface is checked for stress, not only the
+  spar: the `balsa_rib` leading and trailing edge strips and D-box, the `foamboard` sheet,
+  the `printed_pla` shell and the `foam_core` core and sheeting. All layers of a segment share its curvature, so
+  each carries stress in proportion to its stiffness and fails at its own
+  material's strength. Ribs carry no spanwise load, and neither does any covering (film,
+  tissue, tape or paper): by rule only balsa sheeting is a structural skin. A
+  segment breaks when its most stressed layer does.
 - Span follows path order projected into y-z (minimum projection 0.00001 m).
   Normalize each projected direction. At a bend normalize the sum of both adjacent
   unit directions. Reversals and folded panels are invalid. The local upper normal
-  is span cross +x. Positive incidence tilts the chord nose toward this normal.
-  With f = `spar_x_frac`, c = `chord_m`, i = `incidence_deg` and point P,
+  is +x cross span, so a spar path running left to right (toward +y) has its upper
+  face toward +z. Positive incidence tilts the leading edge toward this normal.
+  With f = `spar_x_frac`, c = `chord_m`, i = `incidence_deg`, point P and forward = -x,
   use `d = cos(i) * forward + sin(i) * normal`. The leading edge is P + f*c*d
-  and the trailing edge is P - (1-f)*c*d. Edges interpolate between stations.
+  and the trailing edge is P - (1-f)*c*d, so at zero incidence the chord runs
+  aft (+x) from the leading edge. Edges interpolate between stations.
 - An optional `seam` names two distinct surface IDs ending at the joint. Both
   leading and trailing endpoints must match within 0.0001 m. The two panels
   must leave the joint in distinct projected directions.
@@ -118,6 +149,32 @@ _V2_RULES = f"""\
   Its long axis follows the member. Length must be at least 1.5 times diameter
   and wall thickness below 45% of diameter. A mass attaches via `at` to a point
   on a member. Each mass and each shell contributes separately.
+- Ballast must fit. Lead takes `mass_kg / {mat.BALLAST_DENSITY_KG_M3:g}` m3, and all masses at one point share
+  that point's space. A pod centred on the point offers half its internal volume,
+  `0.5 * 4/3 * pi * (L/2 - w) * (D/2 - w)^2` (a rule of this design space: the member passes through and the
+  tapered ends cannot be filled). Otherwise the members through the point offer, each, the bore area of
+  hollow stock or half the cross section of solid stock (lead let into drilled holes or a slot), times
+  `min({mat.BALLAST_MEMBER_LENGTH_M:g} m, the member's total length)`; the members add up. A spar-less
+  surface has no stock and offers nothing. A point with a pod and members offers the larger of the two. Too
+  much lead is an error naming the point, the lead volume, the space and where it comes from. The
+  strength lost to the holes is not modelled.
+- A surface may carry fixed trim tabs, `tabs: [{{between: [point, point], chord_frac, deflection_deg}}]`:
+  a bend of the trailing edge, set at build time, over every segment of the surface's path between the
+  two points (any order; they need not be adjacent). Tabs on one surface must not overlap. `chord_frac` is
+  the tab chord over the local chord, {TAB_CHORD_FRAC_RANGE[0]:g} to {TAB_CHORD_FRAC_RANGE[1]:g}.
+  `deflection_deg` is -{TAB_DEFLECTION_MAX_DEG:g} to {TAB_DEFLECTION_MAX_DEG:g}. Positive bends the trailing edge
+  toward the lower face (opposite the surface's upper normal), which adds lift toward the upper normal.
+  Tailplane example: its upper normal is up, so `deflection_deg: -5` is trailing edge up, less lift on
+  the tail, nose-up trim. Fin example: a fin on a path running upward has its upper normal toward -y
+  (port, in the station frame), so `deflection_deg: 5` bends the trailing edge to starboard, pushes the
+  fin to port and yaws the nose to starboard. Tabs work on every build method and add no mass and no
+  structure. The aerodynamics is thin-airfoil plain-flap theory (Glauert) with a flap effectiveness of
+  0.8, an assumption for low Reynolds number: the section is read at an angle of attack raised by
+  `0.8 * delta * (1 - (theta_f - sin theta_f) / pi)`, its pitching moment about the quarter chord
+  changes by `-0.8 * delta * sin theta_f * (1 - cos theta_f) / 2` and its profile drag rises by
+  `1.7 * cf^1.38 * sin(delta)^2` (a textbook correlation quoted from memory, not verified against
+  its source), with `cf` the chord fraction, `delta` the deflection in radians and
+  `theta_f = acos(2 cf - 1)`. The lift and moment fade out as the strip stalls, the drag does not.
 
 ### Construction and launch
 
@@ -133,14 +190,78 @@ _V2_RULES = f"""\
   a {mat.FOAMBOARD_SHEET_THICKNESS_M:g} m sheet at maximum thickness (0.0001 m tolerance).
 - `printed_pla` uses shell walls {mat.MIN_PRINT_WALL_M:g}–{mat.MAX_PRINT_WALL_M:g} m thick, ribs at least
   {mat.CONSTRUCTION_PROFILES["printed_pla"].min_rib_thickness_m:g} m thick and spacing >= {mat.MIN_RIB_SPACING_M:g} m.
+- Each surface is built by one method: `balsa_rib`, `foamboard`, `printed_pla`, `plate` or `foam_core`. Set it
+  with `structure.method`. When omitted the surface uses the design's `construction`, which stays
+  required and is the default. The method decides the surface's mass and layers, its construction
+  checks above, whether `covering` and `balsa_grade` apply (`balsa_rib` and `foam_core` only) and its profile-drag
+  roughness factor. One glider may mix methods, for example a `foamboard` wing and a `balsa_rib`
+  tail on a carbon boom. When the run restricts the construction class, every surface's method must
+  equal that class.
+- A `plate` surface is a flat or circular-arc cambered sheet of one material and constant thickness,
+  as the whole surface. It needs `plate_material` (`balsa_light`, `balsa`, `balsa_hard`, `basswood`,
+  `xps` or `foamboard`) and `plate_thickness_m` ({PLATE_THICKNESS_RANGE_M[0]:g} to
+  {PLATE_THICKNESS_RANGE_M[1]:g} m, and exactly {FOAMBOARD_PLATE_THICKNESS_M:g} m for `foamboard`).
+  `plate_camber_frac` is the maximum camber over chord (default 0, at most {PLATE_CAMBER_MAX:g}).
+  Every station of a plate surface uses the airfoil `{{name: plate}}` (nothing else is allowed there,
+  and no other surface may use it), and `plate_thickness_m` over the station's `chord_m` must be
+  {PLATE_RATIO_RANGE[0]:g} to {PLATE_RATIO_RANGE[1]:g}. The `plate_*` fields are errors on any other
+  method, and a plate takes no `covering` or `balsa_grade`. A plate may be spar-less (`path`) or carry
+  a `spar` member such as a taped-on rod: the rod keeps its size checks, and the fit check is skipped
+  because it sits on the sheet.
+- Plate mass is density x thickness x planform area x (1 + 8/3 camber^2), with no ribs, strips or
+  covering. Its one `sheet` layer counts only the sheet thickness: camber adds no structural depth
+  because a thin curved sheet flattens under load. Local buckling is not modelled. Plate lift and
+  drag come from Balla and Vad (2022) for alpha 0 to 8 degrees, camber 0 to 8 %, Re 4e4 to 1.4e5 and
+  3 % thickness. Outside that the thickness drag factor, the pitching moment, the behaviour below zero
+  angle and the post-stall behaviour are assumptions. See `docs/design-v2/plate-polar.md`.
+- A `foam_core` surface is a foam block hot-wire cut to the station airfoils (ordinary airfoils, so
+  the usual polar). `core_material` is required and only `xps` is accepted, because the other foams
+  have no sourced properties. `core_sheeting_thickness_m` ({CORE_SHEETING_THICKNESS_RANGE_M[0]:g} to
+  {CORE_SHEETING_THICKNESS_RANGE_M[1]:g} m) adds balsa sheeting of the surface's `balsa_grade`
+  (allowed only together with the sheeting) around the whole core. `covering` is optional and means
+  bare foam when omitted. The core fields are errors on any other method. It may carry a `spar` member
+  embedded in it (the fit check applies) or be spar-less. Every station must be at least
+  {mat.FOAM_CORE_MIN_THICKNESS_M:g} m thick. Mass: core density x section area, sheeting density x thickness x
+  outline arc, covering twice its areal density x planform area, no ribs or strips. The roughness factor
+  is {mat.CONSTRUCTION_PROFILES["foam_core"].roughness_cd_factor:g}, an assumption equal to `foamboard`'s.
+  The `core` layer is the solid section from the airfoil outline, with torsion constant
+  4 I_flap I_chord / (I_flap + I_chord), an approximation. The `sheeting` layer is a closed thin
+  shell. Local buckling is not modelled.
+- `dbox_sheet_thickness_m` ({DBOX_SHEET_THICKNESS_RANGE_M[0]:g} to {DBOX_SHEET_THICKNESS_RANGE_M[1]:g} m)
+  adds a sheeted D-box to a `balsa_rib` surface that has a `spar` member (an error otherwise): balsa
+  sheeting of the surface's `balsa_grade` on the upper and lower face from the leading edge back to the
+  spar line, plus a shear web of the same thickness at the spar, as tall as the section there. It is
+  one closed cell (`dbox` layer) that adds bending and torsional stiffness and is strength checked.
+  The covering still wraps the whole surface. Local buckling of the sheeting is not modelled.
 - Length <= {mat.MAX_LENGTH_M:g} m. Span and height each <= {mat.MAX_SPAN_M:g} m. For the static 1g check
   the node nearest the CG is held fixed. At distances >= 0.15 m vertical
   deflection must be <= 50% of that distance.
 - Launch speed must be <= `sqrt(2 * {mat.THROW_ENERGY_J:g} / ({mat.ARM_EFFECTIVE_MASS_KG:g} + mass_kg))` using total glider mass.
 
 """ + _SEMANTIC_RULES[_SEMANTIC_RULES.index("### Airfoils"):_SEMANTIC_RULES.index("### Construction")] + (
-    "Run `soarsim validate design.yaml` after editing."
+    "Run `soarsim validate design.yaml` after editing. Besides the checks above it reports, in the\n"
+    "same station frame: where the nose, the tail and each surface sit, the CG as a percentage of\n"
+    "the main wing's mean aerodynamic chord (MAC), the neutral point, the pitch static margin\n"
+    "(positive is stable) and the yaw stability derivative `Cn_beta` (positive is stable)."
 )
+
+
+def _v2_materials_text() -> str:
+    return "\n".join([
+        "", "", "## Materials and coverings", "",
+        "`stock.material` and `bodies.material` take any name in the first table. `shell_material`",
+        "takes only `pla` or `lw_pla`. Each value is a fixed nominal value, and the failure stress is",
+        "the strength named in its basis. The full sources are in `docs/design-v2/materials.md`.", "",
+        mat.stock_table_markdown(), "",
+        "A `balsa_rib` surface is covered on both sides, and a `foam_core` surface may be. `structure.covering` names the covering, and",
+        "when omitted it is `film_light`. `structure.balsa_grade` (`balsa_light`, `balsa` or",
+        "`balsa_hard`, default `balsa`) sets the wood of that surface's ribs and leading and trailing",
+        "edge strips, for both mass and stiffness and strength (on a `foam_core`, of its sheeting). `covering`",
+        "and a non-default `balsa_grade` are errors on a `foamboard`, `printed_pla` or `plate` surface. A",
+        "`foam_core` has no covering unless it names one. Covering mass is twice the areal density below",
+        "times the surface area. A covering adds mass only, by rule: balsa sheeting is the only skin that",
+        "carries load.", "",
+        mat.covering_table_markdown(), ""])
 
 
 def _type_text(node: dict[str, Any], defs: dict[str, Any]) -> str:
@@ -236,13 +357,19 @@ def schema_markdown(version: int = DEFAULT_DESIGN_VERSION) -> str:
     for name, field in cls.model_fields.items():
         if field.default_factory is not None:
             root["properties"][name]["default"] = field.get_default(call_default_factory=True)
+    # A design written today always declares the station frame. The legacy frame the loader
+    # still reads for old files is not offered here.
+    root["properties"]["frame"] = {"const": STATION_FRAME}
+    if version == 1:
+        root["required"] = ["frame", *(root.get("required") or [])]
     defs = root.get("$defs") or {}
     models: dict[str, dict[str, Any]] = {cls.__name__: root, **defs}
     lines = [
         "# SoarSim design schema (`design.yaml`)",
         "",
         ("Use `schema_version: 2`. Unknown fields and duplicate keys are errors."
-         if version == 2 else "Use unversioned v1. The loader ignores unknown fields."),
+         if version == 2 else
+         "Write one unversioned v1 YAML mapping that starts with `frame: station`. The loader ignores unknown keys, so check spelling."),
         "Nest each named type under its field. A vertical bar separates alternatives.",
         "Omitting an optional field uses its default. The assembly rules below explain",
         "conditional requirements and how the simulator resolves missing dimensions.",
@@ -277,5 +404,5 @@ def schema_markdown(version: int = DEFAULT_DESIGN_VERSION) -> str:
             )
         lines.append("")
 
-    lines += [_V2_RULES if version == 2 else _SEMANTIC_RULES]
+    lines += [_V2_RULES + _v2_materials_text() if version == 2 else _SEMANTIC_RULES]
     return "\n".join(lines).rstrip() + "\n"

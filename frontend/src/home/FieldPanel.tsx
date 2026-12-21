@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { fmtMetres, modelName } from "../legacy/format.js";
-import { useBox } from "./hooks";
-import { PlotSvg } from "./PlotSvg";
+import { useBox } from "../lib/useBox";
+import { PlotSvg } from "../lib/PlotSvg";
 import { QueueSlot } from "./Queue";
 import { bestRun, fieldPlot, REF_M, type FieldSnap } from "./signature";
 import { fieldPlotClass, plotStyles } from "./styles";

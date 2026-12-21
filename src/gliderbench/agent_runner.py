@@ -66,9 +66,11 @@ from gliderbench.scoring import (
     save_scorecard_markdown,
 )
 from gliderbench.seeds import SplitType, TrackType
+from gliderbench.telemetry import MAX_PAGE_ROWS, query_telemetry
 from gliderbench.workspace import ModeType, ProvisionedWorkspace, provision_workspace
 from soarsim import schema_docs
-from soarsim.cli import design_digest
+from soarsim.schema import STATION_FRAME
+from soarsim.cli import TELEMETRY_COLUMNS, design_digest
 
 
 SYSTEM_PROMPT = """You are an aerospace design engineer helping design a high-performance hand-launched glider.
@@ -78,12 +80,13 @@ You have access to tools in your local engineering workspace:
 - `read_file`: read files in your workspace (`README.md`, `design.yaml`, flight logs, etc.).
 - `write_file`: create or update files in your workspace (such as `design.yaml`).
 - `run_soarsim`: run `soarsim` subcommands (`validate`, `fly`, `submit`).
+- `query_telemetry`: read selected columns and times from an existing flight log without spending a flight credit.
 - `run_python`: run short Python scripts inside the workspace (e.g., with `csv`, `json`, `math`, `numpy`) to analyze flight-logger `telemetry.csv` and `events.json` files or run hand calculations.
 
 Work methodically like a practicing aerodynamicist:
 1. Use the complete design schema in the task prompt. Read `README.md` for coordinate frames, materials and the throw-speed curve. Inspect `design.yaml` if present, or create it from the schema.
 2. Validate your geometry and mass/CG/inertia properties with `run_soarsim` (`validate`).
-3. If test flights are available, use them intentionally across multiple wind profiles (`calm`, `light_breeze`, `crosswind`, `gusty`), analyze the raw sensor data with `run_python`, diagnose pitch trim, lateral/dihedral stability, and structural stress ratios, and iterate.
+3. If test flights are available, use them intentionally across multiple wind profiles (`calm`, `light_breeze`, `crosswind`, `gusty`). Inspect the logs with `query_telemetry`, diagnose pitch trim, lateral/dihedral stability and structural stress ratios, and iterate.
 4. When your design is ready, run `run_soarsim` with `command="submit"` and `args=["design.yaml"]` to finalize your entry."""
 
 
@@ -95,7 +98,6 @@ def build_system_prompt(*, allow_python: bool = True) -> str:
     if allow_python:
         return SYSTEM_PROMPT
     text = SYSTEM_PROMPT.replace(_PYTHON_TOOL_LINE, "")
-    text = text.replace("analyze the raw sensor data with `run_python`, diagnose", "read the raw sensor data, diagnose")
     assert "run_python" not in text
     return text
 
@@ -198,6 +200,32 @@ TOOL_SCHEMAS: list[dict[str, Any]] = [
                     },
                 },
                 "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "query_telemetry",
+            "description": "Read raw CSV samples from a flight. Always includes t. Repeat with offset=next_offset if the page header gives one.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Workspace flight directory or telemetry.csv path."},
+                    "columns": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": list(TELEMETRY_COLUMNS)},
+                        "minItems": 1,
+                        "description": "Channels to return in order (default all).",
+                    },
+                    "start_s": {"type": "number", "minimum": 0, "description": "First time in seconds, inclusive."},
+                    "end_s": {"type": "number", "minimum": 0, "description": "Last time in seconds, inclusive."},
+                    "stride": {"type": "integer", "minimum": 1, "description": "Every Nth sample from the first in range, plus the last (default 1)."},
+                    "offset": {"type": "integer", "minimum": 0, "description": "Number of sampled rows to skip (default 0)."},
+                    "limit": {"type": "integer", "minimum": 1, "maximum": MAX_PAGE_ROWS, "description": "Maximum rows this page, subject to the output size limit."},
+                },
+                "required": ["path"],
+                "additionalProperties": False,
             },
         },
     },
@@ -556,8 +584,11 @@ def _build_soarsim_args(subcmd: str, raw_args: list[str], ws_dir: Path) -> list[
     out: list[str] = [design_rel]
     if "--wind" in values:
         out += ["--wind", values["--wind"]]
+    if subcmd == "fly":
+        directory = _safe_resolve(ws_dir, values.get("--out", "runs/run_01"))
+        for filename in ("design.yaml", "telemetry.csv", "events.json"):
+            _safe_resolve(ws_dir, str(directory / filename))
     if "--out" in values:
-        _safe_resolve(ws_dir, values["--out"])
         out += ["--out", values["--out"]]
     return out
 
@@ -601,6 +632,17 @@ def _execute_tool(
             if is_schema:
                 return header + "".join(chunk)
             return _truncate(header + "\n".join(chunk))
+
+        if name == "query_telemetry":
+            options = dict(arguments)
+            try:
+                target = _safe_resolve(ws_dir, options.pop("path"))
+                if target.is_dir():
+                    target = _safe_resolve(ws_dir, str(target / "telemetry.csv"))
+                return query_telemetry(target, **options)
+            except (KeyError, TypeError, ValueError, OSError) as exc:
+                ctx.rejected_tool_calls += 1
+                return _truncate(f"Error: {exc}")
 
         if name == "write_file":
             rel = str(arguments["path"])
@@ -1108,7 +1150,7 @@ def run_openai_agent(
         guard = _LedgerGuard(ws.ledger_path)
         tool_ctx = _ToolContext(config=cfg, python_backend=python_backend, guard=guard)
         tools = tool_schemas(allow_python=cfg.allow_python)
-        tool_names = "`write_file`, `run_soarsim`, `run_python`" if cfg.allow_python else "`write_file`, `run_soarsim`"
+        tool_names = ", ".join(f"`{tool['function']['name']}`" for tool in tools)
         prompt_fp = prompt_fingerprint(
             allow_python=cfg.allow_python,
             task_prompt=ws.prompt_text.replace(str(ws.workspace_dir), "<workspace>"),
@@ -1354,6 +1396,9 @@ def run_openai_agent(
             split=cfg.split,  # type: ignore[arg-type]
             allowed_construction=cfg.allowed_construction,
             return_sim_results=True,
+            # A workspace that asked for the station frame is scored on those terms: a design
+            # left without a `frame` key is unusable, not silently read in the legacy frame.
+            require_frame=ledger.get("design_frame") == STATION_FRAME,
         )
         attach_starter_comparison(card, track=cfg.track, split=cfg.split, allowed_construction=cfg.allowed_construction)
         save_scorecard_json(card, eval_dir / "scorecard.json")

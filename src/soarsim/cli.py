@@ -14,7 +14,8 @@ from typing import Any, Optional
 import typer
 
 from soarsim.airfoils import validate_airfoil
-from soarsim.schema import Design, design_version, load_design
+from soarsim.schema import Design, body_to_frame, design_from_yaml, design_version, frame_axes_text
+from soarsim.stability import layout_report, stability_report
 from soarsim.structure import ValidationResult, validate_design
 from soarsim.viewer import generate_replay_html
 from soarsim.wind import DEV_WIND_PROFILES, get_wind_profile
@@ -99,8 +100,10 @@ def _termination_of(sim_result: Any, events: list[dict[str, Any]]) -> str:
     return "unknown"
 
 
-def _run_static_validation(design_path: Path) -> tuple[Design, ValidationResult]:
-    design = load_design(design_path)
+def _run_static_validation(design_bytes: bytes) -> tuple[Design, ValidationResult]:
+    # Every command here refuses a v1 file with no `frame` key, so a design written from scratch
+    # cannot silently be read in the legacy body frame. A v2 file is always in the station frame.
+    design = design_from_yaml(design_bytes.decode("utf-8"), require_frame=True)
     ledger_path = _resolve_ledger_path()
     ledger = _read_ledger(ledger_path) if ledger_path and ledger_path.is_file() else {}
     expected = ledger.get("design_version")
@@ -111,16 +114,63 @@ def _run_static_validation(design_path: Path) -> tuple[Design, ValidationResult]
     return design, res
 
 
+def _layout_and_stability_lines(design: Design, res: ValidationResult) -> list[str]:
+    """Where the parts sit and whether the glider is statically stable, in the file's own frame."""
+    layout = layout_report(res)
+    if layout is None:
+        return []
+
+    def x_of(x_body: float) -> float:
+        return body_to_frame((x_body, 0.0, 0.0), design.frame)[0]
+
+    lines = [f"  Layout   : nose at x={x_of(layout.nose_x_m):+.4f} m, tail at x={x_of(layout.tail_x_m):+.4f} m"]
+    width = max(len(sf.name) for sf in layout.surfaces)
+    for sf in layout.surfaces:
+        tag = " (main wing)" if sf.is_main else ""
+        if design_version(design) == 2:
+            # A v2 surface follows a spar path and has no root: quote its fore-aft extent.
+            where = f"foremost LE x={x_of(sf.le_front_x_m):+.4f}, aftmost TE x={x_of(sf.te_aft_x_m):+.4f} m"
+        else:
+            where = f"root LE x={x_of(sf.root_le_m[0]):+.4f}, root TE x={x_of(sf.root_te_m[0]):+.4f} m"
+        lines.append(f"    {sf.name:<{width}} : {where}, area={sf.area_m2:.4f} m^2{tag}")
+    if layout.cg_frac_mac is not None:
+        lines.append(
+            f"  Balance  : CG at {layout.cg_frac_mac * 100:+.1f}% MAC of {layout.main_surface!r} "
+            f"(MAC={layout.mac_m:.4f} m, MAC LE x={x_of(layout.mac_le_x_m):+.4f} m)"
+        )
+
+    try:
+        stab = stability_report(design, res, layout)
+    except Exception as exc:  # the aerodynamic model could not be built for this geometry
+        lines.append(f"  Stability: not available ({type(exc).__name__}: {exc})")
+        return lines
+    if stab is None:
+        lines.append("  Stability: not available (the design generates no usable lift slope)")
+        return lines
+
+    np_mac = f" ({stab.neutral_point_frac_mac * 100:+.1f}% MAC)" if stab.neutral_point_frac_mac is not None else ""
+    pitch = "stable" if stab.pitch_stable else "UNSTABLE: the CG is aft of the neutral point"
+    yaw = "stable" if stab.yaw_stable else "UNSTABLE: the side area acts ahead of the CG"
+    lines.append(
+        f"  Stability: at {stab.airspeed_mps:.1f} m/s, neutral point x={x_of(stab.neutral_point_x_m):+.4f} m{np_mac}"
+    )
+    lines.append(f"    pitch : static margin {stab.static_margin_frac_mac * 100:+.1f}% MAC ({pitch})")
+    lines.append(f"    yaw   : Cn_beta {stab.cn_beta_per_rad:+.4f} /rad ({yaw})")
+    return lines
+
+
 def _print_validation_summary(design: Design, res: ValidationResult) -> None:
     status = "PASS" if res.valid else "FAIL"
+    cg = body_to_frame(res.cg_m, design.frame)
     typer.echo(f"Validation: {status} ({design.name})")
+    typer.echo(f"  Frame    : {design.frame} ({frame_axes_text(design.frame)})")
     typer.echo(
         f"  Envelope : span={res.span_m:.3f} m, length={res.length_m:.3f} m, "
         f"wing_area={res.total_wing_area_m2:.4f} m^2"
     )
     typer.echo(
         f"  Mass/CG  : mass={res.mass_kg * 1000:.2f} g ({res.mass_kg:.5f} kg), "
-        f"CG=({res.cg_m[0]:+.4f}, {res.cg_m[1]:+.4f}, {res.cg_m[2]:+.4f}) m"
+        f"CG=({cg[0]:+.4f}, {cg[1]:+.4f}, {cg[2]:+.4f}) m"
     )
     ixx, iyy, izz = res.inertia_kg_m2[0][0], res.inertia_kg_m2[1][1], res.inertia_kg_m2[2][2]
     typer.echo(
@@ -131,6 +181,8 @@ def _print_validation_summary(design: Design, res: ValidationResult) -> None:
         f"(v_max={res.max_launch_speed_mps:.2f} m/s), "
         f"elevation={design.launch.elevation_deg:.1f} deg"
     )
+    for line in _layout_and_stability_lines(design, res):
+        typer.echo(line)
     if res.warnings:
         typer.echo("  Warnings:")
         for w in res.warnings:
@@ -261,7 +313,7 @@ def validate_cmd(
 ) -> None:
     """Run pre-flight static verification, mass/CG/inertia integration, and launch-limit checks."""
     try:
-        design, res = _run_static_validation(design_path)
+        design, res = _run_static_validation(design_path.read_bytes())
     except Exception as exc:
         typer.echo(f"Validation: FAIL\n  Error: {exc}", err=True)
         raise typer.Exit(code=1)
@@ -275,7 +327,7 @@ def validate_cmd(
 def fly_cmd(
     design_path: Path = typer.Argument(..., exists=True, readable=True, help="Path to design.yaml."),
     wind: str = typer.Option("calm", "--wind", "-w", help="Field wind profile (calm, light_breeze, crosswind, gusty, thermal, storm)."),
-    out: Path = typer.Option(Path("runs/run_01"), "--out", "-o", help="Output directory for telemetry.csv and events.json."),
+    out: Path = typer.Option(Path("runs/run_01"), "--out", "-o", help="Output directory for design.yaml, telemetry.csv and events.json."),
     noisy_sensors: bool = typer.Option(False, "--noisy-sensors", help="Simulate noisy IMU/baro/GPS/pitot logger (no direct alpha/beta)."),
 ) -> None:
     """Run a 6-DoF virtual test flight and log raw sensor telemetry and physical events."""
@@ -302,7 +354,7 @@ def fly_cmd(
 
     try:
         design_bytes = design_path.read_bytes()
-        design, res = _run_static_validation(design_path)
+        design, res = _run_static_validation(design_bytes)
     except Exception as exc:
         typer.echo(f"Pre-flight check failed: {exc}", err=True)
         raise typer.Exit(code=1)
@@ -311,10 +363,22 @@ def fly_cmd(
         _print_validation_summary(design, res)
         raise typer.Exit(code=1)
 
+    # Only replace an earlier flight snapshot. An output directory may also
+    # contain the working design, especially when flying a different input file.
+    snapshot = out / "design.yaml"
+    previous_flight = (out / "telemetry.csv").is_file() and (out / "events.json").is_file()
+    if snapshot.is_symlink() or (snapshot.exists() and (
+        not previous_flight or not snapshot.is_file() or snapshot.samefile(design_path) or out.resolve() == Path.cwd()
+    )):
+        typer.echo(f"Error: {snapshot} already contains a design. Choose a separate --out directory.", err=True)
+        raise typer.Exit(code=1)
+
     wind_field = get_wind_profile(wind)
     sim_result = _execute_sim(design, res, wind_field)
     use_noisy = noisy_sensors or bool(ledger_data and ledger_data.get("noisy_sensors", False))
     n_seed = int(wind_field.seed) + 1000 * (int(ledger_data.get("flights_used", 0)) if ledger_data else 0)
+    out.mkdir(parents=True, exist_ok=True)
+    snapshot.write_bytes(design_bytes)
     csv_path, events_path, last_row = _write_flight_outputs(
         out, sim_result, wind, noisy_sensors=use_noisy, noise_seed=n_seed
     )
@@ -380,6 +444,7 @@ def fly_cmd(
             f"state at t={last_row['t']:.2f} s, last position={pos}"
         )
     typer.echo(f"{outcome}{remaining_msg}")
+    typer.echo(f"  Design   : {snapshot}")
     typer.echo(f"  Telemetry: {csv_path}")
     typer.echo(f"  Events   : {events_path}")
 
@@ -400,7 +465,7 @@ def submit_cmd(
 
     try:
         design_bytes = design_path.read_bytes()
-        design, res = _run_static_validation(design_path)
+        design, res = _run_static_validation(design_bytes)
     except Exception as exc:
         typer.echo(f"Submission rejected: {exc}", err=True)
         raise typer.Exit(code=1)
@@ -417,7 +482,8 @@ def submit_cmd(
         "design_sha256": design_sha,
         "submitted_at_utc": datetime.now(timezone.utc).isoformat(),
         "mass_kg": round(res.mass_kg, 6),
-        "cg_m": [round(c, 5) for c in res.cg_m],
+        "frame": design.frame,
+        "cg_m": [round(c, 5) for c in body_to_frame(res.cg_m, design.frame)],
         "v_max_mps": round(res.max_launch_speed_mps, 4),
         "launch": {
             "elevation_deg": design.launch.elevation_deg,
@@ -462,7 +528,7 @@ def replay_cmd(
         typer.echo(f"Error: Unknown wind profile {wind!r}. Available: {valid}", err=True)
         raise typer.Exit(code=1)
 
-    design, res = _run_static_validation(design_path)
+    design, res = _run_static_validation(design_path.read_bytes())
     if not res.valid:
         _print_validation_summary(design, res)
         raise typer.Exit(code=1)

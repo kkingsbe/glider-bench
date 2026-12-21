@@ -1,0 +1,257 @@
+/* Scorecard: the table of 20 seeds is the subject, the summary is its caption.
+   Panel >= 1040px wide (the table needs ~810px beside a 260px summary): summary column left (figures, landing rule, replay links), table right, only the table scrolls.
+   Narrower: summary on top, table below, the panel scrolls. The container is the panel itself. */
+.empty {
+  max-width: 60ch;
+  padding: var(--s4) var(--s3);
+}
+.empty h3 {
+  font-size: var(--fs-m);
+}
+.empty p {
+  margin: var(--s2) 0 0;
+}
+.pre {
+  margin: 0;
+  padding: var(--s2) var(--s3);
+  max-height: 280px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  font: 400 var(--fs-xs)/17px var(--font-mono);
+  color: var(--ink);
+}
+.scSum {
+  padding: var(--s2) var(--s3) var(--s1);
+  display: flex;
+  flex-direction: column;
+  gap: var(--s2);
+  min-width: 0;
+}
+.scFigs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 2px var(--s5);
+}
+.fig small,
+.scLinks small {
+  display: block;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  line-height: 16px;
+}
+.fig b {
+  display: block;
+  font: 400 16px/20px var(--font-mono);
+  white-space: nowrap;
+}
+.fig.lead b {
+  font-weight: 700;
+}
+.fig b span {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+  font-weight: 400;
+}
+.scLinks > div {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px;
+  margin-top: 2px;
+}
+.link {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 22px;
+  padding: 0 var(--s2);
+  border: 1px solid var(--line-strong);
+  border-radius: var(--r);
+  color: var(--ink);
+  text-decoration: none;
+  font-size: var(--fs-xs);
+  font-weight: 500;
+}
+.link:hover {
+  background: var(--raised);
+}
+.scLinks .link {
+  height: auto;
+  min-height: 22px;
+  padding-block: 2px;
+  line-height: 16px;
+  max-width: 100%;
+}
+.lr {
+  background: var(--plate);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  min-height: 56px;
+}
+.scTw {
+  padding: 0 var(--s3) var(--s2);
+}
+.scTable {
+  font-size: var(--fs-xs);
+  border-collapse: separate;
+  border-spacing: 0;
+}
+.scTable th {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  background: var(--ground);
+}
+table:global(.data).scTable td {
+  height: 24px;
+  padding: 0 6px;
+  line-height: 16px;
+  font-size: var(--fs-xs);
+}
+table:global(.data).scTable th {
+  height: 24px;
+  padding: 0 6px;
+}
+table:global(.data).scTable th:global(.n) {
+  font-family: var(--font-ui);
+}
+.scTable tr:global(.brk) td {
+  color: var(--break-text);
+}
+.scTable td:global(.n),
+.scTable th:global(.n) {
+  text-align: right;
+}
+.scTable td:global(.mono) {
+  font-size: var(--fs-xs);
+}
+.scTable td :global(.break-mark) {
+  vertical-align: -1px;
+}
+@container (min-width: 1040px) {
+  .sc {
+    position: absolute;
+    inset: 0;
+    display: grid;
+    grid-template-columns: clamp(260px, 24%, 320px) minmax(0, 1fr);
+  }
+  .scSum {
+    overflow: auto;
+    border-right: 1px solid var(--line);
+    padding: var(--s3);
+    gap: var(--s3);
+  }
+  .scTw {
+    overflow: auto;
+    padding: 0;
+    min-height: 0;
+  }
+  .scTable th:first-child,
+  .scTable td:first-child {
+    padding-left: var(--s3);
+  }
+  .scTable th:last-child,
+  .scTable td:last-child {
+    padding-right: var(--s3);
+  }
+}
+/* 640-1039px: too narrow for two columns, so the summary becomes a band: figures left, landing rule right, replay links under both, on ONE row
+   (caption left, the three buttons right). The buttons alone are ~615px, so below 940px of panel width the caption leaves the view and stays as the group's aria-label. */
+@container (min-width: 640px) and (max-width: 1039px) {
+  .scSum {
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr);
+    align-items: center;
+    gap: 2px var(--s3);
+    padding-top: 2px;
+    padding-bottom: 0;
+  }
+  .scFigs {
+    gap: 2px var(--s4);
+  }
+  .scLinks {
+    grid-column: 1 / -1;
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: var(--s3);
+  }
+  .scLinks > div {
+    margin-top: 0;
+    justify-content: flex-end;
+  }
+  .scLinks small {
+    white-space: nowrap;
+  }
+  .scTw {
+    padding-top: 0;
+  }
+}
+@container (min-width: 640px) and (max-width: 939px) {
+  .scLinks small {
+    display: none;
+  }
+  .scLinks > div {
+    justify-content: flex-start;
+  }
+}
+/* Under 640px of panel width the summary has to leave room for the seed table (the subject): caption out (still the group's aria-label),
+   tighter gaps, a shorter landing rule (the landing rule is drawn 44px high here), and the three replay links on ONE row, each giving up the end of its
+   seed name with an ellipsis (the first two words, "best 20", stay whole; title carries the full text). Below 520px the links may take two rows. */
+@container (max-width: 639px) {
+  .scSum {
+    padding: var(--s1) var(--s3) 0;
+    gap: var(--s1);
+  }
+  .lr {
+    min-height: 0;
+  }
+  .scLinks small {
+    display: none;
+  }
+  .scLinks > div {
+    margin-top: 0;
+    flex-wrap: nowrap;
+  }
+  .scLinks .link {
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+  .scLinks .link > svg {
+    flex: none;
+  }
+  .scLinks .lk {
+    display: flex;
+    gap: 4px;
+    min-width: 0;
+    white-space: nowrap;
+  }
+  .scLinks .lkK {
+    flex: none;
+  }
+  .scLinks .lkN {
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+}
+@container (max-width: 519px) {
+  .scLinks > div {
+    flex-wrap: wrap;
+  }
+}
+/* Drift y is the least important column: it goes below 880px of panel width. */
+@container (max-width: 879px) {
+  .scTable .cDrift {
+    display: none;
+  }
+}
+/* Below ~760px even the seven remaining columns need ~735px: the table scrolls sideways inside its own box rather than widening the panel. */
+@container (max-width: 759px) {
+  .scTw {
+    overflow-x: auto;
+  }
+}

@@ -1,0 +1,201 @@
+/* The run page's charts: flight progression, the held-out landing rule and the four telemetry plots.
+   Their marks are Observable Plot marks painted with CSS variables (inline), so a theme change needs no redraw; what lives here is the
+   layout around them, the overlays, and the forced-colours restatements. */
+
+/* ------------------------------------------------------------------ flight progression */
+.pgHost {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+}
+.pgWrap {
+  position: relative;
+}
+.pgPlot {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.pgPlot svg {
+  display: block;
+}
+.pgHits {
+  position: absolute;
+  left: 0;
+  top: 0;
+  display: block;
+  pointer-events: none;
+}
+.pgHit {
+  fill: transparent;
+  cursor: pointer;
+  pointer-events: all;
+}
+.pgHit:hover {
+  stroke: var(--ink-3);
+}
+.pgHit:focus-visible {
+  outline: none;
+  stroke: var(--focus);
+  stroke-width: 2;
+}
+
+/* ------------------------------------------------------------------ held-out landing rule */
+.lrPlot {
+  display: block;
+}
+.lrPlot svg {
+  display: block;
+}
+
+/* ------------------------------------------------------------------ telemetry
+   A plot never gets less than 96px of drawn area (119px box = 96 + the 6px top and 17px bottom axis padding in telemetryModel.ts).
+   Tall dock: 2x2 fills the panel exactly. Short dock: rows keep that minimum and the panel scrolls, first row whole.
+   Short AND wide dock: four across, each plot using the full height, the legend on two lines. The queries are on the dock panel (Dock.module.css). */
+.teleGrid {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  grid-template-rows: repeat(2, minmax(140px, 1fr));
+  gap: var(--s2) var(--s4);
+  min-height: 100%;
+}
+/* Short dock, 2x2: the first row takes the panel's whole height, so the second row (and its legend) starts just past the bottom edge and is never sliced; scroll to reach it. */
+@container (max-height: 287px) {
+  .teleGrid {
+    grid-template-rows: max(140px, 100cqh) 140px;
+  }
+}
+/* ...and where the panel is at least 161px tall (140px row + gap + the second row's 21px legend line, less the panel's own padding), the first row gives up one legend line and
+   the gap, so the second row's legend (four more live numbers) rests whole along the bottom edge as the cue that there are more plots. The first row never drops below 140px (96px drawn). */
+@container (min-height: 161px) and (max-height: 287px) {
+  .teleGrid {
+    grid-template-rows: max(140px, calc(100cqh - 25px)) 140px;
+  }
+}
+@container (max-height: 287px) and (min-width: 720px) {
+  .teleGrid {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-rows: minmax(156px, 1fr);
+  }
+  .teleGrid .teleHead {
+    flex-direction: column;
+    gap: 0;
+    min-height: 32px;
+  }
+}
+.teleBox {
+  display: flex;
+  flex-direction: column;
+  min-height: 0;
+  min-width: 0;
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.teleBox.off {
+  visibility: hidden;
+}
+.teleHead {
+  display: flex;
+  gap: var(--s4);
+  font-size: var(--fs-xs);
+  line-height: 16px;
+  min-width: 0;
+}
+.teleSer {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  white-space: nowrap;
+  min-width: 0;
+}
+.teleL {
+  color: var(--ink-2);
+}
+.teleV {
+  color: var(--ink);
+  min-width: 4ch;
+}
+.sw {
+  display: inline-block;
+  width: 16px;
+  height: 0;
+  border-top: 2px solid var(--ink);
+}
+.swB {
+  border-top: 2px dashed var(--ink-3);
+}
+.telePlot {
+  position: relative;
+  flex: 1;
+  min-height: 119px;
+}
+.telePlotSvg {
+  position: absolute;
+  left: 0;
+  top: 0;
+}
+.telePlotSvg svg {
+  display: block;
+}
+/* The overlay: it takes the pointer (drag to seek) and carries the cursor line, one element moved per frame. */
+.teleCursor {
+  position: absolute;
+  inset: 0;
+  cursor: col-resize;
+  touch-action: none;
+  overflow: hidden;
+}
+.cursorLine {
+  position: absolute;
+  left: 0;
+  width: 1px;
+  background: var(--ink);
+  pointer-events: none;
+  will-change: transform;
+}
+.teleEmpty {
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-content: center;
+  text-align: center;
+  color: var(--ink-2);
+  padding: var(--s4);
+}
+.teleEmpty p {
+  margin: 2px 0;
+}
+.teleEmpty b {
+  color: var(--ink);
+  font-weight: 600;
+}
+
+/* ------------------------------------------------------------------ Windows high-contrast mode
+   In forced colours every author background becomes the system Canvas/ButtonFace, so anything drawn only with a fill vanishes. Here the fills that carry
+   meaning are restated in system colours. Selected = Highlight; chrome and marks = CanvasText. A Plot mark's group carries the class and its marks inherit the paint. */
+@media (forced-colors: active) {
+  /* the selected flight's band is an outline, not a fill; breaks keep a distinct stroke */
+  .selband {
+    fill: none;
+    stroke: Highlight;
+    stroke-width: 1;
+  }
+  .stemSel {
+    stroke: CanvasText;
+  }
+  .stemBrk,
+  .ring,
+  .lrBreak {
+    stroke: Highlight;
+  }
+  .markBrk {
+    fill: Highlight;
+  }
+  .lrTick {
+    stroke: CanvasText;
+  }
+  .cursorLine {
+    forced-color-adjust: none;
+    background: CanvasText;
+  }
+}

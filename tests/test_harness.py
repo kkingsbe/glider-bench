@@ -276,6 +276,7 @@ def test_soarsim_fly_logs_structural_failure_to_events_json(tmp_path: Path) -> N
 
     design_path = tmp_path / "weak_design.yaml"
     save_design(weak, design_path)
+    design_path.write_bytes(b"# Keep this comment and line ending.\r\n" + design_path.read_bytes())
     out_dir = tmp_path / "weak_run"
 
     runner = CliRunner()
@@ -285,6 +286,7 @@ def test_soarsim_fly_logs_structural_failure_to_events_json(tmp_path: Path) -> N
     )
     assert res.exit_code == 0, res.output
 
+    assert (out_dir / "design.yaml").read_bytes() == design_path.read_bytes()
     events_path = out_dir / "events.json"
     assert events_path.exists()
     events_raw = events_path.read_text(encoding="utf-8")

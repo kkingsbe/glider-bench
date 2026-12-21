@@ -1,10 +1,11 @@
+frame: station
 name: printed_lwpla_glider
 description: 3D-printed LW-PLA thin-walled shell glider with streamlined nose pod and carbon spar
 construction: printed_pla
 booms:
   - name: fuselage
-    start: [0.42, 0.0, 0.0]
-    end: [-0.68, 0.0, 0.0]
+    start: [0.0, 0.0, 0.0]
+    end: [1.1, 0.0, 0.0]
     shape: hollow_circle
     material: carbon
     width_m: 0.010

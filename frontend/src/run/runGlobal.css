@@ -1,0 +1,52 @@
+/* Run page rules that reach into markup this page does not own: the 3D drawing code (plate3d.js) writes plain class names, the wind and break marks
+   carry theirs (`wind-mark`, `break-mark`) for the strip, trace and scorecard modules, and the colour roles `brk` and `ok` are used by name across components. */
+
+.rd [hidden] {
+  display: none !important;
+}
+.rd .brk {
+  color: var(--break-text);
+}
+.rd .ok {
+  color: var(--ok);
+}
+.rd .ico {
+  flex: none;
+}
+
+/* the plate's axis tick labels are text: plate3d.js paints them --ink-3 (3.6:1 on the light plate); here they are --ink-2 */
+.rd .plate3d .pl-label.dim {
+  color: var(--ink-2);
+}
+
+.wind-mark,
+.break-mark {
+  flex: none;
+}
+
+/* ------------------------------------------------------------------ Windows high-contrast mode
+   In forced colours every author background becomes the system Canvas/ButtonFace, so anything drawn only with a fill vanishes. Here the fills that carry meaning
+   are restated in system colours (a system colour keyword is kept as written). Selected = Highlight/HighlightText; chrome and marks = CanvasText/ButtonText. */
+@media (forced-colors: active) {
+  .break-mark path {
+    stroke: CanvasText;
+  }
+  /* status marks in the header: shape plus a system colour */
+  .status svg [fill]:not([fill="none"]) {
+    fill: CanvasText;
+  }
+  .status svg [stroke]:not([stroke="none"]) {
+    stroke: CanvasText;
+  }
+  .status.running svg circle {
+    fill: Highlight;
+  }
+  /* viewport and dock tabs: the selected tab is Highlight (text and its 2px rule); the others lose the rule that forced colours would otherwise paint on every tab */
+  .rd .tabs [role="tab"] {
+    border-bottom-color: Canvas;
+  }
+  .rd .tabs [role="tab"][aria-selected="true"] {
+    color: Highlight;
+    border-bottom-color: Highlight;
+  }
+}

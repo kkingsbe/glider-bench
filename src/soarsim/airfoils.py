@@ -565,6 +565,121 @@ def _build_polar(coords: NDArray[np.float64], name: str, n_crit: float = 5.5) ->
 
 
 # ---------------------------------------------------------------------------
+# Plate polar (flat and circular-arc cambered sheet). See docs/design-v2/plate-polar.md.
+# ---------------------------------------------------------------------------
+
+# Balla and Vad 2022, AIAA Journal 60(12), 6620-6632, Eqs. 10-14, Tables 3-6. Rows are powers of h
+# (percent of chord), columns powers of alpha (degrees).
+_BALLA_A = ((7.25e-3, 1.45e-1, -5.76e-3), (7.16e-2, -2.58e-2, 2.28e-3), (6.39e-4, 3.74e-3, -3.59e-4))
+_BALLA_B = ((-3.07e-7, 3.62e-7, -3.59e-8), (-8.72e-8, 6.53e-9, 1.00e-8), (5.23e-8, -9.12e-9, -8.08e-10))
+_BALLA_C = ((1.78e-2, 5.38e-3, 1.05e-3), (-2.17e-3, -2.31e-4, 3.94e-4), (8.41e-4, 1.42e-4, -5.03e-5))
+_BALLA_D = ((-1.41e-7, 1.46e-8, -6.09e-10), (5.30e-8, 1.69e-9, 1.04e-9), (-7.43e-9, -1.61e-9, 1.67e-11))
+PLATE_MEASURED_ALPHA_MAX_DEG = 8.0
+PLATE_CD_MAX = 1.32  # the same deep-stall plateau the airfoil polars use
+PLATE_THICKNESS_REF = 0.03  # the measured plates were 3 % thick
+_PLATE_CACHE: dict[tuple[float, float], "AirfoilPolar"] = {}
+
+
+def _balla_poly(m: Sequence[Sequence[float]], alpha_deg: ArrayLike, h_pct: float) -> NDArray[np.float64]:
+    a = np.asarray(alpha_deg, dtype=np.float64)
+    return sum(m[j][i] * h_pct**j * a**i for j in range(3) for i in range(3))
+
+
+def balla_vad_plate(alpha_deg: ArrayLike, h_pct: float, re: float) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Section lift and drag of a 3 % thick circular-arc plate, valid for alpha 0 to 8 deg, camber 0 to 8 %
+    of chord and Re 4e4 to 1.4e5. Outside the Re range the end values are held."""
+    re_c = float(np.clip(re, 4.0e4, 1.4e5))
+    cl = _balla_poly(_BALLA_A, alpha_deg, h_pct) - _balla_poly(_BALLA_B, alpha_deg, h_pct) * (1.0e5 - re_c)
+    cd = _balla_poly(_BALLA_C, alpha_deg, h_pct) - _balla_poly(_BALLA_D, alpha_deg, h_pct) * (1.0e5 - re_c)
+    return cl, cd
+
+
+def _plate_thickness_cd_factor(t_over_c: float) -> float:
+    # Assumption, no source: the measured plates are 3 % thick with rounded edges.
+    return max(0.9, 1.0 + 4.0 * (t_over_c - PLATE_THICKNESS_REF))
+
+
+def _cosine_weight(alpha: NDArray[np.float64], full: float, zero: float) -> NDArray[np.float64]:
+    """1 where alpha is on the `full` side of the ramp, 0 beyond `zero`, a cosine ramp between."""
+    t = np.clip((alpha - full) / (zero - full), 0.0, 1.0)
+    return 0.5 * (1.0 + np.cos(np.pi * t))
+
+
+def plate_zero_lift_alpha_deg(camber_frac: float) -> float:
+    """Zero-lift angle of the plate polar at Re = 1e5: the root of the linear extension below alpha = 0."""
+    h = 100.0 * round(camber_frac, 3)
+    if h <= 0.0:
+        return 0.0
+    cl0 = float(balla_vad_plate(0.0, h, 1.0e5)[0])
+    k = _plate_lift_slope(h, 1.0e5)
+    return float(np.clip(-cl0 / k, -10.0, 0.0))
+
+
+def _plate_lift_slope(h_pct: float, re: float) -> float:
+    cl, _ = balla_vad_plate(np.array([1.0, 3.0]), h_pct, re)
+    return float((cl[1] - cl[0]) / 2.0)  # central difference at alpha = 2 deg, per degree
+
+
+def _build_plate_polar(camber_frac: float, t_over_c: float) -> AirfoilPolar:
+    h = 100.0 * camber_frac
+    n_alpha, n_re = len(_FULL_ALPHA_DEG), len(_RE_GRID)
+    cl_table = np.zeros((n_alpha, n_re))
+    cd_table = np.zeros((n_alpha, n_re))
+    cm_table = np.zeros((n_alpha, n_re))
+    a_s = PLATE_MEASURED_ALPHA_MAX_DEG
+    thick = _plate_thickness_cd_factor(t_over_c)
+    cm_att = -np.pi * 0.6 * camber_frac  # thin-airfoil value scaled by 0.6 (assumption), nose-down negative
+    pos = np.arange(0.0, a_s + 0.5)
+    for j, re_val in enumerate(_RE_GRID):
+        cl_pos, cd_pos = balla_vad_plate(pos, h, re_val)
+        cd_pos = np.asarray(cd_pos) * thick
+        if h <= 0.0:
+            cl_pos = np.asarray(cl_pos).copy()
+            cl_pos[0] = 0.0  # a flat plate has no lift at zero angle
+            alpha0, a_ls = 0.0, -a_s
+        else:
+            cl0 = float(cl_pos[0])
+            k = _plate_lift_slope(h, re_val)
+            alpha0 = float(np.clip(-cl0 / k, -10.0, 0.0))
+            a_ls = alpha0 - 6.0
+        # Attached branch on the full grid. Above 8 deg the values are held for the blend into stall.
+        cl_att = np.empty(n_alpha)
+        cd_att = np.empty(n_alpha)
+        up = _FULL_ALPHA_DEG >= 0.0
+        a_up = np.clip(_FULL_ALPHA_DEG[up], 0.0, a_s)
+        cl_att[up] = np.interp(a_up, pos, cl_pos)
+        cd_att[up] = np.interp(a_up, pos, cd_pos)
+        lo = ~up
+        a_lo = _FULL_ALPHA_DEG[lo]
+        if h <= 0.0:
+            cl_att[lo] = -np.interp(np.clip(-a_lo, 0.0, a_s), pos, cl_pos)
+            cd_att[lo] = np.interp(np.clip(-a_lo, 0.0, a_s), pos, cd_pos)
+        else:
+            a_lo_c = np.maximum(a_lo, a_ls)
+            cl_att[lo] = cl0 + k * a_lo_c
+            cd_att[lo] = cd_pos[0] + 0.0007 * a_lo_c**2 * thick
+        cl_ls, cd_ls = (-float(cl_pos[-1]), float(cd_pos[-1])) if h <= 0.0 else (
+            cl0 + k * a_ls, cd_pos[0] + 0.0007 * a_ls**2 * thick)
+        cl_vc, cd_vc, cm_vc = _viterna_corrigan(_FULL_ALPHA_DEG, a_s, float(cl_pos[-1]), float(cd_pos[-1]), a_ls,
+                                                cl_ls, cd_ls, PLATE_CD_MAX)
+        w = np.minimum(_cosine_weight(_FULL_ALPHA_DEG, a_s, a_s + 6.0),
+                       _cosine_weight(-_FULL_ALPHA_DEG, -a_ls, -a_ls + 6.0))
+        cl_table[:, j] = w * cl_att + (1.0 - w) * cl_vc
+        cd_table[:, j] = np.maximum(0.002, w * cd_att + (1.0 - w) * cd_vc)
+        cm_table[:, j] = w * cm_att + (1.0 - w) * cm_vc
+    return AirfoilPolar(name=f"plate h={h:.1f}% t/c={t_over_c:.3f}", cl_table=cl_table, cd_table=cd_table,
+                        cm_table=cm_table, min_confidence=1.0)
+
+
+def plate_polar(camber_frac: float, thickness_over_chord: float) -> AirfoilPolar:
+    """Cached 360-deg polar of a flat or circular-arc cambered plate, as the (361 x 8) tables an airfoil has."""
+    key = (round(float(camber_frac), 3), round(float(thickness_over_chord) / 0.005) * 0.005)
+    if key not in _PLATE_CACHE:
+        _PLATE_CACHE[key] = _build_plate_polar(*key)
+    return _PLATE_CACHE[key]
+
+
+# ---------------------------------------------------------------------------
 # ParsedAirfoil & Public Validator
 # ---------------------------------------------------------------------------
 

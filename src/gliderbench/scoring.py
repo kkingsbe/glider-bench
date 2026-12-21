@@ -85,6 +85,8 @@ class EvalScorecard:
     track: str | None = None
     split: str | None = None
     design_sha256: str | None = None
+    # Frame the design file was written in: "station", or "body_frd" for files that predate it.
+    design_frame: str | None = None
     simulator_fingerprint: str | None = None
     seed_set_fingerprint: str | None = None
     # Paired comparison against the starter design on the same seeds (see gliderbench.stats).
@@ -256,6 +258,7 @@ def evaluate_design(
     sim_fn: Callable[[Design, Any, Any, Any], Any] | None = None,
     expected_version: int | None = None,
     return_sim_results: bool = False,
+    require_frame: bool = False,
 ) -> EvalScorecard | tuple[EvalScorecard, dict[int, tuple[WindSeed, Any]]]:
     """Evaluate a glider design across held-out wind seeds for a track/split.
 
@@ -275,6 +278,9 @@ def evaluate_design(
         Optional override simulation callable ``(design, val_res, aero_model, wind_field) -> sim_result``.
     return_sim_results:
         If True, also returns a mapping ``{seed_id: (WindSeed, sim_result)}`` for replay generation.
+    require_frame:
+        If True, a design file with no ``frame`` key is scored as unusable instead of being read
+        in the legacy body frame. Set for runs whose workspace asked for the station frame.
     """
     from gliderbench.config import simulator_fingerprint
     from gliderbench.seeds import seed_set_fingerprint
@@ -286,6 +292,7 @@ def evaluate_design(
         "track": track if seeds is None else None,
         "split": split if seeds is None else None,
         "design_sha256": None,
+        "design_frame": None,
         "simulator_fingerprint": simulator_fingerprint(),
         "seed_set_fingerprint": seed_set_fingerprint(eval_seeds),
     }
@@ -311,11 +318,12 @@ def evaluate_design(
         # it is scored as an invalid design.
         try:
             provenance["design_sha256"] = design_digest(p.read_bytes())
-            design = load_design(p)
+            design = load_design(p, require_frame=require_frame)
         except Exception as exc:
             return _unusable(p.stem, [f"Design could not be loaded: {type(exc).__name__}: {exc}"], design_path_str)
     else:
         design = design_or_path
+    provenance["design_frame"] = design.frame
 
     version = design_version(design)
     if expected_version is not None and expected_version != version:

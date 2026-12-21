@@ -3,7 +3,8 @@
 Agreed on 2026-12-20. [ROADMAP.md](ROADMAP.md) is kept unchanged as the history of
 Phases 1 to 5. This file covers what comes next.
 
-Nothing here is built yet. Numbers that are still to be proposed are marked as such.
+Items that are built say so, with the date. Everything else is still to do. Numbers that
+are still to be proposed are marked as such.
 
 ## Why a second roadmap
 
@@ -50,57 +51,66 @@ and fly. Scoring closed frames such as the box wing is not required first.
 Per-surface construction is added by this roadmap as an optional override on each
 surface, so files without it keep loading.
 
-### Before v2 merges
+### Raised by the v2 review
 
-A review of the uncommitted v2 loader on 2026-12-20 (its 36 tests pass, and its balsa
-starter flies within about 4% of the v1 starter) raised three items. All three were
-decided the same day.
+v2 merged to main on 2026-12-20. A review of it that day (its tests pass, and its balsa
+starter flies within about 4% of the v1 starter) raised three items.
 
-1. **Station frame.** v2 as built reads `points_m` in body axes (+x forward, +z down).
-   Design files use the station frame instead: x aft from a datum, y right, z up,
-   converted once at load and dump, with everything downstream unchanged. This was
-   decided for v1 after a blank-start run built its glider tail-first, and blank
-   start is the condition the class leaderboards are built on.
+1. **Station frame (done 2026-12-20).** v2 as first built read `points_m` in body axes
+   (+x forward, +z down). Design files now use the station frame in both formats: x aft
+   from a datum, y right, z up, converted once at load and dump, with everything
+   downstream unchanged. This was decided for v1 after a blank-start run built its
+   glider tail-first, and blank start is the condition the class leaderboards are
+   built on.
    - In v2 only `points_m` holds absolute coordinates, so the conversion is
-     (x, y, z) to (−x, y, −z) on that one map.
-   - No stored runs use v2 yet, so v2 can be station-frame only, with no `frame` key
-     and no legacy branch.
-   - To update with it: `starter_v2.yaml`, the box wing example and README in
-     `docs/design-v2`, the v2 rules text in `schema_docs.py`, and the literal
-     coordinates in `tests/test_design_v2.py`.
-   - In station terms the upper-face normal of a surface is x-aft × span direction,
-     so a spar ordered left to right has its upper face up. The rules text should say
-     this instead of the body-axis form.
-   - Coordinates shown back to the agent (`soarsim validate` CG, the submit manifest,
-     Mission Control's CG readout) are reported in the station frame too.
-   - The v1 station-frame work, including static margin and yaw stability in
-     `soarsim validate` (`stability.py`), is uncommitted on branch
-     `design-frame/station` and edits many of the same files as v2. The two need
-     merging in a set order, not in parallel.
+     (x, y, z) to (−x, y, −z) on that one map. A v2 file is always in the station
+     frame: `frame: station` is optional and no other value is accepted.
+   - In station terms the upper-face normal of a surface is +x × span direction, so a
+     spar ordered left to right has its upper face up.
+   - `soarsim validate` reports a v2 design in the station frame too, with the CG on
+     the main wing's MAC, the neutral point, pitch static margin and yaw stability
+     (`stability.py`).
+   - The v2 starter and the box wing example put the nose at x = 0. Their flights are
+     unchanged by the conversion.
 
-2. **Spar-less surfaces.** Every v2 surface must name a spar member that fits inside
-   the airfoil. Solid sheet balsa, plates and bare foam cores have no spar: the sheet
-   or core is the structure. Three of the four build methods below cannot be expressed
-   until a surface can carry its own load.
-   - Proposed shape: `spar` becomes optional on a surface. Without it, the surface
-     lists its stations as an ordered point path, and the assembler derives the
-     load-carrying beam (bending and torsional stiffness, and strength) from the
-     surface's own sheet or core cross-section.
-   - This is additive to the v2 format, so it does not have to be built before the
-     merge. What must hold at the merge is that nothing new in v2 assumes every
-     surface has a spar member.
-   - It is the first item of the physics step.
+2. **Spar-less surfaces (done 2026-12-20).** Every v2 surface used to name a spar member
+   that fits inside the airfoil. Solid sheet balsa, plates and bare foam cores have no
+   spar: the sheet or core is the structure. A surface can now carry its own load.
+   - A surface gives either `spar` or a `path` of point IDs, never both. With `path` it is
+     an implicit member named after the surface, and the spar size and fit checks are
+     skipped. `members` may be empty, and `reference_member` may name such a surface.
+   - A beam section is now a stack of layers (spar, `le_strip` and `te_strip`, `sheet`,
+     `shell`). Each adds to the section's axial, flap, chord and torsional stiffness, and
+     each is checked against its own material, so the sheet or a strip can fail before
+     the spar. The failure event names the governing layer.
+   - Chordwise bending is taken about the section's stiffness-weighted centroid, with the
+     ribs and covering assumed to tie the layers into one section.
+   - Consequence: peak stress on the v2 starters dropped. Before, the spar was assumed to
+     carry the whole bending moment. On the balsa starter's tail the edge strips are about
+     three times as stiff in bending as its 4 by 2 mm spar, so the spar now carries about a
+     quarter of the moment and the leading edge strip governs. The `gusty` peak went from
+     1.21 to 0.40, and no v2 starter breaks at release any more.
+   - Not modelled: local buckling of a thin sheet or shell, which is how a printed shell
+     usually fails. Listed under Hardening.
 
-3. **Launch-instant break.** The structural check at t = 0 records the stress but
-   never applies a break; breaks are only applied from the first integration step on.
-   The v2 balsa starter reaches a stress ratio of 1.21 at release in the `gusty`
-   profile and flies on intact. The gap predates v2. v2 exposes it because its solver
-   reports stress about 1.3 to 1.9 times higher than v1 for the same glider.
-   - Fix: apply the same failure handling to the t = 0 check in `sim.py`.
-   - Check first that the t = 0 figure is a real load. It falls from 1.21 to 0.65
-     within 0.02 s, which may be a release transient from starting at zero angular
-     rate.
-   - Add a test: a glider over its limit at release must break at release.
+3. **Launch-instant break (done 2026-12-20).** The structural check at t = 0 recorded
+   the stress but never applied a break; breaks were only applied from the first
+   integration step on. The gap predated v2. v2 exposed it because its solver reports
+   stress about 1.3 to 1.9 times higher than v1 for the same glider.
+   - The t = 0 figure is a real load, not a release transient. In the `gusty` profile
+     the v2 balsa starter is released into a downdraught at 15.7 m/s airspeed and sees
+     −4.1 g. The stress falls smoothly (1.21, 0.98, 0.80 over the first 10 ms) as the
+     airframe starts to plunge.
+   - Before the fix the outcome depended on the timestep: no break at the default
+     5 ms step, a break at a 1 ms step. Both now break at release.
+   - Consequence: all three v2 starters now lose their tail (`joint:rear`, bond
+     failure) at release in the `gusty` dev profile, and each breaks on 1 of the 20
+     validation seeds. The v1 starter is unaffected in `gusty` (peak 0.65). Whether
+     the starter's tail bond should be stronger belongs with the joint bond
+     assumptions under Hardening.
+   - Superseded in part by item 2: with the surface layers sharing load, no v2 starter
+     breaks in `gusty` or on any of the 20 validation seeds (means 19.96 m balsa, 9.28 m
+     foamboard, 8.46 m printed). The v1 starter still breaks on 1 of the 20.
 
 ## Scope
 
@@ -118,47 +128,133 @@ A stock material is a row of properties usable wherever a part names a material.
 Properties are fixed nominal values, one per material, with the source recorded next
 to each value. Grades are separate rows. There is no random variation between builds.
 
+**Done 2026-12-20 for design v2** (design v1 keeps its six frozen rows and its fixed
+25 g/m² covering). The v2 table has eleven rows: `balsa_light`, `balsa`, `balsa_hard`,
+`basswood`, `spruce`, `bamboo`, `carbon`, `xps`, `foamboard`, `pla`, `lw_pla`. There are
+eight coverings, per side: `tissue`, `mylar_12`, `mylar_23`, `film_light` (the default),
+`film_standard`, `paper`, `card`, `packing_tape`. A `balsa_rib` surface chooses its
+`covering` and `balsa_grade`. Every value, its source and its status (read, derived or
+assumption) are in [docs/design-v2/materials.md](docs/design-v2/materials.md), generated from the
+tables in `src/soarsim/materials.py`. The agent's schema reference carries the same tables.
+
+Named above but left out, with the reason:
+
+- **lite-ply:** no datasheet for 3 mm light plywood, and no shear strength.
+- **EPS:** bending and compressive strength only, no shear strength, and the modulus
+  only as a compliance minimum.
+- **EPP:** no elastic modulus in the 20-45 kg/m³ range used for models, and no shear strength.
+- **Depron:** no manufacturer datasheet could be opened. It is extruded polystyrene, so `xps` stands for it.
+- **Balsa above 220 kg/m³:** outside the tested density range of the source.
+- **Balsa sheeting** is a structural skin on a `foam_core` and in a `balsa_rib` D-box (done 2026-12-20).
+  Films, tissue, tape and paper never are: by rule they add mass only.
+
+Still assumptions: `foamboard`'s four mechanical values (v1 values, awaiting a bend test)
+and `packing_tape`'s mass (from assumed film and adhesive densities).
+
 ### Build methods
 
 A build method is how a surface is made. Each needs its own mass, stiffness and
 failure model.
 
 - **Solid sheet balsa.** Sanded sheet wings and tails with no ribs or covering.
-- **Hot-wire foam core.** A foam core cut to an airfoil, optionally skinned with tape,
-  film or balsa sheeting.
+- **Hot-wire foam core (done 2026-12-20).** A foam core cut to an airfoil, optionally
+  skinned with tape, film or balsa sheeting.
 - **Flat and cambered plate.** Depron or foamboard sheet. Needs a new polar model
   built from published low-Reynolds plate data, because the current airfoil model is
   trained on smooth airfoils.
-- **Sheeted D-box.** A balsa-sheeted leading edge on a rib wing, forming a torsion box.
-  Depends on the torsion check below.
+- **Sheeted D-box (done 2026-12-20).** A balsa-sheeted leading edge on a rib wing, forming a
+  torsion box. Depends on the torsion check below.
 - **KFm stepped sections.** Added only if a credible measured dataset is found.
   Otherwise left out, with the reason stated.
 
 Each surface chooses its own build method and covering, so one glider can mix them
 (for example a foam wing, a balsa tail and a carbon boom).
 
+**Done 2026-12-20 (design v2): per-surface build method, solid sheet balsa, flat and
+cambered plate.** `structure.method` on a surface is `balsa_rib`, `foamboard`,
+`printed_pla` or `plate`, and when omitted it is the design's `construction`, which stays
+required and is the default. Mass, layers, the construction checks, the covering and
+`balsa_grade` rules, and the profile-drag roughness factor (per strip) all follow the
+surface's own method. A class restriction (`allowed_construction`) now requires every
+surface's method to equal the class, and names the surface that does not. A `plate`
+surface is a constant-thickness sheet of `balsa_light`, `balsa`, `balsa_hard`,
+`basswood`, `xps` or `foamboard` (`plate_material`, `plate_thickness_m` 0.8 to 12 mm,
+5 mm for foamboard, `plate_camber_frac` 0 to 0.08), with the airfoil name `plate` at
+every station and a thickness over chord of 0.01 to 0.10. It may carry a `spar` rod or
+be spar-less. Camber adds no structural depth, and the sheet's mass carries the
+arc-length factor 1 + 8/3 camber². The plate polar is described in
+[docs/design-v2/plate-polar.md](docs/design-v2/plate-polar.md).
+
+**KFm stepped sections: left out.** The only wind-tunnel study that could be opened
+(Lumsdaine et al., NASA CR-141282, 1974, Re 60,000 to 135,000) gives scanned plots
+without tables and finds lift-to-drag below a flat plate. The favourable claims come
+from CFD. A model built on it would be a digitised guess, so a KFm is not a distinct
+section.
+
+**Done 2026-12-20 (design v2): hot-wire foam core and sheeted D-box.** Method `foam_core`: an
+`xps` core (the only foam with sourced properties) hot-wire cut to the station airfoils, with
+optional balsa sheeting (`core_sheeting_thickness_m` 0.4 to 2 mm) and any covering (none by
+default, which is bare foam). Section area and second moments come from the airfoil outline,
+the core torsion constant is the approximation 4 I_f I_c / (I_f + I_c), the sheeting is a
+closed Bredt shell, the roughness factor is 1.12 (an assumption), and every station must be at
+least 4 mm thick. `dbox_sheet_thickness_m` (0.6 to 3 mm) on a `balsa_rib` surface with a spar
+adds balsa sheeting from the leading edge to the spar line plus a shear web at the spar, as one
+closed `dbox` cell. Rule: only balsa sheeting is a structural skin, and films, tissue, tape and
+paper add mass only. Local buckling of sheeting and web is not modelled. Examples:
+`examples/foam_core_v2.yaml` and `examples/dbox_v2.yaml`.
+
 ### Design space
 
-- **Pod ballast volume.** Ballast must physically fit inside a pod or boom.
-- **Fixed trim tabs.** A bent trailing edge or small fixed tab on a surface.
+- **Ballast must fit (done 2026-12-20, design v2).** Lead takes `mass_kg / 11340` m3, and all masses at a
+  point share its space. A pod centred there offers half its internal volume; otherwise the members through
+  the point offer the bore of hollow stock, or half the section of solid stock, over `min(0.10 m, the member's
+  length)`; a spar-less surface offers nothing; a point with both takes the larger. Assumptions: the half
+  volume (the member passes through, the ends taper), the 0.10 m ballast length, the half section of solid
+  stock (lead let into holes or a slot), and that the strength lost to the holes is not modelled. Every
+  shipped v2 design passes unchanged.
+- **Fixed trim tabs (done 2026-12-20, design v2).** `tabs: [{between: [p, q], chord_frac 0.05 to 0.35,
+  deflection_deg -15 to 15}]` on a surface: a trailing-edge bend over the segments between two path points.
+  Positive bends the trailing edge toward the lower face, adding lift toward the upper normal. Plain-flap
+  thin-airfoil theory (Glauert): the polar is read at an angle raised by `eta * delta * (1 - (theta_f - sin
+  theta_f) / pi)`, the quarter-chord moment changes by `-eta * delta * sin theta_f * (1 - cos theta_f) / 2`
+  and profile drag rises by `1.7 * cf^1.38 * sin(delta)^2`. Assumptions: the effectiveness `eta = 0.8` for
+  low Reynolds number, and the drag correlation, quoted from memory and not verified against its source.
+  Lift and moment fade out with the stall blend and the drag does not. Tabs add no mass or structure.
 
 ### Hardening
 
 - Strength checks for foam sheets, printed shells and solid sheets, so every build
-  method can fail structurally. In v2 a sheet or shell adds bending stiffness to its
-  spar but still has no strength check of its own.
-- Torsion. The v2 beam solver already carries torsion in each member and feeds
-  aerodynamic pitching moments into it. Still missing: the torsional stiffness a skin
-  or sheeted D-box adds, which today only counts in bending.
+  method can fail structurally. Done in v2 for the three constructions that exist: the
+  balsa strips, the foamboard sheet and the printed shell are layers of the beam
+  section, share its strain and are checked against their own material. Still missing:
+  local buckling and crippling of a thin sheet. Balsa sheeting on a foam core and the
+  D-box now have a layer and a strength check. Film, tissue, tape and paper coverings add
+  mass only, by rule of the benchmark.
+- Torsion. The v2 beam solver carries torsion in each member and feeds aerodynamic
+  pitching moments into it. The strips, sheet and shell now add torsional stiffness
+  (open layers as b t³/3, a closed shell, foam-core sheeting or D-box by Bredt) and a
+  torsional shear check. A D-box and balsa sheeting add torsional stiffness and have a strength
+  check; film coverings add mass only by rule. Still missing: local buckling of the sheeting and
+  web, and shear-centre offset, since the elastic axis is taken at the member line.
 - Class rules enforced inside the workspace. Done in v2: `soarsim validate`, `fly`
   and `submit` read the run's class from the ledger.
-- The launch-instant break (see "Before v2 merges").
+- The launch-instant break. Done (see "Raised by the v2 review").
 - Joint bond mass, compliance and strength are engineering assumptions in v2. Source
-  them, or state them as rules of the benchmark.
+  them, or state them as rules of the benchmark. The v2 starter's tail bond used to fail
+  at release in gusty wind and no longer does since the surface layers share load.
 - v2 versions of the tooling that is v1-only today: the red-team optimizer,
   cross-validation of the new v2 lifting-line aero path, calibration, and the example
   gliders.
 - The per-method `n_crit` either passed to the polar model or removed.
+- The plate polar rests on Balla and Vad (2022) for alpha 0 to 8 degrees, camber 0 to 8 %,
+  Re 4e4 to 1.4e5 and 3 % thickness. Assumptions outside that, none with a source: the
+  thickness drag factor 1 + 4 (t/c - 0.03) floored at 0.9, the pitching moment (thin-airfoil
+  value times 0.6), the lift slope and drag below zero angle (slope of the fit at 2 degrees,
+  CD(0) + 0.0007 alpha²), the lower stall angle 6 degrees below zero lift, the values held
+  above 8 degrees until the blend into the post-stall model, and the deep-stall plateau 1.32
+  shared with the airfoils. Balla's drag is about twice Schmitz's (1942) at the same lift
+  for a 6 % plate and the benchmark uses Balla. Local buckling of a plate is not modelled,
+  and camber adds no structural depth.
 - An exploit review per class: an optimizer searches that class's whole design space,
   materials included, and its best designs are reviewed by hand before the class's
   leaderboard opens. The optimizer is not required to produce a ceiling.

@@ -86,4 +86,6 @@ export interface LiveDesign {
   mass_kg?: number | null;
   span_m?: number | null;
   cg_m?: number[] | null;
+  /** The CG in the frame the design file is written in (station frame), for showing next to the YAML. */
+  cg_frame_m?: number[] | null;
 }

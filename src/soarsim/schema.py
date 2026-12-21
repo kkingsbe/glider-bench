@@ -1,9 +1,21 @@
 """Pydantic v2 design schema and YAML serialization helpers for built-up balsa gliders.
 
-Body Coordinate Frame (FRD - Standard Aerospace):
+Two coordinate frames meet here.
+
+Station frame (what a `design.yaml` is written in, `frame: station`):
+    +x : aft, measured from a datum the designer picks (the nose at x = 0 is the usual choice)
+    +y : starboard (right wing)
+    +z : up
+
+Body frame (FRD, what every model in this module holds and the rest of the simulator uses):
     +x : forward (towards nose)
     +y : starboard (right wing)
     +z : down (towards belly; up is -z)
+
+The two differ by a half turn about +y, so a point converts as (x, y, z) -> (-x, y, -z) in either
+direction. The conversion happens once, in `design_from_yaml` and `design_to_yaml`. A v1 file
+with no `frame` key predates the station frame and is read as body-frame coordinates. A v2 file
+(`schema_version: 2`) is always in the station frame.
 """
 
 from __future__ import annotations
@@ -14,13 +26,53 @@ from typing import Annotated, Literal, Optional
 import yaml
 from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
-from .materials import MIN_POD_WALL_M, MIN_WALL_THICKNESS_M
+from .materials import COVERINGS, MIN_POD_WALL_M, MIN_WALL_THICKNESS_M, STOCK_MATERIALS
 
 MaterialName = Literal["balsa", "spruce", "carbon", "foamboard", "pla", "lw_pla"]
+# Design v2 names come straight from the sourced tables in materials.py, so they cannot drift.
+StockMaterialName = Literal[tuple(STOCK_MATERIALS)]  # type: ignore[valid-type]
+CoveringName = Literal[tuple(COVERINGS)]  # type: ignore[valid-type]
+BalsaGrade = Literal["balsa_light", "balsa", "balsa_hard"]
 ConstructionType = Literal["balsa_rib", "foamboard", "printed_pla"]
+BuildMethod = Literal["balsa_rib", "foamboard", "printed_pla", "plate", "foam_core"]
+PlateMaterial = Literal["balsa_light", "balsa", "balsa_hard", "basswood", "xps", "foamboard"]
+PLATE_THICKNESS_RANGE_M = (0.0008, 0.012)
+PLATE_CAMBER_MAX = 0.08
+PLATE_RATIO_RANGE = (0.01, 0.10)
+FOAMBOARD_PLATE_THICKNESS_M = 0.005
+CORE_MATERIALS = ("xps",)  # the only foam with sourced properties
+CORE_SHEETING_THICKNESS_RANGE_M = (0.0004, 0.002)
+DBOX_SHEET_THICKNESS_RANGE_M = (0.0006, 0.003)
+TAB_CHORD_FRAC_RANGE = (0.05, 0.35)
+TAB_DEFLECTION_MAX_DEG = 15.0
 PrintedShellMaterial = Literal["pla", "lw_pla"]
 CrossSectionShape = Literal["solid_rect", "hollow_rect", "solid_circle", "hollow_circle"]
 SymmetryMode = Literal["mirrored", "single"]
+DesignFrame = Literal["station", "body_frd"]
+
+STATION_FRAME: DesignFrame = "station"
+BODY_FRAME: DesignFrame = "body_frd"
+DESIGN_FRAMES: tuple[str, ...] = (STATION_FRAME, BODY_FRAME)
+
+
+def flip_frame_point(point: tuple[float, float, float]) -> tuple[float, float, float]:
+    """Convert one point between the station frame and the FRD body frame (self-inverse)."""
+    # Adding 0.0 turns the -0.0 that negating a zero produces back into 0.0.
+    return (-float(point[0]) + 0.0, float(point[1]), -float(point[2]) + 0.0)
+
+
+def body_to_frame(point: tuple[float, float, float], frame: str) -> tuple[float, float, float]:
+    """Express an internal FRD body-frame point in the frame a design file is written in."""
+    if frame == STATION_FRAME:
+        return flip_frame_point(point)
+    return (float(point[0]), float(point[1]), float(point[2]))
+
+
+def frame_axes_text(frame: str) -> str:
+    """One-line description of a design frame's axes, for reports."""
+    if frame == STATION_FRAME:
+        return "x aft of the datum, y right, z up"
+    return "x forward, y right, z down"
 
 
 class AirfoilSpec(BaseModel):
@@ -65,7 +117,7 @@ class AirfoilSpec(BaseModel):
 
 
 class BoomSpec(BaseModel):
-    """Structural fuselage or tail boom defined between two 3D body-frame points."""
+    """Structural fuselage or tail boom defined between two 3D points."""
 
     name: str = Field(min_length=1)
     start: tuple[float, float, float]
@@ -117,8 +169,9 @@ class SectionSpec(BaseModel):
     For station k >= 1, `length_m` is the projected span length in the y-z plane
     from station k-1 to station k:
         dy = length_m * cos(dihedral_deg)
-        dz = -length_m * sin(dihedral_deg)   (positive dihedral angles upward, -z)
-        dx = -length_m * tan(sweep_deg)      (positive sweep angles aft, -x)
+        dz = length_m * sin(dihedral_deg)    (positive dihedral angles upward, +z)
+        dx = length_m * tan(sweep_deg)       (positive sweep angles aft, +x)
+    The chord at each station runs aft (+x) from its leading edge.
     """
 
     length_m: float = Field(ge=0.0)
@@ -248,6 +301,9 @@ class LaunchSpec(BaseModel):
 class GliderDesign(BaseModel):
     """Complete glider specification supporting balsa_rib, foamboard, and printed_pla constructions."""
 
+    # The frame the design file is written in. Coordinates held by this model are always FRD
+    # body-frame values: `design_from_yaml` converts on the way in, `design_to_yaml` on the way out.
+    frame: DesignFrame = BODY_FRAME
     name: str = Field(default="glider", min_length=1)
     description: Optional[str] = None
     construction: ConstructionType = "balsa_rib"
@@ -282,6 +338,21 @@ class GraphAirfoil(AirfoilSpec, _GraphSpec):
     """Choose one inline airfoil source."""
 
 
+class PlateAirfoil(_GraphSpec):
+    """The section of a `plate` surface: a sheet of constant thickness. Its camber is a field of the
+    surface, and its thickness over chord follows from the sheet thickness and the station chord."""
+
+    name: Literal["plate"]
+
+
+class PlateSection(BaseModel):
+    """What the aerodynamics sees of a plate station."""
+
+    name: Literal["plate"] = "plate"
+    camber_frac: float
+    thickness_frac: float
+
+
 class GraphLaunch(LaunchSpec, _GraphSpec):
     """Hand-launch velocity and attitude."""
 
@@ -289,7 +360,7 @@ class GraphLaunch(LaunchSpec, _GraphSpec):
 class StockSpec(_GraphSpec):
     """Beam cross section. Width is the outside diameter for circular stock."""
 
-    material: MaterialName
+    material: StockMaterialName
     shape: CrossSectionShape
     width_m: float = Field(gt=0)
     height_m: float | None = Field(None, gt=0)
@@ -314,7 +385,7 @@ class StationSpec(_GraphSpec):
     chord_m: float = Field(gt=0)
     spar_x_frac: float = Field(gt=0.08, lt=0.75)
     incidence_deg: float = Field(ge=-30, le=30)
-    airfoil: GraphAirfoil
+    airfoil: GraphAirfoil | PlateAirfoil
 
 
 ID = Annotated[str, Field(min_length=1, pattern=r"^\S+$")]
@@ -342,12 +413,52 @@ class PanelStructure(_GraphSpec):
     foam_layers: int = Field(default=1, ge=1, le=2)
     shell_material: PrintedShellMaterial = "lw_pla"
     shell_wall_thickness_m: float = Field(default=0.0006, gt=0)
+    covering: CoveringName | None = None
+    balsa_grade: BalsaGrade = "balsa"
+    method: BuildMethod | None = None
+    plate_material: PlateMaterial | None = None
+    plate_thickness_m: float | None = Field(None, ge=PLATE_THICKNESS_RANGE_M[0], le=PLATE_THICKNESS_RANGE_M[1])
+    plate_camber_frac: float = Field(0.0, ge=0.0, le=PLATE_CAMBER_MAX)
+    # `foam_core` only. `core_material` is a plain string so that the error can say why other foams are refused.
+    core_material: str | None = None
+    core_sheeting_thickness_m: float | None = Field(None, ge=CORE_SHEETING_THICKNESS_RANGE_M[0],
+                                                    le=CORE_SHEETING_THICKNESS_RANGE_M[1])
+    # `balsa_rib` with a `spar` member only.
+    dbox_sheet_thickness_m: float | None = Field(None, ge=DBOX_SHEET_THICKNESS_RANGE_M[0],
+                                                 le=DBOX_SHEET_THICKNESS_RANGE_M[1])
+
+
+class TabSpec(_GraphSpec):
+    """A fixed trim tab: a bend of the trailing edge, set at build time, over the whole segments
+    between two points of the surface's path. A positive deflection bends the trailing edge toward
+    the lower face (opposite the upper normal), which adds lift toward the upper normal."""
+
+    between: tuple[ID, ID]
+    chord_frac: float = Field(ge=TAB_CHORD_FRAC_RANGE[0], le=TAB_CHORD_FRAC_RANGE[1])
+    deflection_deg: float = Field(ge=-TAB_DEFLECTION_MAX_DEG, le=TAB_DEFLECTION_MAX_DEG)
+
+    @model_validator(mode="after")
+    def check_between(self) -> TabSpec:
+        if self.between[0] == self.between[1]:
+            raise ValueError("A tab's `between` needs two different points")
+        return self
 
 
 class SurfaceSpec(_GraphSpec):
-    spar: ID
+    """A skin around a `spar` member, or with `path` instead, a spar-less surface that is its own
+    member: the sheet, shell or strips are then the whole structure."""
+
+    spar: ID | None = None
+    path: list[ID] | None = Field(None, min_length=2)
     stations: dict[ID, ID] = Field(min_length=2)
     structure: PanelStructure
+    tabs: list[TabSpec] = Field(default_factory=list)
+
+    @model_validator(mode="after")
+    def check_support(self) -> SurfaceSpec:
+        if (self.spar is None) == (self.path is None):
+            raise ValueError("A surface needs exactly one of `spar` and `path`")
+        return self
 
 
 class BodySpec(_GraphSpec):
@@ -357,7 +468,7 @@ class BodySpec(_GraphSpec):
     length_m: float = Field(gt=0.03, le=0.8)
     max_diameter_m: float = Field(gt=0.012, le=0.14)
     wall_thickness_m: float = Field(ge=MIN_POD_WALL_M)
-    material: MaterialName
+    material: StockMaterialName
 
     @model_validator(mode="after")
     def check_shell(self) -> BodySpec:
@@ -376,42 +487,154 @@ class GliderDesignV2(_GraphSpec):
     """Connected physical members with optional lifting skins, shells and point masses."""
 
     schema_version: Literal[2]
+    # A v2 file is always written in the station frame, so the key is optional. `points_m` on
+    # this model holds FRD body-frame values: `design_from_yaml` converts on the way in and
+    # `design_to_yaml` on the way out. Validating a raw file mapping directly skips that step.
+    frame: Literal["station"] = STATION_FRAME
     name: str = Field(min_length=1)
     construction: ConstructionType
     reference_member: ID
     points_m: dict[ID, tuple[float, float, float]] = Field(min_length=2)
-    stock: dict[ID, StockSpec] = Field(min_length=1)
+    stock: dict[ID, StockSpec] = Field(default_factory=dict)
     sections: dict[ID, StationSpec] = Field(min_length=1)
-    members: dict[ID, MemberSpec] = Field(min_length=1)
+    members: dict[ID, MemberSpec] = Field(default_factory=dict)
     joints: dict[ID, JointSpec]
     surfaces: dict[ID, SurfaceSpec] = Field(min_length=1)
     bodies: dict[ID, BodySpec] = Field(default_factory=dict)
     masses: dict[ID, PointMassSpec] = Field(default_factory=dict)
     launch: GraphLaunch
 
+    def paths(self) -> dict[str, list[str]]:
+        """Point path of every member, plus every spar-less surface as an implicit member."""
+        return {**{name: member.path for name, member in self.members.items()},
+                **{name: s.path for name, s in self.surfaces.items() if s.path is not None}}
+
+    def surface_method(self, name: str) -> str:
+        """The build method of a surface: its own `method`, else the design's `construction`."""
+        return self.surfaces[name].structure.method or self.construction
+
+    def _check_plate(self, name: str, surface: SurfaceSpec, method: str) -> None:
+        st = surface.structure
+        # A dumped design carries the default camber, so only a non-zero camber counts as given.
+        plate_fields = [f for f in ("plate_material", "plate_thickness_m", "plate_camber_frac")
+                        if getattr(st, f) not in (None, 0.0)]
+        foils = {key: self.sections[key].airfoil for key in surface.stations.values()}
+        if method != "plate":
+            if plate_fields:
+                raise ValueError(f"Surface {name!r}: {', '.join(f'`{f}`' for f in plate_fields)} apply only to a "
+                                 f"surface whose method is `plate`, not {method}")
+            for key, foil in foils.items():
+                if isinstance(foil, PlateAirfoil):
+                    raise ValueError(f"Surface {name!r}: section {key!r} uses the `plate` airfoil, which only a "
+                                     f"surface whose method is `plate` can use ({method} here)")
+            return
+        if st.covering is not None:
+            raise ValueError(f"Surface {name!r}: a `plate` surface cannot have a `covering`")
+        if st.plate_material is None or st.plate_thickness_m is None:
+            raise ValueError(f"Surface {name!r}: a `plate` surface needs `plate_material` and `plate_thickness_m`")
+        if st.plate_material == "foamboard" and abs(st.plate_thickness_m - FOAMBOARD_PLATE_THICKNESS_M) > 1e-9:
+            raise ValueError(f"Surface {name!r}: a `foamboard` plate is one {FOAMBOARD_PLATE_THICKNESS_M:g} m sheet, "
+                             f"`plate_thickness_m` must be {FOAMBOARD_PLATE_THICKNESS_M:g}, not {st.plate_thickness_m:g}")
+        lo, hi = PLATE_RATIO_RANGE
+        for key, foil in foils.items():
+            if not isinstance(foil, PlateAirfoil):
+                raise ValueError(f"Surface {name!r}: section {key!r} must use the airfoil `name: plate` on a "
+                                 f"`plate` surface")
+            ratio = st.plate_thickness_m / self.sections[key].chord_m
+            if not lo <= ratio <= hi:
+                raise ValueError(f"Surface {name!r}: station section {key!r} has thickness over chord {ratio:.4f} "
+                                 f"({st.plate_thickness_m:g} m over {self.sections[key].chord_m:g} m), outside the "
+                                 f"allowed {lo:g} to {hi:g}")
+
+    def _check_foam_core(self, name: str, surface: SurfaceSpec, method: str) -> None:
+        st = surface.structure
+        core_fields = [f for f in ("core_material", "core_sheeting_thickness_m") if getattr(st, f) is not None]
+        if method != "foam_core":
+            if core_fields:
+                raise ValueError(f"Surface {name!r}: {', '.join(f'`{f}`' for f in core_fields)} apply only to a "
+                                 f"surface whose method is `foam_core`, not {method}")
+        else:
+            if st.core_material is None:
+                raise ValueError(f"Surface {name!r}: a `foam_core` surface needs `core_material`")
+            if st.core_material not in CORE_MATERIALS:
+                raise ValueError(f"Surface {name!r}: `core_material` {st.core_material!r} is not accepted. Only "
+                                 f"{', '.join(CORE_MATERIALS)} is: the other foams (eps, epp, depron) have no sourced "
+                                 f"modulus and strength")
+            if st.balsa_grade != "balsa" and st.core_sheeting_thickness_m is None:
+                raise ValueError(f"Surface {name!r}: `balsa_grade` on a `foam_core` surface needs "
+                                 f"`core_sheeting_thickness_m`, because the grade is the wood of the sheeting")
+        if st.dbox_sheet_thickness_m is not None:
+            if method != "balsa_rib":
+                raise ValueError(f"Surface {name!r}: `dbox_sheet_thickness_m` applies only to a surface whose "
+                                 f"method is `balsa_rib`, not {method}")
+            if surface.spar is None:
+                raise ValueError(f"Surface {name!r}: `dbox_sheet_thickness_m` needs a `spar` member, because the "
+                                 f"spar and the shear web close the box (a spar-less surface cannot have a D-box)")
+
+    @staticmethod
+    def tab_segments(path: list[str], tab: TabSpec) -> range | None:
+        """Indices of the path segments a tab covers, or None if a point is not on the path."""
+        if tab.between[0] not in path or tab.between[1] not in path:
+            return None
+        lo, hi = sorted(path.index(p) for p in tab.between)
+        return range(lo, hi)
+
+    def _check_tabs(self, name: str, surface: SurfaceSpec, path: list[str]) -> None:
+        taken: dict[int, int] = {}
+        for n, tab in enumerate(surface.tabs):
+            segments = self.tab_segments(path, tab)
+            if segments is None:
+                bad = next(p for p in tab.between if p not in path)
+                raise ValueError(f"Surface {name!r} tab {n}: point {bad!r} is not on the surface's path {path}")
+            for k in segments:
+                if k in taken:
+                    raise ValueError(f"Surface {name!r}: tabs {taken[k]} and {n} overlap on the segment "
+                                     f"{path[k]!r} to {path[k + 1]!r}")
+                taken[k] = n
+
+    def surface_path(self, name: str) -> list[str]:
+        surface = self.surfaces[name]
+        return surface.path if surface.path is not None else self.members[surface.spar].path
+
     @model_validator(mode="after")
     def check_references(self) -> GliderDesignV2:
-        if self.reference_member not in self.members:
+        paths = self.paths()
+        if not paths:
+            raise ValueError("A design needs at least one member or spar-less surface")
+        if self.reference_member not in paths:
             raise ValueError("Unknown reference_member")
         points = set()
         for name, member in self.members.items():
             if member.stock not in self.stock:
                 raise ValueError(f"Member {name!r} references unknown stock {member.stock!r}")
-            for key in member.path:
+        for name, path in paths.items():
+            for key in path:
                 if key not in self.points_m:
                     raise ValueError(f"Member {name!r} references unknown point {key!r}")
                 points.add(key)
         spars = set()
         for name, surface in self.surfaces.items():
-            if surface.spar not in self.members or surface.spar in spars:
+            if surface.path is not None:
+                if name in self.members:
+                    raise ValueError(f"Spar-less surface {name!r} shares its name with a member")
+            elif surface.spar not in self.members or surface.spar in spars:
                 raise ValueError(f"Surface {name!r} needs a known, unshared spar member")
-            spars.add(surface.spar)
-            path = self.members[surface.spar].path
+            else:
+                spars.add(surface.spar)
+            st, method = surface.structure, self.surface_method(name)
+            if method not in ("balsa_rib", "foam_core") and (
+                    (st.covering is not None and method != "plate") or st.balsa_grade != "balsa"):
+                raise ValueError(f"Surface {name!r}: `covering` and `balsa_grade` apply only to a balsa_rib "
+                                 f"surface, not {method} (a foam_core surface takes them too)")
+            path = self.surface_path(name)
             if set(surface.stations) != set(path) or len(path) != len(surface.stations):
                 raise ValueError(f"Surface {name!r} stations must exactly cover its spar path without repeats")
             for key in surface.stations.values():
                 if key not in self.sections:
                     raise ValueError(f"Surface {name!r} references unknown section {key!r}")
+            self._check_plate(name, surface, method)
+            self._check_foam_core(name, surface, method)
+            self._check_tabs(name, surface, path)
         for point, joint in self.joints.items():
             if point not in points:
                 raise ValueError(f"Joint {point!r} needs a point on a member")
@@ -421,11 +644,11 @@ class GliderDesignV2(_GraphSpec):
                 for name in joint.seam:
                     if name not in self.surfaces:
                         raise ValueError(f"Seam {point!r} references unknown surface {name!r}")
-                    path = self.members[self.surfaces[name].spar].path
+                    path = self.surface_path(name)
                     if point not in (path[0], path[-1]):
                         raise ValueError(f"Seam {point!r} must join surface endpoints")
         for name, body in self.bodies.items():
-            if body.member not in self.members or body.center not in self.members[body.member].path:
+            if body.member not in paths or body.center not in paths[body.member]:
                 raise ValueError(f"Body {name!r} needs a center on its member")
         for name, mass in self.masses.items():
             if mass.at not in points:
@@ -456,28 +679,116 @@ class _DesignLoader(yaml.SafeLoader):
         return super().construct_mapping(node, deep=deep)
 
 
-def design_from_yaml(yaml_text: str) -> Design:
-    """Unversioned files retain the original loader. Explicit versions never fall back."""
+MISSING_FRAME_MESSAGE = (
+    "design.yaml has no top-level `frame` key. Add `frame: station` and write every coordinate "
+    "with x measured aft from your datum (nose at the smallest x, tail at the largest), y to the "
+    "right and z up."
+)
+
+
+def _is_point(value: object) -> bool:
+    return (
+        isinstance(value, (list, tuple))
+        and len(value) == 3
+        and all(isinstance(v, (int, float)) and not isinstance(v, bool) for v in value)
+    )
+
+
+def _flip_raw_coordinates(raw: dict) -> dict:
+    """Return a copy of a raw design mapping with every absolute coordinate frame-flipped.
+
+    Only three kinds of field hold absolute coordinates: boom `start` / `end`, surface `root_le`
+    and ballast `x_m`. Anything malformed is left untouched for the model validation to report.
+    """
+    out = dict(raw)
+
+    def _flip_items(key: str, fields: tuple[str, ...], scalar_x: tuple[str, ...] = ()) -> None:
+        items = raw.get(key)
+        if not isinstance(items, list):
+            return
+        converted = []
+        for item in items:
+            if isinstance(item, dict):
+                item = dict(item)
+                for name in fields:
+                    if _is_point(item.get(name)):
+                        item[name] = list(flip_frame_point(item[name]))
+                for name in scalar_x:
+                    value = item.get(name)
+                    if isinstance(value, (int, float)) and not isinstance(value, bool):
+                        item[name] = -float(value) + 0.0
+            converted.append(item)
+        out[key] = converted
+
+    _flip_items("booms", ("start", "end"))
+    _flip_items("surfaces", ("root_le",))
+    _flip_items("ballast", (), scalar_x=("x_m",))
+    return out
+
+
+def _flip_graph_points(raw: dict) -> dict:
+    """Return a copy of a raw v2 design mapping with every `points_m` entry frame-flipped.
+
+    `points_m` is the only place a v2 design holds absolute coordinates. Anything malformed is
+    left untouched for the model validation to report.
+    """
+    points = raw.get("points_m")
+    if not isinstance(points, dict):
+        return raw
+    return {
+        **raw,
+        "points_m": {key: list(flip_frame_point(value)) if _is_point(value) else value for key, value in points.items()},
+    }
+
+
+def design_from_yaml(yaml_text: str, *, require_frame: bool = False) -> Design:
+    """Parse a design from a YAML string, converting its coordinates to the body frame.
+
+    Unversioned files retain the original loader. Explicit versions never fall back.
+
+    A v2 file is always written in the station frame. A v1 file without a `frame` key is read
+    as legacy body-frame coordinates, unless ``require_frame`` is set: then it is refused, so
+    that a design written from scratch cannot fall into the legacy frame by leaving the key out.
+    """
     raw = yaml.load(yaml_text, Loader=_DesignLoader)
     if not isinstance(raw, dict):
         raise ValueError("Design YAML must deserialize to a mapping/object")
-    if "schema_version" not in raw:
-        return GliderDesign.model_validate(raw)
-    version = raw["schema_version"]
-    if type(version) is not int or version not in (1, 2):
-        raise ValueError(f"Unsupported schema_version {version!r}. Use integer 2 or legacy v1.")
-    return (GliderDesignV2 if version == 2 else GliderDesign).model_validate(raw)
+    if "schema_version" in raw:
+        version = raw["schema_version"]
+        if type(version) is not int or version not in (1, 2):
+            raise ValueError(f"Unsupported schema_version {version!r}. Use integer 2 or legacy v1.")
+        if version == 2:
+            return GliderDesignV2.model_validate(_flip_graph_points(raw))
+    frame = raw.get("frame")
+    if frame is None:
+        if require_frame:
+            raise ValueError(MISSING_FRAME_MESSAGE)
+        frame = BODY_FRAME
+    if frame not in DESIGN_FRAMES:
+        raise ValueError(f"Unknown design frame {frame!r}: use `frame: station`.")
+    if frame == STATION_FRAME:
+        raw = _flip_raw_coordinates(raw)
+    raw = {**raw, "frame": frame}
+    return GliderDesign.model_validate(raw)
 
 
-def load_design(path: str | Path) -> Design:
+def load_design(path: str | Path, *, require_frame: bool = False) -> Design:
     """Load and validate a GliderDesign from a YAML file path."""
     text = Path(path).read_text(encoding="utf-8")
-    return design_from_yaml(text)
+    return design_from_yaml(text, require_frame=require_frame)
 
 
 def design_to_yaml(design: Design) -> str:
-    """Serialize a GliderDesign to a clean YAML string."""
+    """Serialize a design to a clean YAML string, in the frame the design declares."""
     data = design.model_dump(mode="json", exclude_none=True)
+    if isinstance(design, GliderDesignV2):
+        data = _flip_graph_points(data)
+        # An untabbed surface dumps as it always did.
+        for surface in data["surfaces"].values():
+            if not surface.get("tabs"):
+                surface.pop("tabs", None)
+    elif design.frame == STATION_FRAME:
+        data = _flip_raw_coordinates(data)
     return yaml.safe_dump(data, sort_keys=False)
 
 

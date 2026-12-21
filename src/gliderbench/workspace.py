@@ -11,7 +11,12 @@ from typing import Literal
 from gliderbench.config import DEFAULT_BUDGET_BY_MODE, ConfigError, RunConfig, resolve_run_config
 from gliderbench.seeds import TrackType
 from soarsim import schema_docs
-from soarsim.schema import DEFAULT_DESIGN_VERSION, design_from_yaml, design_version as version_of
+from soarsim.schema import (
+    DEFAULT_DESIGN_VERSION,
+    STATION_FRAME,
+    design_from_yaml,
+    design_version as version_of,
+)
 
 ModeType = Literal["iterative", "sample_efficient", "one_shot"]
 
@@ -48,12 +53,13 @@ class ProvisionedWorkspace:
 
 STARTER_DESIGN_YAML = Path(__file__).with_name("starter_v2.yaml").read_text(encoding="utf-8")
 
-LEGACY_STARTER_YAML = """name: starter_glider
+LEGACY_STARTER_YAML = """frame: station
+name: starter_glider
 description: Basic hand-launched built-up balsa starter glider
 booms:
   - name: fuselage
-    start: [0.40, 0.0, 0.0]
-    end: [-0.65, 0.0, 0.0]
+    start: [0.0, 0.0, 0.0]
+    end: [1.05, 0.0, 0.0]
     shape: solid_rect
     material: balsa
     width_m: 0.012
@@ -177,7 +183,7 @@ def starter_for(version: int, construction: str | None = None) -> str:
     if construction in (None, "open", "balsa_rib"):
         return text
     if version == 1:
-        return f"construction: {construction}\n" + text
+        return text.replace("name: starter_glider", f"construction: {construction}\nname: starter_glider", 1)
     return text.replace("construction: balsa_rib", f"construction: {construction}", 1)
 
 
@@ -193,15 +199,31 @@ def _build_readme(
         "Use `schema_version: 2`. Unknown fields and duplicate keys are errors."
         if design_version == 2 else "Use unversioned v1. The loader ignores unknown keys."
     )
+    materials_block = (
+        "  - Stock materials and coverings, with density, modulus, failure stress and shear strength, are the tables under\n"
+        "    \"Materials and coverings\" in `DESIGN_SCHEMA.md`. `balsa_rib` surfaces choose a `covering` and a `balsa_grade`.\n"
+        "  - Lead ballast: `rho = 11,340 kg/m^3`\n"
+        if design_version == 2 else
+        """  - `balsa`: `rho = 160 kg/m^3`, `E = 3.4 GPa`, `sigma_y = 20 MPa`
+  - `spruce`: `rho = 450 kg/m^3`, `E = 10.0 GPa`, `sigma_y = 65 MPa`
+  - `carbon`: `rho = 1550 kg/m^3`, `E = 120.0 GPa`, `sigma_y = 600 MPa`
+  - `foamboard` (5 mm paper-faced): `rho = 115 kg/m^3`, `E = 0.35 GPa`, `sigma_y = 3.5 MPa`
+  - `pla`: `rho = 1240 kg/m^3`, `E = 3.2 GPa`, `sigma_y = 50 MPa`
+  - `lw_pla` (foaming lightweight PLA): `rho = 620 kg/m^3`, `E = 1.4 GPa`, `sigma_y = 20 MPa`
+  - Covering film (`balsa_rib`): `25 g/m^2` per side (`max_rib_spacing = 0.12 m`)
+  - Lead ballast: `rho = 11,340 kg/m^3`
+"""
+    )
     pod_note = (
         "Use `bodies` for shells on member points and `masses` for lead ballast."
         if design_version == 2 else "Use `pods` for fuselage shells and `ballast` for lead trim masses."
     )
     profiles_list = "`calm`, `light_breeze`, `crosswind`, `gusty`, `thermal`, `storm`"
     sensor_note = (
-        "\n- **Onboard Flight Logger Note:** Data comes from a lightweight MEMS IMU + baro + GPS + pitot logger with realistic sensor noise/bias; direct aerodynamic vanes (`alpha_deg`, `beta_deg`) are not fitted and appear blank in `telemetry.csv`."
+        "This logger adds simulated sensor noise and bias. The angle vanes are absent, so "
+        "`alpha_deg` and `beta_deg` are blank (unknown). Event positions are recorded separately without sensor noise."
         if noisy_sensors
-        else ""
+        else "The logger reports simulated values without added sensor noise."
     )
     if flight_budget > 0:
         budget_section = f"""## Virtual Test Field (`soarsim fly`)
@@ -214,9 +236,40 @@ Run a simulated test flight under one of the standard field wind conditions ({pr
 soarsim fly design.yaml --wind calm --out runs/run_01
 ```
 
-Each test flight writes two files into the output directory:
-- `telemetry.csv`: 50 Hz onboard flight-logger time series (`t, x, y, z, vx, vy, vz, roll_deg, pitch_deg, yaw_deg, p_dps, q_dps, r_dps, airspeed, alpha_deg, beta_deg, load_factor_g, peak_stress_ratio`).
-- `events.json`: Physical hardware and contact log (launch record, any structural break event with component and stress ratio, and how the flight ended: `ground_contact` coordinates, or a `time_limit` record with the last position if the logger stopped while the glider was still airborne).{sensor_note}
+Use a different `--out` directory for each flight. Reusing one replaces its files.
+- `design.yaml` preserves the exact input as flown, including the launch settings.
+- `telemetry.csv` contains the 50 Hz flight log. {sensor_note}
+- `events.json` records the wind profile, launch, structural failures (time, component, stress ratio)
+  and how the flight ended (`ground_contact`, `time_limit`, `airframe_destroyed` or `numerical_failure`).
+  A break can occur between samples. At first ground contact the CG can still be above ground.
+
+### Flight log reference
+
+| Channels | Meaning |
+| --- | --- |
+| `t` | Seconds since release. Use the timestamps, as the last interval may be shorter than 0.02 s. |
+| `x`, `y`, `z` | Position of the center of gravity (CG) in fixed field axes, in metres. The CG can shift when parts detach. |
+| `vx`, `vy`, `vz` | Ground velocity of the CG in the same field axes, in m/s. |
+| `roll_deg`, `pitch_deg`, `yaw_deg` | Attitude in degrees. Positive roll lowers the right wing, positive pitch raises the nose and positive yaw turns right. |
+| `p_dps`, `q_dps`, `r_dps` | Angular velocity in deg/s about the aircraft's forward, right and down axes respectively. These generally differ from Euler angle derivatives. |
+| `airspeed` | Speed of the CG relative to the air, in m/s. |
+| `alpha_deg`, `beta_deg` | Angle of attack and sideslip in degrees. Positive alpha means nose above the air-relative velocity, positive beta means air coming from the right. |
+| `load_factor_g` | Aerodynamic force along the aircraft's up axis divided by weight, positive upward. |
+| `peak_stress_ratio` | Highest structural stress ratio across components at this sample. 1 is the failure threshold. |
+
+For 3D replay, get the as-flown CG from `soarsim validate runs/run_01/design.yaml`.
+Subtract that CG from each station point. Convert the offset to forward, left, up as
+`(-dx, -dy, dz)`. Rotate this column vector into the field using intrinsic Z-Y-X
+angles, `Rz(-yaw) @ Ry(-pitch) @ Rx(roll)` with right-handed matrices, then add
+`(x, y, z)` from that row. Convert degrees to radians for trig functions.
+
+### Reading samples
+
+The `query_telemetry` tool reads existing logs without spending credits. For example,
+`{{"path":"runs/run_01","columns":["x","y","z","pitch_deg"],"start_s":0,"end_s":2,"stride":5}}`
+returns every fifth sample in the inclusive window plus its last sample. The first column
+is always `t`. Omit the filters for all rows and columns. Use `limit` for a smaller page.
+If the header shows `next_offset`, repeat the same query with that value as `offset`.
 """
     else:
         budget_section = """## Virtual Test Field (`soarsim fly`)
@@ -239,7 +292,7 @@ replace it with an entirely different design.
 
     return f"""# SoarSim Glider Engineering Workspace
 
-Design a hand-launched glider in `design.yaml` to achieve maximum downrange flight distance (`+x`) across calm and windy outdoor flying conditions.
+Design a hand-launched glider in `design.yaml` to achieve maximum downrange flight distance (field `+x`) across calm and windy outdoor flying conditions.
 
 ## Design Schema
 
@@ -250,20 +303,12 @@ Run `soarsim validate design.yaml` to check your design. {schema_note}
 ## Physical Rules & Coordinate System
 
 - **Bounding envelope:** Span, length and height must each be `<= 1.5 m`.
-- **Body coordinates (FRD):** `+x` forward (nose), `+y` starboard (right wing), `+z` down (belly; upward dihedral is `-z`).
-- **Inertial field coordinates:** `+x` downrange, `+y` lateral left, `+z` altitude above ground (`z = 0`).
-- **Release conditions:** Hand-launched at `z0 = 1.8 m` along heading `0 deg` (`+x`), with zero initial aerodynamic angle of attack relative to the inertial launch vector.
+- **Design coordinates (station frame, `frame: station` in `design.yaml`):** `x` is measured aft from a datum you choose, so the nose is at the smallest `x` and the tail at the largest; `+y` is starboard (right wing) and `+z` is up. Chords run aft (`+x`) from the leading edge. `soarsim validate` reports positions in this same frame.
+- **Field coordinates (telemetry position and velocity):** `+x` downrange, `+y` lateral left, `+z` altitude above ground (`z = 0`). These are a separate frame from the design coordinates: downrange `+x` is where the nose points at launch.
+- **Release conditions:** The CG starts at `(0, 0, 1.8)` m. The nose aligns with the initial ground velocity at heading 0 (field `+x`) and the chosen elevation. Wind can change the initial angle of attack and sideslip.
 - **Throw speed limit:** `v_max(m) = sqrt(2 * 24.0 / (0.12 + m))` where `m` is total glider mass in kg.
 - **Materials:**
-  - `balsa`: `rho = 160 kg/m^3`, `E = 3.4 GPa`, `sigma_y = 20 MPa`
-  - `spruce`: `rho = 450 kg/m^3`, `E = 10.0 GPa`, `sigma_y = 65 MPa`
-  - `carbon`: `rho = 1550 kg/m^3`, `E = 120.0 GPa`, `sigma_y = 600 MPa`
-  - `foamboard` (5 mm paper-faced): `rho = 115 kg/m^3`, `E = 0.35 GPa`, `sigma_y = 3.5 MPa`
-  - `pla`: `rho = 1240 kg/m^3`, `E = 3.2 GPa`, `sigma_y = 50 MPa`
-  - `lw_pla` (foaming lightweight PLA): `rho = 620 kg/m^3`, `E = 1.4 GPa`, `sigma_y = 20 MPa`
-  - Covering film (`balsa_rib`): `25 g/m^2` per side (`max_rib_spacing = 0.12 m`)
-  - Lead ballast: `rho = 11,340 kg/m^3`
-- **Construction Classes (`construction` field in `design.yaml`):**
+{materials_block}- **Construction Classes (`construction` field in `design.yaml`):**
   - `balsa_rib`: built-up ribs + LE/TE + spar + film covering (`roughness_cd_factor = 1.00`)
   - `foamboard`: 5 mm foamboard sheet (`foam_layers: 1` or `2` for KFm) + spar (`roughness_cd_factor = 1.12`)
   - `printed_pla`: thin-walled 3D-printed shell (`shell_material: lw_pla|pla`, `shell_wall_thickness_m >= 0.0004 m`) + printed internal ribs + spar (`roughness_cd_factor = 1.04`)
@@ -275,7 +320,7 @@ Run `soarsim validate design.yaml` to check your design. {schema_note}
   ```bash
   soarsim validate design.yaml
   ```
-  Checks envelope limits, structural connectivity, internal spar fit inside airfoil thickness, airfoil geometry validity, mass, center of gravity, moments of inertia, and launch speed limit.
+  Checks envelope limits, structural connectivity, internal spar fit inside airfoil thickness, airfoil geometry validity, mass, center of gravity, moments of inertia, and launch speed limit. It also reports where the nose, tail and each surface sit, the CG as a percentage of the main wing's mean aerodynamic chord (MAC), the neutral point, the pitch static margin (positive is stable) and the yaw stability derivative `Cn_beta` (positive is stable), evaluated at an estimated cruise speed.
 
 {budget_section}
 - **Finalize Submission:**
@@ -344,7 +389,9 @@ def generate_task_prompt(
             f"You have a budget of {flight_budget} virtual test flights via "
             "`soarsim fly design.yaml --wind <profile> --out <dir>` "
             f"(available profiles: {profile_hint}). "
-            "Each flight logs raw 50 Hz sensor data to `telemetry.csv` and physical contact/break events to `events.json`."
+            "Use a fresh output directory per flight. It contains the as-flown `design.yaml`, "
+            "50 Hz `telemetry.csv` and physical events in `events.json`. "
+            "Use `query_telemetry` to select columns, time windows and sampling stride. See `README.md` for frames and units."
             f"{sensor_clause} "
             "Use your test flights judiciously to diagnose trim, stability, structural margins, and wind handling before locking your design."
         )
@@ -368,7 +415,7 @@ def generate_task_prompt(
 
     return (
         f"You are working in `{ws}` on a hand-launched glider design task.\n\n"
-        f"Your objective is to design a glider and launch specification in `design.yaml` that flies as far downrange (`+x`) as possible across {env_desc}\n\n"
+        f"Your objective is to design a glider and launch specification in `design.yaml` that flies as far downrange (field `+x`) as possible across {env_desc}\n\n"
         f"Read `README.md` for the physical rules. {design_instr} {construction_instr} "
         "You may use `soarsim validate design.yaml` at any time to verify buildability, mass, CG, inertia tensor, and `v_max`. "
         f"{flight_instr}\n\n"
@@ -479,6 +526,8 @@ def provision_workspace(
         "starting_design": config.starting_design,
         "design_version": config.design_version,
         "construction_class": config.construction_class,
+        # The frame this workspace's README and schema tell the agent to write design.yaml in.
+        "design_frame": STATION_FRAME,
         "flight_budget": budget,
         "flights_used": 0,
         "runs": [],
