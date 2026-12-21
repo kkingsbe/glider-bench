@@ -10,6 +10,7 @@ import numpy as np
 
 from soarsim.materials import (
     BALLAST_DENSITY_KG_M3,
+    FOAM_CORE_MIN_THICKNESS_M,
     COVERING_AREAL_DENSITY_KG_M2,
     FOAMBOARD_SHEET_THICKNESS_M,
     GRAVITY_MPS2,
@@ -37,6 +38,7 @@ from soarsim.schema import (
     Design,
     GliderDesignV2,
     LiftingSurfaceSpec,
+    body_to_frame,
 )
 
 # ---------------------------------------------------------------------------
@@ -244,6 +246,147 @@ def _adapt_external_airfoil_check(
         area_frac=area,
         max_thickness_frac=max_t,
     )
+
+
+# ---------------------------------------------------------------------------
+# Section geometry from the airfoil outline (design v2 foam cores, sheeting and D-boxes)
+# ---------------------------------------------------------------------------
+
+
+@dataclass(frozen=True)
+class SectionProps:
+    """Solid-section properties of a unit-chord outline. `i_flap` is about the chordwise axis through
+    the centroid and `i_chord` about the vertical axis through it. `centroid_x` is from the leading
+    edge, aft positive, and `centroid_y` from the chord line. Area scales with chord^2, second
+    moments with chord^4 and lengths with chord."""
+
+    area: float
+    centroid_x: float
+    centroid_y: float
+    i_flap: float
+    i_chord: float
+    max_thickness: float
+
+    def scaled(self, chord: float) -> SectionProps:
+        return SectionProps(self.area * chord**2, self.centroid_x * chord, self.centroid_y * chord,
+                            self.i_flap * chord**4, self.i_chord * chord**4, self.max_thickness * chord)
+
+    @staticmethod
+    def mean(parts: Sequence[SectionProps]) -> SectionProps:
+        return SectionProps(*(float(np.mean([getattr(p, f) for p in parts])) for f in SectionProps.__dataclass_fields__))
+
+
+@dataclass(frozen=True)
+class PartGeometry:
+    """The outline ahead of the chord fraction `x_f` of a unit chord, with the section closed by a
+    vertical line at `x_f` (for the whole outline, `x_f` = 1 closes the trailing edge). `area` is the
+    enclosed area, `arc_upper` and `arc_lower` the outline lengths from the leading edge, `thickness`
+    the section thickness at `x_f` and `max_thickness` the largest ahead of it. The line integrals run
+    over the upper and lower outline only: `y1` = integral of y ds, `y2` of y^2 ds, `x1` of x ds and
+    `x2` of x^2 ds, with y from the chord line and x from the leading edge. Scaling by a chord c:
+    area c^2, arcs and thicknesses c, `y1` and `x1` c^2, `y2` and `x2` c^3 (`x_f` stays a fraction)."""
+
+    x_f: float
+    area: float
+    arc_upper: float
+    arc_lower: float
+    thickness: float
+    max_thickness: float
+    y1: float
+    y2: float
+    x1: float
+    x2: float
+
+    @property
+    def arc(self) -> float:
+        return self.arc_upper + self.arc_lower
+
+    def scaled(self, chord: float) -> PartGeometry:
+        return PartGeometry(self.x_f, self.area * chord**2, self.arc_upper * chord, self.arc_lower * chord,
+                            self.thickness * chord, self.max_thickness * chord, self.y1 * chord**2,
+                            self.y2 * chord**3, self.x1 * chord**2, self.x2 * chord**3)
+
+    @staticmethod
+    def mean(parts: Sequence[PartGeometry]) -> PartGeometry:
+        return PartGeometry(*(float(np.mean([getattr(p, f) for p in parts])) for f in PartGeometry.__dataclass_fields__))
+
+
+def _polygon_moments(x: np.ndarray, y: np.ndarray) -> tuple[float, float, float, float, float]:
+    """Area, centroid and second moments about the origin (integral y^2 dA, integral x^2 dA) of a
+    closed polygon, by the shoelace formulas. The vertex order may be either way round."""
+    x1, y1 = np.roll(x, -1), np.roll(y, -1)
+    cross = x * y1 - x1 * y
+    signed = 0.5 * float(np.sum(cross))
+    sign = 1.0 if signed >= 0 else -1.0
+    area = abs(signed)
+    cx = sign * float(np.sum((x + x1) * cross)) / (6 * area)
+    cy = sign * float(np.sum((y + y1) * cross)) / (6 * area)
+    ixx = sign * float(np.sum((y * y + y * y1 + y1 * y1) * cross)) / 12
+    iyy = sign * float(np.sum((x * x + x * x1 + x1 * x1) * cross)) / 12
+    return area, cx, cy, ixx, iyy
+
+
+def _line_integrals(x: np.ndarray, y: np.ndarray) -> tuple[float, float, float, float, float]:
+    """Length and the integrals of y, y^2, x and x^2 ds along a polyline (exact for straight segments)."""
+    seg = np.hypot(np.diff(x), np.diff(y))
+    x0, x1, y0, y1 = x[:-1], x[1:], y[:-1], y[1:]
+    return (float(seg.sum()), float(np.sum(seg * (y0 + y1) / 2)), float(np.sum(seg * (y0**2 + y0 * y1 + y1**2) / 3)),
+            float(np.sum(seg * (x0 + x1) / 2)), float(np.sum(seg * (x0**2 + x0 * x1 + x1**2) / 3)))
+
+
+class SectionGeometry:
+    """Cached unit-chord geometry of one airfoil outline, from its upper and lower coordinates on a
+    shared increasing x grid that runs from the leading edge to the trailing edge."""
+
+    def __init__(self, x: np.ndarray, y_upper: np.ndarray, y_lower: np.ndarray):
+        self.x, self.y_upper, self.y_lower = x, y_upper, y_lower
+        self._ahead: dict[float, PartGeometry] = {}
+        self.props = self._section()
+
+    def thickness_at(self, x_f: float) -> float:
+        return float(np.interp(x_f, self.x, np.maximum(0.0, self.y_upper - self.y_lower)))
+
+    def _clipped(self, x_f: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+        if x_f >= self.x[-1]:
+            return self.x, self.y_upper, self.x, self.y_lower
+        k = int(np.count_nonzero(self.x < x_f))
+        xs = np.append(self.x[:k], x_f)
+        return (xs, np.append(self.y_upper[:k], np.interp(x_f, self.x, self.y_upper)),
+                xs, np.append(self.y_lower[:k], np.interp(x_f, self.x, self.y_lower)))
+
+    def _polygon(self, x_f: float) -> tuple[float, float, float, float, float]:
+        xu, yu, xl, yl = self._clipped(x_f)
+        return _polygon_moments(np.concatenate([xu, xl[::-1]]), np.concatenate([yu, yl[::-1]]))
+
+    def _section(self) -> SectionProps:
+        area, cx, cy, ixx, iyy = self._polygon(float(self.x[-1]))
+        return SectionProps(area, cx, cy, ixx - area * cy**2, iyy - area * cx**2,
+                            float(np.max(self.y_upper - self.y_lower)))
+
+    def ahead(self, x_f: float) -> PartGeometry:
+        """The outline from the leading edge to the chord fraction `x_f` (cached)."""
+        x_f = min(float(x_f), float(self.x[-1]))
+        if x_f not in self._ahead:
+            xu, yu, xl, yl = self._clipped(x_f)
+            (arc_u, y1u, y2u, x1u, x2u), (arc_l, y1l, y2l, x1l, x2l) = _line_integrals(xu, yu), _line_integrals(xl, yl)
+            keep = self.x <= x_f
+            span = np.append(self.y_upper[keep] - self.y_lower[keep], self.thickness_at(x_f))
+            self._ahead[x_f] = PartGeometry(
+                x_f, self._polygon(x_f)[0], arc_u, arc_l, self.thickness_at(x_f), float(np.max(span)),
+                y1u + y1l, y2u + y2l, x1u + x1l, x2u + x2l)
+        return self._ahead[x_f]
+
+
+_SECTION_CACHE: dict[bytes, SectionGeometry] = {}
+
+
+def section_geometry(summary: AirfoilGeometrySummary) -> SectionGeometry:
+    """Unit-chord outline geometry of an airfoil summary, cached on its coordinates."""
+    x, yu, yl = (np.ascontiguousarray(a, dtype=float) for a in (summary.x_grid, summary.y_upper, summary.y_lower))
+    key = x.tobytes() + yu.tobytes() + yl.tobytes()
+    if key not in _SECTION_CACHE:
+        _SECTION_CACHE[key] = SectionGeometry(x, yu, yl)
+    return _SECTION_CACHE[key]
 
 
 # ---------------------------------------------------------------------------
@@ -471,6 +614,7 @@ class SurfaceSideModel:
     total_span_m: float
     elements: list[MassElement]
     extra_ei_bend_nm2: float = 0.0
+    build_method: str | None = None  # design v2: the surface's own method, None means the design's
 
 
 @dataclass(frozen=True)
@@ -579,6 +723,7 @@ class ComponentLoad:
     shear_stress_pa: float
     stress_ratio: float
     failure_mode: str  # "ok" | "bending" | "shear"
+    layer: str = "spar"  # v2 only: which section layer governed
 
 
 @dataclass
@@ -711,13 +856,26 @@ def _build_surface_side_model(
     include_root_rib: bool = True,
     construction: str = "balsa_rib",
     spar_points: np.ndarray | None = None,
+    has_spar: bool = True,
+    lookup: Callable[[str], Any] = get_material,
+    covering_kg_m2: float = COVERING_AREAL_DENSITY_KG_M2,
+    edge_material: str = "balsa",
+    spar_name: str | None = None,
+    plate_areal_kg_m2: float | None = None,
+    foam_core: tuple[float, float] | None = None,
+    dbox_areal_kg_m2: float | None = None,
+    section_fractions: Sequence[float] | None = None,
 ) -> SurfaceSideModel:
-    """Discretize one side of a lifting surface into exact structural elements."""
+    """Discretize one side of a lifting surface into exact structural elements.
+
+    The defaults are design v1. Design v2 passes its own material `lookup`, the `covering_kg_m2` per
+    side, the wood (`edge_material`) of the ribs and leading and trailing edge strips, and the stock
+    name of the spar (`spar_name`) because `StructureSpec` only holds the six v1 names."""
     st = surface.structure
-    balsa = get_material("balsa")
-    foam_mat = get_material("foamboard")
-    shell_mat = get_material(st.shell_material)
-    spar_mat = get_material(st.spar_material)
+    balsa = lookup(edge_material)
+    foam_mat = lookup("foamboard")
+    shell_mat = lookup(st.shell_material)
+    spar_mat = lookup(spar_name or st.spar_material)
     spar_cs = compute_cross_section(
         st.spar_shape,
         st.spar_width_m,
@@ -792,7 +950,7 @@ def _build_surface_side_model(
         # 1. Spar segment (subdivided into 4 sub-segments for accurate distributed inertia)
         n_sub = 4
         spar_basis = _orthonormal_basis_from_x(span_axis, normal_up)
-        for j in range(n_sub):
+        for j in range(n_sub if has_spar else 0):
             u_mid = (j + 0.5) / n_sub
             sub_len = panel_span / n_sub
             sub_mass = spar_mat.density_kg_m3 * spar_cs.area_m2 * sub_len
@@ -854,6 +1012,34 @@ def _build_surface_side_model(
                 )
             )
 
+        # 2b. Sheeted D-box (balsa_rib only): upper and lower sheeting from the leading edge back to the
+        # spar line, plus a shear web the height of the section at the spar. One element per segment.
+        if dbox_areal_kg_m2 is not None:
+            lengths, extents, points = [], [], []
+            for af, fr, c, le_s, te_s in zip(airfoils[k - 1:k + 1], section_fractions[k - 1:k + 1],
+                                             chords[k - 1:k + 1], le_pts[k - 1:k + 1], te_pts[k - 1:k + 1]):
+                c = float(c)
+                part = section_geometry(af).ahead(fr).scaled(c)
+                length = part.arc + part.thickness
+                x_c = (part.x1 + part.thickness * fr * c) / length
+                lengths.append(length)
+                extents.append(fr * c)
+                points.append((1.0 - x_c / c) * le_s + (x_c / c) * te_s)
+            box_mass = dbox_areal_kg_m2 * float(np.mean(lengths)) * panel_span
+            box_c = float(np.mean(extents))
+            box_basis = _orthonormal_basis_from_x(span_axis, normal_up)
+            box_inertia = np.diag([box_mass * box_c**2 / 12.0, box_mass * panel_span**2 / 12.0,
+                                   box_mass * (box_c**2 + panel_span**2) / 12.0])
+            elements.append(
+                MassElement(
+                    component_id=comp_id,
+                    mass_kg=box_mass,
+                    centroid_m=0.5 * (points[0] + points[1]),
+                    inertia_local_kg_m2=box_basis @ box_inertia @ box_basis.T,
+                    span_s_m=cum_s + 0.5 * panel_span,
+                )
+            )
+
         # 4. Ribs along panel (balsa_rib or printed_pla internal ribs; foamboard uses solid core sheet)
         if construction in ("balsa_rib", "printed_pla"):
             rib_density = balsa.density_kg_m3 if construction == "balsa_rib" else shell_mat.density_kg_m3
@@ -889,13 +1075,48 @@ def _build_surface_side_model(
         elif construction == "printed_pla":
             # Closed top + bottom airfoil perimeter (~2.1x planform area) * wall thickness * density
             areal_density = 2.1 * st.shell_wall_thickness_m * shell_mat.density_kg_m3
+        elif construction == "plate":
+            areal_density = float(plate_areal_kg_m2)  # density x thickness x arc-length factor, one sheet
         else:
-            areal_density = 2.0 * COVERING_AREAL_DENSITY_KG_M2
+            areal_density = 2.0 * covering_kg_m2
+
+        # 5a. Foam core and its balsa sheeting (foam_core only): mass per unit length from the outline
+        # at each end station, linear between them. The centroid sits at the mass-weighted section centroid.
+        if foam_core is not None:
+            core_rho, sheet_kg_m2 = foam_core
+            ends = []
+            for af, c in zip(airfoils[k - 1:k + 1], chords[k - 1:k + 1]):
+                c = float(c)
+                geometry = section_geometry(af)
+                solid, whole = geometry.props.scaled(c), geometry.ahead(1.0).scaled(c)
+                per_length = core_rho * solid.area + sheet_kg_m2 * whole.arc
+                x_c = (core_rho * solid.area * solid.centroid_x + sheet_kg_m2 * whole.x1) / per_length
+                ends.append((per_length, x_c / c))
+            for j in range(n_sub):
+                um = (j + 0.5) / n_sub
+                per_length = (1.0 - um) * ends[0][0] + um * ends[1][0]
+                x_frac = (1.0 - um) * ends[0][1] + um * ends[1][1]
+                core_mass = per_length * panel_span / n_sub
+                c_mid = (1.0 - um) * float(chords[k - 1]) + um * float(chords[k])
+                core_inertia = np.diag([core_mass * c_mid**2 / 12.0, core_mass * (panel_span / n_sub)**2 / 12.0,
+                                        core_mass * (c_mid**2 + (panel_span / n_sub)**2) / 12.0])
+                core_basis = _orthonormal_basis_from_x(span_axis, normal_up)
+                elements.append(
+                    MassElement(
+                        component_id=comp_id,
+                        mass_kg=core_mass,
+                        centroid_m=(1.0 - x_frac) * ((1.0 - um) * le0 + um * le1) + x_frac * ((1.0 - um) * te0 + um * te1),
+                        inertia_local_kg_m2=core_basis @ core_inertia @ core_basis.T,
+                        span_s_m=cum_s + um * panel_span,
+                    )
+                )
 
         for j in range(n_sub):
             u0 = j / n_sub
             u1 = (j + 1) / n_sub
             um = 0.5 * (u0 + u1)
+            if foam_core is not None and areal_density == 0.0:
+                continue  # a bare foam core has no covering
             le_a = (1.0 - u0) * le0 + u0 * le1
             le_b = (1.0 - u1) * le0 + u1 * le1
             te_a = (1.0 - u0) * te0 + u0 * te1
@@ -950,7 +1171,7 @@ def _build_surface_side_model(
         station_chords_m=chords,
         station_twists_deg=twists,
         spar_stations=spar_stations,
-        spar_material=st.spar_material,
+        spar_material=spar_name or st.spar_material,
         spar_cs=spar_cs,
         planform_area_m2=total_area,
         total_span_m=cum_s,
@@ -995,17 +1216,29 @@ def _airfoil_checker(ext_validator):
     return _check_airfoil
 
 
-def _check_surface(s, construction, _check_airfoil, errors, fractions=None):
-    """Shared construction and station checks for both input formats."""
+def _flat_plate_summary(thickness_over_chord: float) -> AirfoilGeometrySummary:
+    """Geometry of a plate station: a rectangle of constant thickness. Camber is not part of it."""
+    x = np.linspace(0.0, 1.0, 41)
+    return AirfoilGeometrySummary(
+        valid=True, errors=[], x_grid=x, y_upper=np.full_like(x, thickness_over_chord / 2),
+        y_lower=np.full_like(x, -thickness_over_chord / 2), area_frac=thickness_over_chord,
+        max_thickness_frac=thickness_over_chord)
+
+
+def _check_surface(s, construction, _check_airfoil, errors, fractions=None, has_spar=True, plate_thickness_m=None):
+    """Shared construction and station checks for both input formats.
+
+    A v2 surface without a spar skips every check on the spar member itself. A `plate` surface
+    (`plate_thickness_m` given) has no airfoil to check and no internal space for a spar to fit."""
     c_prof = get_construction_profile(construction)
     st = s.structure
     spar_h = st.spar_height_m or st.spar_width_m
-    if st.spar_width_m < MIN_SPAR_DIM_M or spar_h < MIN_SPAR_DIM_M:
+    if has_spar and (st.spar_width_m < MIN_SPAR_DIM_M or spar_h < MIN_SPAR_DIM_M):
         errors.append(
             f"Surface {s.name!r} spar dimensions ({st.spar_width_m:.4f} x {spar_h:.4f} m) "
             f"below minimum {MIN_SPAR_DIM_M} m"
         )
-    if st.spar_wall_thickness_m is not None and st.spar_wall_thickness_m < MIN_WALL_THICKNESS_M:
+    if has_spar and st.spar_wall_thickness_m is not None and st.spar_wall_thickness_m < MIN_WALL_THICKNESS_M:
         errors.append(
             f"Surface {s.name!r} spar_wall_thickness_m={st.spar_wall_thickness_m:.4f} m "
             f"below minimum {MIN_WALL_THICKNESS_M} m"
@@ -1041,6 +1274,14 @@ def _check_surface(s, construction, _check_airfoil, errors, fractions=None):
     # Airfoils & spar-inside-airfoil check at every station
     sec_airfoils: list[AirfoilGeometrySummary] = []
     for idx, sec in enumerate(s.sections):
+        if construction == "plate":
+            sec_airfoils.append(_flat_plate_summary(plate_thickness_m / sec.chord_m))
+            if has_spar and st.spar_width_m > 0.4 * sec.chord_m:
+                errors.append(
+                    f"Surface {s.name!r} section {idx}: spar_width_m={st.spar_width_m:.4f} m "
+                    f"exceeds 40% of local chord ({sec.chord_m:.4f} m)"
+                )
+            continue
         af_sum = _check_airfoil(sec.airfoil)
         sec_airfoils.append(af_sum)
         if not af_sum.valid:
@@ -1055,14 +1296,21 @@ def _check_surface(s, construction, _check_airfoil, errors, fractions=None):
                     f"Surface {s.name!r} section {idx}: max airfoil thickness {max_t_m*1e3:.2f} mm "
                     f"is thinner than 5.0 mm foamboard sheet"
                 )
+        if construction == "foam_core":
+            max_t_m = af_sum.max_thickness_frac * sec.chord_m
+            if max_t_m < FOAM_CORE_MIN_THICKNESS_M - 1e-9:
+                errors.append(
+                    f"Surface {s.name!r} section {idx}: max airfoil thickness {max_t_m*1e3:.2f} mm "
+                    f"is thinner than the {FOAM_CORE_MIN_THICKNESS_M*1e3:.1f} mm minimum a hot wire can cut"
+                )
         avail_h = local_t - 2.0 * SKIN_CLEARANCE_M
-        if spar_h > avail_h:
+        if has_spar and spar_h > avail_h:
             errors.append(
                 f"Surface {s.name!r} section {idx}: spar_height_m={spar_h*1e3:.2f} mm "
                 f"exceeds available internal airfoil thickness {max(0.0, avail_h)*1e3:.2f} mm "
                 f"at x/c={fraction:.2f} (local t={local_t*1e3:.2f} mm, clearance={2*SKIN_CLEARANCE_M*1e3:.2f} mm)"
             )
-        if st.spar_width_m > 0.4 * sec.chord_m:
+        if has_spar and st.spar_width_m > 0.4 * sec.chord_m:
             errors.append(
                 f"Surface {s.name!r} section {idx}: spar_width_m={st.spar_width_m:.4f} m "
                 f"exceeds 40% of local chord ({sec.chord_m:.4f} m)"
@@ -1085,6 +1333,13 @@ def validate_design(
             errors.append(
                 f"Construction {construction!r} is not allowed in class {allowed_construction!r}"
             )
+        for name, surface in (design.surfaces.items() if isinstance(design, GliderDesignV2) else ()):
+            method = surface.structure.method
+            if method is not None and method != allowed_construction:
+                errors.append(
+                    f"Surface {name!r} uses build method {method!r}, which is not allowed in class "
+                    f"{allowed_construction!r}"
+                )
 
     # Resolve airfoil validator (use external if provided; try default soarsim.airfoils if installed)
     ext_validator = airfoil_validator
@@ -1301,9 +1556,12 @@ def validate_design(
             x_min = min(float(bm.start_m[0]), float(bm.end_m[0]))
             x_max = max(float(bm.start_m[0]), float(bm.end_m[0]))
             if x_target < x_min - 1e-4 or x_target > x_max + 1e-4:
+                # Quote the numbers in the frame the design file is written in.
+                shown = sorted(body_to_frame((x, 0.0, 0.0), design.frame)[0] for x in (x_min, x_max))
+                shown_target = body_to_frame((x_target, 0.0, 0.0), design.frame)[0]
                 errors.append(
-                    f"Ballast {bal.name!r} x_m={x_target:.4f} outside parent boom {bm.name!r} "
-                    f"x-range [{x_min:.4f}, {x_max:.4f}]"
+                    f"Ballast {bal.name!r} x_m={shown_target:.4f} outside parent boom {bm.name!r} "
+                    f"x-range [{shown[0]:.4f}, {shown[1]:.4f}]"
                 )
                 frac = 0.0
                 pos = bm.start_m.copy()

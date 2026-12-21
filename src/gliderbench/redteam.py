@@ -35,6 +35,7 @@ from soarsim.schema import (
     SectionSpec,
     StructureSpec,
     design_from_yaml,
+    STATION_FRAME,
     save_design,
 )
 from soarsim.sim import simulate_flight
@@ -121,7 +122,10 @@ def vector_to_design(x: np.ndarray, name: str = "de_optimized_glider") -> Glider
     aft_x = -min(1.04, max(0.52, tail_len))
 
     # Build temporary design to compute exact v_max(mass)
+    # Coordinates below are body-frame values (+x forward), as every GliderDesign holds them.
+    # `frame` only sets how the design is written out: saved files use the station frame.
     design = GliderDesign(
+        frame=STATION_FRAME,
         name=name,
         description="Differential-evolution optimized polyhedral built-up balsa/carbon glider",
         booms=[

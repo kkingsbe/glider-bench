@@ -1,10 +1,10 @@
 import { createContext, useContext, type RefObject } from "react";
-import type { LegacyCtx } from "../legacyTypes";
+import type { ShellCtx } from "./types";
 
 export interface ShellValue {
   /** The real `main#view` element legacy pages mount into. */
   viewRef: RefObject<HTMLElement | null>;
-  ctx: LegacyCtx;
+  ctx: ShellCtx;
   /** Bumped by `ctx.navigate(currentHash)` to re-mount the page. */
   nonce: number;
 }

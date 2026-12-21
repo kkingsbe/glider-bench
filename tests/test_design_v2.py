@@ -1,5 +1,6 @@
 """Versioned graph, physical model and benchmark boundaries."""
 import json
+from dataclasses import replace
 from pathlib import Path
 
 import numpy as np
@@ -13,12 +14,14 @@ from gliderbench.seeds import HELD_OUT_SEEDS
 from gliderbench.workspace import provision_workspace, starter_for
 from soarsim.aero import AeroModel
 from soarsim.cli import app
-from soarsim.frame import Beam, element_stiffness, PAD_COMPLIANCE_FACTOR
-from soarsim.materials import SPRUCE
-from soarsim.schema import GliderDesign, GliderDesignV2, design_from_yaml, design_to_yaml, load_design
+from soarsim.frame import Beam, Frame, Layer, element_stiffness, PAD_COMPLIANCE_FACTOR
+from soarsim.materials import BALSA, FOAMBOARD, LW_PLA, SPRUCE, STOCK_MATERIALS, stock_material
+from soarsim.schema import (
+    GliderDesign, GliderDesignV2, design_from_yaml, design_to_yaml, flip_frame_point, load_design,
+)
 from soarsim.sim import _collect_cascade_detachments, simulate_flight
 from soarsim.structure import (
-    compute_active_mass_properties, compute_cross_section, evaluate_structural_loads, validate_design,
+    MassElement, _orthonormal_basis_from_x, compute_active_mass_properties, compute_cross_section, evaluate_structural_loads, validate_design,
 )
 from soarsim.viewer import _extract_mesh_from_sim_or_design
 
@@ -27,7 +30,11 @@ BOX = ROOT / "docs/design-v2/design.yaml"
 
 
 def fixture():
-    return yaml.safe_load(BOX.read_text(encoding="utf-8"))
+    """The box wing as a raw mapping in body axes (+x forward, +z down), which is what the
+    model holds. The file itself is in the station frame, with the nose at x = 0."""
+    data = yaml.safe_load(BOX.read_text(encoding="utf-8"))
+    data["points_m"] = {key: list(flip_frame_point(p)) for key, p in data["points_m"].items()}
+    return data
 
 
 def checked(data):
@@ -97,7 +104,7 @@ def test_invalid_assemblies(case, expected):
     if case == "duplicate":
         d["members"]["extra"] = {"stock": "spine", "path": ["upper_mid", "foot"]}
     if case == "disconnected":
-        d["points_m"].update(start=[0, 0, 0], end=[.15, 0, 0])
+        d["points_m"].update(start=[-.3, 0, 0], end=[-.15, 0, 0])
         d["members"]["extra"] = {"stock": "spine", "path": ["start", "end"]}
     if case == "speed":
         d["launch"]["speed_mps"] = 50
@@ -110,7 +117,7 @@ def test_invalid_assemblies(case, expected):
     if case == "spacing":
         d["surfaces"]["lower_wing"]["structure"]["rib_spacing_m"] = .009
     if case == "projected":
-        d["points_m"]["upper_left"] = [-.1, -.6, 0]
+        d["points_m"]["upper_left"] = [-.4, -.6, 0]
     result = validate_design(GliderDesignV2.model_validate(d))
     assert not result.valid and expected in str(result.errors), result.errors
 
@@ -123,8 +130,8 @@ def test_frame_assembly_station_order_seams_and_mass_once():
     assert v.span_m == pytest.approx(1.2)
     assert sum(v.component_masses.values()) == pytest.approx(v.mass_kg)
     tip = model.surface_sides["lower_wing", "1"]
-    assert np.allclose(tip.station_le_m[-1], [.027, .6, 0])
-    assert np.allclose(tip.station_te_m[-1], [-.063, .6, 0])
+    assert np.allclose(tip.station_le_m[-1], [-.273, .6, 0])
+    assert np.allclose(tip.station_te_m[-1], [-.363, .6, 0])
     assert np.allclose(
         tip.spar_stations[0].station_pos_m, d.points_m["lower_mid"])
     mesh = _extract_mesh_from_sim_or_design(d, None)
@@ -137,7 +144,7 @@ def test_frame_assembly_station_order_seams_and_mass_once():
         del data["joints"][p]["seam"]
     _, bare = checked(data)
     cid = "segment:right_post:0"
-    assert bare.component_masses[cid] == pytest.approx(.18 * .004**2 * SPRUCE.density_kg_m3)
+    assert bare.component_masses[cid] == pytest.approx(.18 * .004**2 * stock_material("spruce").density_kg_m3)
     assert bare.mass_kg < v.mass_kg and cid in bare.structural_model.booms
     assert sum(e.mass_kg for e in model.surface_sides["right_panel", "0"].elements[:4]) == pytest.approx(
         bare.component_masses[cid])
@@ -166,7 +173,7 @@ def test_cycle_redistribution_and_reference_independence():
     lost = set(_collect_cascade_detachments(d, model, key, set()))
     assert lost == {key}
     assert compute_active_mass_properties(model, lost)[0] == pytest.approx(v.mass_kg - v.component_masses[key])
-    loads = {("lower_wing", "1"): (np.array([[0., .52, 0.]]), np.array([[0., 0., -1.]]))}
+    loads = {("lower_wing", "1"): (np.array([[-.3, .52, 0.]]), np.array([[0., 0., -1.]]))}
     def stress(m, removed=None):
         return evaluate_structural_loads(m, loads, [0, 0, -1/v.mass_kg], detached_components=removed)
     full = stress(model)
@@ -225,15 +232,33 @@ def test_version_pinned_through_cli_and_recovery(tmp_path):
 def test_in_flight_bond_failure_releases_disconnected_parts():
     d = design_from_yaml(starter_for(2))
     d.stock["main"].material = "balsa"
-    d.stock["main"].height_m = d.stock["main"].width_m = .0025
+    d.stock["main"].height_m = d.stock["main"].width_m = .002
     val = validate_design(d)
     assert val.valid
     result = simulate_flight(d, validation=val, max_time=.08)
     event = next(e for e in result.events if e["type"] == "structural_failure")
     assert event["component"] == "joint:center" and event["failure_mode"] == "bond"
+    assert event["layer"] == "le_strip"  # the balsa strips, far from the spar, carry the chordwise load
     assert {"segment:wing:0", "segment:wing:1", "mass:nose_trim"} <= set(event["detached"])
     assert "segment:tailplane:0" not in result.detached_components
     assert result.termination == "time_limit" and result.flight_time_s > event["t"]
+
+
+@pytest.mark.parametrize("dt", [.005, .001])
+def test_over_limit_at_release_breaks_at_release(dt):
+    d = design_from_yaml(starter_for(2))
+    d.stock["main"].material = "balsa"
+    d.stock["main"].height_m = d.stock["main"].width_m = .002
+    val = validate_design(d)
+    assert val.valid
+    result = simulate_flight(d, validation=val, dt=dt, telemetry_hz=1 / dt, max_time=.02)
+    # The first telemetry row is the release instant, before any integration step.
+    first = result.telemetry[0]
+    assert first["t"] == 0 and first["peak_stress_ratio"] > 1
+    event = next(e for e in result.events if e["type"] == "structural_failure")
+    assert event["t"] == 0 and event["stress_ratio"] == pytest.approx(first["peak_stress_ratio"], abs=1e-4)
+    assert result.structural_failure and event["component"] in result.detached_components
+    assert result.peak_stress_ratio >= first["peak_stress_ratio"]
 
 
 @pytest.mark.parametrize("construction", ["balsa_rib", "foamboard", "printed_pla"])
@@ -242,3 +267,240 @@ def test_starter_in_required_class(construction):
     assert d.construction == construction
     result = validate_design(d, allowed_construction=construction)
     assert result.valid, result.errors
+
+
+# --- Composite sections and spar-less surfaces -------------------------------------------------
+
+def cantilever(layers, force, offset=0., cs=None, material=None, along=2, length=.2):
+    """Free-free bar. A massless tip takes a force along local axis `along`, and a heavy root with
+    a large rotational inertia absorbs it, so the root end of the bar sees M = force * length."""
+    basis = _orthonormal_basis_from_x(np.array([0., 1., 0.]), np.array([0., 0., 1.]))
+    beam = Beam("bar", "a", "b", length, basis, cs, material, False, layers=layers)
+    tip = np.array([0., length, 0.])
+    frame = Frame("bar", {"a": np.zeros(3), "b": tip}, set(), {"segment:bar:0": beam},
+                  {"mass:root": "a", "mass:tip": "b"})
+    elements = [MassElement("mass:root", 1., np.zeros(3), 1e3 * np.eye(3)),
+                MassElement("mass:tip", 1e-9, tip, np.zeros((3, 3)))]
+    push = force * basis[:, along]
+    # An offset along local y puts the force off the member line, which twists the bar.
+    where = tip + offset * basis[:, 1]
+    solver = frame.solver(elements, set())
+    alpha = np.cross(where - solver.cg, push) / 1e3
+    result = solver.loads({}, push, np.zeros(3), alpha, {"mass:tip": (where[None], push[None])})
+    return beam, result.loads["segment:bar:0"]
+
+
+def test_sheet_coupon_stiffness_and_stress_match_hand_formulas():
+    b, t, length, force = .1, .005, .2, .4
+    sheet = Layer.plate("sheet", FOAMBOARD, b, t, 0.)
+    e, g = FOAMBOARD.elastic_modulus_pa, FOAMBOARD.elastic_modulus_pa / 2.6
+    beam, load = cantilever([sheet], force)
+    assert beam.eif == pytest.approx(e * b * t**3 / 12)
+    assert beam.eic == pytest.approx(e * t * b**3 / 12)
+    assert beam.gj == pytest.approx(g * b * t**3 / 3)
+    assert beam.ea == pytest.approx(e * b * t)
+    assert beam.mass_per_length == pytest.approx(FOAMBOARD.density_kg_m3 * b * t)
+    flex = np.linalg.inv(element_stiffness(beam, length, False, False)[6:, 6:])
+    assert flex[3, 3] == pytest.approx(length / beam.gj)
+    assert flex[2, 2] == pytest.approx(length**3 / (3 * beam.eif))
+    assert flex[1, 1] == pytest.approx(length**3 / (3 * beam.eic))
+    # Bending in the flap direction: sigma = M c / I at the root, M = F L.
+    assert load.layer == "sheet" and load.span_station_m == 0
+    assert load.bending_stress_pa == pytest.approx(force * length * (t / 2) / (b * t**3 / 12), rel=1e-4)
+    # Bending in the chord direction uses the chordwise inertia and the sheet edge.
+    _, chordwise = cantilever([sheet], force, along=1)
+    assert chordwise.bending_stress_pa == pytest.approx(force * length * (b / 2) / (t * b**3 / 12), rel=1e-4)
+    # An off-axis flap force twists the open section: tau = T t / J plus the 1.5 V / A shear.
+    d = .02
+    _, twisted = cantilever([sheet], force, offset=d)
+    assert twisted.shear_stress_pa == pytest.approx(1.5 * force / (b * t) + force * d * t / (b * t**3 / 3), rel=1e-3)
+
+
+def test_closed_shell_uses_bredt_torsion():
+    shell = Layer.shell(LW_PLA, .0006, .12, .014, 0.)
+    beam = Beam("shell", "a", "b", .2, np.eye(3), layers=[shell])
+    enclosed, perimeter = .68 * .12 * .014, 2.1 * .12
+    g = LW_PLA.elastic_modulus_pa / 2.6
+    assert beam.gj == pytest.approx(4 * enclosed**2 * g * .0006 / perimeter)
+    assert beam.eif == pytest.approx(LW_PLA.elastic_modulus_pa * .045 * .0006 * .12 * .014**2)
+    assert beam.mass_per_length == pytest.approx(LW_PLA.density_kg_m3 * 2.1 * .12 * .0006)
+    assert beam.gauge == pytest.approx(4 * .007)
+    force, d = .3, .02
+    _, load = cantilever([shell], force, offset=d)
+    assert load.shear_stress_pa == pytest.approx(
+        2 * force / shell.area + force * d / (2 * enclosed * .0006), rel=1e-3)
+
+
+def test_chord_bending_is_about_the_stiffness_weighted_centroid():
+    # Two equal balsa strips, 20 mm ahead of and 80 mm behind the member line. The section bends
+    # about the point midway between them, not about the member line.
+    w, h, ahead, behind, length, force = .006, .004, .02, .08, .2, .4
+    strips = [Layer.plate("le_strip", BALSA, w, h, -ahead), Layer.plate("te_strip", BALSA, w, h, behind)]
+    beam, load = cantilever(strips, force, along=1)
+    e, area, half = BALSA.elastic_modulus_pa, w * h, (ahead + behind) / 2
+    inertia = 2 * (h * w**3 / 12 + area * half**2)
+    assert beam.chord_axis == pytest.approx((behind - ahead) / 2)
+    assert beam.eic == pytest.approx(e * inertia)
+    assert load.bending_stress_pa == pytest.approx(force * length * (half + w / 2) / inertia, rel=1e-4)
+    # A stiffer strip pulls the centroid toward itself.
+    stiff = Beam("bar", "a", "b", length, np.eye(3), layers=[
+        Layer.plate("le_strip", SPRUCE, w, h, -ahead), Layer.plate("te_strip", BALSA, w, h, behind)])
+    es = SPRUCE.elastic_modulus_pa
+    assert stiff.chord_axis == pytest.approx((e * behind - es * ahead) / (e + es))
+
+
+@pytest.mark.parametrize("weak_sheet", [False, True])
+def test_layers_share_strain_and_the_most_strained_governs(weak_sheet):
+    cs = compute_cross_section("solid_rect", .004, .006)
+    foam = replace(FOAMBOARD, yield_strength_pa=1e6) if weak_sheet else FOAMBOARD
+    sheet = Layer.plate("sheet", foam, .1, .005, 0.)
+    beam = Beam("bar", "a", "b", .2, np.eye(3), cs, SPRUCE, False, layers=[sheet])
+    assert [layer.name for layer in beam.layers] == ["spar", "sheet"]
+    es, ef = SPRUCE.elastic_modulus_pa, foam.elastic_modulus_pa
+    stiffness = es * cs.iyy_area_m4 + ef * .1 * .005**3 / 12
+    assert beam.eif == pytest.approx(stiffness)
+    curvature = 1.5  # 1/m, the same in both layers
+    force = curvature * stiffness / .2
+    _, load = cantilever([sheet], force, cs=cs, material=SPRUCE)
+    spar_stress, sheet_stress = es * curvature * .003, ef * curvature * .0025
+    spar_ratio, sheet_ratio = spar_stress / SPRUCE.yield_strength_pa, sheet_stress / foam.yield_strength_pa
+    # The stiffer layer carries far more stress, but the weaker material is the more highly
+    # stressed relative to its strength only when its yield is low enough.
+    assert spar_stress > 10 * sheet_stress
+    assert (sheet_ratio > spar_ratio) == weak_sheet
+    name, stress, ratio = ("sheet", sheet_stress, sheet_ratio) if weak_sheet else ("spar", spar_stress, spar_ratio)
+    assert load.layer == name
+    assert load.bending_stress_pa == pytest.approx(stress, rel=2e-3)
+    assert load.stress_ratio == pytest.approx(ratio, rel=2e-3)
+    assert (load.failure_mode == "bending") == (ratio >= 1)
+
+
+def test_sheet_fails_before_the_spar_and_the_event_names_it(monkeypatch):
+    d = design_from_yaml(starter_for(2, "foamboard"))
+    base = simulate_flight(d, validation=validate_design(d), max_time=.05)
+    assert base.peak_stress_ratio < 1 and not base.structural_failure
+    monkeypatch.setitem(STOCK_MATERIALS, "foamboard", replace(STOCK_MATERIALS["foamboard"], yield_strength_pa=1e5))
+    val = validate_design(d)
+    assert val.valid
+    result = simulate_flight(d, validation=val, max_time=.05)
+    event = next(e for e in result.events if e["type"] == "structural_failure")
+    assert event["layer"] == "sheet" and event["failure_mode"] in ("bending", "bond")
+
+
+def sparless(wing=False):
+    """The starter as a raw file mapping with its tailplane spar-less, or with the wing, tailplane
+    and fin all bare foamboard sheets and only the fuselage left as a member."""
+    raw = yaml.safe_load(starter_for(2, "foamboard" if wing else None))
+    paths = {"tailplane": ["tail_left", "rear", "tail_right"], "wing": ["main_left", "center", "main_right"],
+             "fin": ["rear", "fin_top"]}
+    for name in (paths if wing else ["tailplane"]):
+        del raw["members"][name]
+        surface = next(s for s in raw["surfaces"].values() if s.get("spar") == name)
+        del surface["spar"]
+        surface["path"] = paths[name]
+    if wing:
+        raw["stock"] = {"spine": raw["stock"]["spine"]}
+    return raw
+
+
+@pytest.mark.parametrize("wing", [False, True])
+def test_sparless_design_loads_validates_flies_and_meshes(wing):
+    d = design_from_yaml(yaml.safe_dump(sparless(wing)))
+    # The file is in the station frame: x aft, z up. The model holds body axes.
+    assert d.points_m["rear"][0] == pytest.approx(-1.032) and d.points_m["main_left"][2] == pytest.approx(-.031)
+    val = validate_design(d)
+    assert val.valid, val.errors
+    frame = val.structural_model.frame
+    beam = frame.beams["segment:h_stab:0"]
+    assert beam.member == "h_stab" and beam.surface == "h_stab" and beam.cs is None
+    assert [layer.name for layer in beam.layers] == (["sheet"] if wing else ["le_strip", "te_strip"])
+    assert not any(key.startswith("segment:tailplane") for key in frame.beams)
+    assert set(d.members) == ({"fuselage"} if wing else {"fuselage", "wing", "fin"})
+    flight = simulate_flight(d, validation=val, max_time=15)
+    assert flight.termination == "ground_contact" and flight.x_land_m > 5
+    mesh = _extract_mesh_from_sim_or_design(d, None)
+    assert len(mesh["panels"]) == 5 and len(flight.geometry_mesh["panels"]) == 5
+    assert len(mesh["booms"]) == len(val.structural_model.booms) == 3
+
+
+def test_sparless_surface_adds_no_spar_mass_and_skips_the_spar_checks():
+    with_spar = validate_design(design_from_yaml(starter_for(2)))
+    raw = sparless()
+    bare = validate_design(design_from_yaml(yaml.safe_dump(raw)))
+    spar_mass = stock_material("balsa").density_kg_m3 * .003 * .0022 * .16
+    assert with_spar.component_masses["segment:tailplane:0"] - bare.component_masses["segment:h_stab:0"] == (
+        pytest.approx(spar_mass, rel=.02))
+    # No spar means no spar_height check: a surface thinner than any spar still validates.
+    raw["sections"]["tail_root"]["chord_m"] = raw["sections"]["tail_tip"]["chord_m"] = .03
+    assert validate_design(design_from_yaml(yaml.safe_dump(raw))).valid
+
+
+@pytest.mark.parametrize("case,expected", [
+    ("both", "exactly one"), ("neither", "exactly one"), ("collision", "shares its name"),
+    ("uncovered", "stations must exactly cover"), ("shortpath", "at least 2"),
+    ("nothing", "at least one member"), ("point", "unknown point"),
+])
+def test_sparless_schema_errors(case, expected):
+    d = fixture()
+    panel = d["surfaces"]["right_panel"]
+    if case == "both":
+        panel["path"] = ["upper_right", "lower_right"]
+    if case == "neither":
+        del panel["spar"]
+    if case == "collision":
+        del d["surfaces"]["right_panel"]
+        d["surfaces"]["right_post"] = {k: v for k, v in panel.items() if k != "spar"} | {
+            "path": ["upper_right", "lower_right"]}
+    if case == "uncovered":
+        del panel["spar"]
+        panel["path"] = ["upper_right", "lower_right", "foot"]
+    if case == "shortpath":
+        del panel["spar"]
+        panel["path"] = ["upper_right"]
+    if case == "nothing":
+        d["members"] = {}
+    if case == "point":
+        del panel["spar"]
+        panel["path"] = ["upper_right", "nowhere"]
+        panel["stations"] = {"upper_right": "corner", "nowhere": "corner"}
+    with pytest.raises(ValueError, match=expected):
+        GliderDesignV2.model_validate(d)
+
+
+def test_reference_member_may_name_a_sparless_surface():
+    raw = sparless()
+    raw["reference_member"] = "h_stab"
+    val = validate_design(design_from_yaml(yaml.safe_dump(raw)))
+    assert val.valid, val.errors
+    assert val.structural_model.frame.reference == "h_stab"
+    # A design with no members at all is accepted while a spar-less surface exists.
+    only = fixture()
+    panel = only["surfaces"]["right_panel"]
+    only.update(members={}, stock={}, bodies={}, masses={}, joints={}, reference_member="right_panel")
+    only["surfaces"] = {"right_panel": {"path": ["upper_right", "lower_right"], "stations": panel["stations"],
+                                        "structure": panel["structure"]}}
+    assert GliderDesignV2.model_validate(only).paths() == {"right_panel": ["upper_right", "lower_right"]}
+
+
+def test_seam_and_bond_join_a_sparless_surface_to_members_and_breaking_it_detaches_it():
+    data = fixture()
+    del data["members"]["right_post"]
+    panel = data["surfaces"]["right_panel"]
+    data["surfaces"]["right_panel"] = {"path": ["upper_right", "lower_right"], "stations": panel["stations"],
+                                       "structure": panel["structure"]}
+    d, v = checked(data)
+    model = v.structural_model
+    key = "segment:right_panel:0"
+    assert model.frame.beams[key].member == "right_panel" and ("right_panel", "0") in model.surface_sides
+    assert d.joints["upper_right"].seam == ("upper_wing", "right_panel")
+    first = _collect_cascade_detachments(d, model, "joint:upper_right", set())
+    assert first == ["joint:upper_right"]
+    assert key in _collect_cascade_detachments(d, model, "joint:lower_right", set(first))
+    loads = evaluate_structural_loads(
+        model, {("lower_wing", "1"): (np.array([[-.3, .52, 0.]]), np.array([[0., 0., -1.]]))},
+        [0, 0, -1 / v.mass_kg])
+    assert loads.loads[key].layer in ("le_strip", "te_strip")
+    # A seam whose chord ends no longer match still fails when the surface is spar-less.
+    data["sections"]["mismatch"] = {**data["sections"]["corner"], "incidence_deg": 1}
+    data["surfaces"]["right_panel"]["stations"]["upper_right"] = "mismatch"
+    assert "chord endpoints" in str(validate_design(GliderDesignV2.model_validate(data)).errors)

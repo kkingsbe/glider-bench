@@ -1,7 +1,10 @@
 # Mission Control frontend
 
-React 19 + TypeScript (strict) + Vite. During the migration the Runs and Run pages are still the
-original ES modules in `src/legacy/`; the React shell (`src/shell/`) hosts them unchanged.
+React 19 + TypeScript (strict) + Vite, with charts in Observable Plot. Every page is React: the
+shell (`src/shell/`), the runs home (`src/home/`), a run (`src/run/`), Compare (`src/compare/`) and
+the dialogs (`src/dialogs/`). `src/legacy/` keeps the shared API, formatting and status helpers, the
+global CSS (tokens and shell) and the three.js 3D view (`plate3d.js`), which the run page mounts through a thin wrapper until it is
+rewritten in react-three-fiber.
 
 Requires Node 22+ (`.nvmrc` pins 24).
 

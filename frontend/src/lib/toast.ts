@@ -1,5 +1,5 @@
 import { useSyncExternalStore } from "react";
-import type { ToastOptions } from "../legacyTypes";
+import type { ToastOptions } from "../shell/types";
 
 export interface ToastState {
   /** Bumps on every showToast, so a repeated message re-arms the timer. */

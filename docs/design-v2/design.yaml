@@ -1,21 +1,22 @@
 # SoarSim v2 example. Validate with soarsim validate docs/design-v2/design.yaml.
 schema_version: 2
+frame: station
 name: bridged_tips
 construction: balsa_rib
 reference_member: keel
 
-# Body coordinates [x, y, z] in metres. Forward, right, down.
+# Station coordinates [x, y, z] in metres. x aft of the nose, y right, z up.
 # These are spar centreline points. Each corner has one position.
 points_m:
-  nose:         [ 0.30,  0.00,  0.00]
-  trim:         [ 0.23,  0.00,  0.00]
-  foot:         [-0.12,  0.00,  0.00]
-  lower_left:   [ 0.00, -0.60,  0.00]
-  lower_mid:    [ 0.12,  0.00,  0.00]
-  lower_right:  [ 0.00,  0.60,  0.00]
-  upper_left:   [ 0.00, -0.60, -0.18]
-  upper_mid:    [-0.12,  0.00, -0.18]
-  upper_right:  [ 0.00,  0.60, -0.18]
+  nose:         [ 0.00,  0.00,  0.00]
+  trim:         [ 0.07,  0.00,  0.00]
+  foot:         [ 0.42,  0.00,  0.00]
+  lower_left:   [ 0.30, -0.60,  0.00]
+  lower_mid:    [ 0.18,  0.00,  0.00]
+  lower_right:  [ 0.30,  0.60,  0.00]
+  upper_left:   [ 0.30, -0.60,  0.18]
+  upper_mid:    [ 0.42,  0.00,  0.18]
+  upper_right:  [ 0.30,  0.60,  0.18]
 
 # Reusable parts. The evaluator supplies material properties.
 stock:

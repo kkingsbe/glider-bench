@@ -25,32 +25,140 @@ PAD_STRENGTH_FACTOR = 0.80
 
 
 @dataclass
+class Layer:
+    """One load-carrying part of a beam section.
+
+    `offset` is where the layer's own centroid sits along the chord, measured from the member
+    line. The second moments are about the layer's own centroid. Flap bending is about the chord
+    line, which every layer is centred on. Chord bending is about the section's stiffness-weighted
+    centroid (`Beam.chord_axis`). Axial force and torque act at the member line: the coupling
+    between axial force and chord bending, and any shear-centre offset, are not modelled.
+    """
+
+    name: str
+    material: MaterialProperties
+    area: float
+    c_flap: float  # extreme fibre from the axis, section thickness direction
+    c_chord: float  # half-width of this layer, chord direction
+    i_flap: float
+    i_chord: float  # about the layer's own centroid
+    j: float  # torsion constant: shear stress is share * tor, the share going as G * j
+    tor: float  # shear stress per unit torque carried by this layer
+    shear: float = 1.5  # transverse shear stress coefficient
+    round: bool = False
+    offset: float = 0.0  # chordwise position of the layer's centroid from the member line
+
+    @classmethod
+    def spar(cls, cs, material, circular):
+        return cls("spar", material, cs.area_m2, cs.c_height_m, cs.c_width_m, cs.iyy_area_m4,
+                   cs.izz_area_m4, cs.ixx_area_m4, max(cs.c_height_m, cs.c_width_m) / cs.ixx_area_m4,
+                   cs.shear_coeff, circular)
+
+    @classmethod
+    def plate(cls, name, material, chordwise, thickness, offset):
+        """Open thin rectangle, centred `offset` from the axis along the chord."""
+        area = chordwise * thickness
+        b, t = max(chordwise, thickness), min(chordwise, thickness)
+        j = b * t**3 / 3
+        return cls(name, material, area, thickness / 2, chordwise / 2,
+                   chordwise * thickness**3 / 12, thickness * chordwise**3 / 12,
+                   j, t / j, offset=offset)
+
+    @classmethod
+    def solid(cls, material, area, thickness, chord, i_flap, i_chord, offset, name="core"):
+        """Solid section from its outline. The torsion constant 4 If Ic / (If + Ic) is exact for an
+        ellipse and an approximation for any other outline."""
+        c_flap = thickness / 2
+        return cls(name, material, area, c_flap, chord / 2, i_flap, i_chord,
+                   4 * i_flap * i_chord / (i_flap + i_chord), 2 / (area * c_flap), 1.5, offset=offset)
+
+    @classmethod
+    def cell(cls, name, material, perimeter, wall, enclosed, c_flap, c_chord, i_flap, i_chord, offset):
+        """Closed thin-walled single cell (Bredt) of one wall thickness around `perimeter`."""
+        return cls(name, material, perimeter * wall, c_flap, c_chord, i_flap, i_chord,
+                   4 * enclosed**2 * wall / perimeter, 1 / (2 * enclosed * wall), 2.0, offset=offset)
+
+    @classmethod
+    def shell(cls, material, wall, chord, thickness, offset):
+        """Closed thin-walled airfoil shell. Flap stiffness keeps the 0.045 box coefficient."""
+        area, enclosed = 2.1 * chord * wall, 0.68 * chord * thickness
+        return cls("shell", material, area, thickness / 2, chord / 2,
+                   0.045 * wall * chord * thickness**2, area * chord**2 / 12,
+                   4 * enclosed**2 * wall / (2.1 * chord), 1 / (2 * enclosed * wall), 2.0,
+                   offset=offset)
+
+
+@dataclass
 class Beam:
     member: str
     start: str
     end: str
     length: float
     basis: np.ndarray
-    cs: CrossSectionProps
-    material: MaterialProperties
-    circular: bool
-    extra_ei: float = 0.0
+    cs: CrossSectionProps | None = None
+    material: MaterialProperties | None = None
+    circular: bool = False
     surface: str | None = None
     side: str | None = None
+    layers: list[Layer] = field(default_factory=list)
+
+    def __post_init__(self):
+        if self.cs is not None:
+            self.layers = [Layer.spar(self.cs, self.material, self.circular), *self.layers]
+
+    def _sum(self, field_name, weight):
+        return sum(weight(layer.material) * getattr(layer, field_name) for layer in self.layers)
+
+    @property
+    def ea(self):
+        return self._sum("area", _modulus)
+
+    @property
+    def eif(self):
+        return self._sum("i_flap", _modulus)
+
+    @property
+    def chord_axis(self):
+        """Chordwise position of the stiffness-weighted centroid, from the member line."""
+        return sum(_modulus(l.material) * l.area * l.offset for l in self.layers) / self.ea
+
+    @property
+    def eic(self):
+        axis = self.chord_axis
+        return sum(_modulus(l.material) * (l.i_chord + l.area * (l.offset - axis)**2)
+                   for l in self.layers)
+
+    @property
+    def gj(self):
+        return self._sum("j", _shear_modulus)
+
+    @property
+    def ga(self):
+        return self._sum("area", _shear_modulus)
+
+    @property
+    def mass_per_length(self):
+        return self._sum("area", lambda m: m.density_kg_m3)
 
     @property
     def gauge(self):
-        return 2 * max(self.cs.c_width_m, self.cs.c_height_m)
+        if self.cs is not None:
+            return 2 * max(self.cs.c_width_m, self.cs.c_height_m)
+        return 4 * max(layer.c_flap for layer in self.layers)
+
+
+def _modulus(material):
+    return material.elastic_modulus_pa
+
+
+def _shear_modulus(material):
+    return material.elastic_modulus_pa / 2.6  # effective isotropic Poisson ratio 0.30
 
 
 def element_stiffness(beam: Beam, length: float, pad_a: bool, pad_b: bool) -> np.ndarray:
     """Local tangent stiffness condensed from tip flexibility and pad springs."""
-    cs = beam.cs
-    e = beam.material.elastic_modulus_pa
-    g = e / 2.6  # effective isotropic Poisson ratio 0.30
-    ea, gj = e * cs.area_m2, g * cs.ixx_area_m4
-    eiy = e * cs.iyy_area_m4 + beam.extra_ei
-    eiz = e * cs.izz_area_m4
+    ea, gj, ga = beam.ea, beam.gj, beam.ga
+    eiy, eiz = beam.eif, beam.eic
     # Relative translation at B subtracts the rigid rotation about A.
     b = np.hstack((-np.eye(6), np.eye(6)))
     b[1, 5], b[2, 4] = -length, length
@@ -60,10 +168,7 @@ def element_stiffness(beam: Beam, length: float, pad_a: bool, pad_b: bool) -> np
         c[v, r] = c[r, v] = sign * length**2 / (2 * ei)
         c[r, r] = length / ei
     if pad_a or pad_b:
-        ga = g * cs.area_m2
-        pad = PAD_COMPLIANCE_FACTOR * beam.gauge / np.array(
-            [ea, ga, ga, gj, e * cs.iyy_area_m4, eiz]
-        )
+        pad = PAD_COMPLIANCE_FACTOR * beam.gauge / np.array([ea, ga, ga, gj, eiy, eiz])
         if pad_a:
             c += (b[:, :6] * pad) @ b[:, :6].T
         if pad_b:
@@ -187,15 +292,31 @@ class FrameSolver:
         self.mass_map = self._map(self.mass_nodes, self.centers)
         self.aero_keys = None
         self.aero_map = None
-        cs = [e.cs for e in self.beams.values()]
-        self.height = np.array([s.c_height_m / s.iyy_area_m4 for s in cs])[:, None]
-        self.width = np.array([s.c_width_m / s.izz_area_m4 for s in cs])[:, None]
-        self.torsion = np.array([max(s.c_height_m, s.c_width_m) / s.ixx_area_m4 for s in cs])[:, None]
-        self.area = np.array([s.area_m2 for s in cs])[:, None]
-        self.shear = np.array([s.shear_coeff for s in cs])[:, None]
-        self.round = np.array([e.circular for e in self.beams.values()])[:, None]
-        self.sigma = np.array([e.material.yield_strength_pa for e in self.beams.values()])[:, None]
-        self.tau = np.array([e.material.shear_strength_pa for e in self.beams.values()])[:, None]
+        # Per-layer arrays, shape (beam, layer, 1), padded with inert layers (zero modulus).
+        beams = list(self.beams.values())
+        width = max(len(b.layers) for b in beams)
+
+        def stack(value, fill=0.):
+            return np.array([[value(l) for l in b.layers] + [fill] * (width - len(b.layers))
+                             for b in beams])[:, :, None]
+
+        def section(value):
+            return np.array([value(b) for b in beams])[:, None, None]
+
+        self.layer_names = [[l.name for l in b.layers] for b in beams]
+        self.modulus = stack(lambda l: l.material.elastic_modulus_pa)
+        self.c_flap = stack(lambda l: l.c_flap)
+        # Chord fibre distances are from each beam's own stiffness-weighted centroid.
+        self.c_chord = np.array([
+            [abs(l.offset - b.chord_axis) + l.c_chord for l in b.layers] + [0.] * (width - len(b.layers))
+            for b in beams])[:, :, None]
+        self.tor = stack(lambda l: _shear_modulus(l.material) * l.j * l.tor)
+        self.shear = stack(lambda l: _shear_modulus(l.material) * l.shear)
+        self.round = stack(lambda l: l.round, False).astype(bool)
+        self.sigma = stack(lambda l: l.material.yield_strength_pa, 1.)
+        self.tau = stack(lambda l: l.material.shear_strength_pa, 1.)
+        self.ea, self.eif, self.eic = section(lambda b: b.ea), section(lambda b: b.eif), section(lambda b: b.eic)
+        self.gj, self.ga = section(lambda b: b.gj), section(lambda b: b.ga)
         self.bonded = np.array([p is not None for p in pads]).reshape(-1, 4)
 
     def _map(self, indices, positions):
@@ -271,11 +392,20 @@ class FrameSolver:
         disp = self.solve(rhs)
         ends = np.einsum("ijk,ik->ij", self.local, disp.ravel()[self.dofs]).reshape(-1, 4, 6)
         fx, fy, fz, mx, my, mz = ends.transpose(2, 0, 1)
-        bending = np.where(self.round, np.hypot(my, mz) * self.height,
-                           abs(my) * self.height + abs(mz) * self.width)
-        normal = bending + abs(fx) / self.area
-        shear = self.shear * np.hypot(fy, fz) / self.area + abs(mx) * self.torsion
-        ratios = np.hypot(normal / self.sigma, shear / self.tau)
+        # Every layer shares the beam's strain field (axial strain and curvatures), so a layer's
+        # stress is its own modulus times that strain at its extreme fibre. Transverse shear is
+        # shared by G * A and torque by G * J, which the layer arrays already carry.
+        end = lambda value: abs(value)[:, None, :]
+        flap, chord = end(my) / self.eif, end(mz) / self.eic
+        strain = np.where(self.round, np.hypot(flap * self.c_flap, chord * self.c_chord),
+                          flap * self.c_flap + chord * self.c_chord)
+        normal = self.modulus * (end(fx) / self.ea + strain)
+        shear = self.shear * np.hypot(end(fy), end(fz)) / self.ga + end(mx) * self.tor / self.gj
+        layer_ratio = np.hypot(normal / self.sigma, shear / self.tau)
+        layer = layer_ratio.argmax(axis=1)
+        pick = lambda value: np.take_along_axis(value, layer[:, None, :], axis=1)[:, 0, :]
+        ratios, normal_ratio, shear_ratio = pick(layer_ratio), pick(normal / self.sigma), pick(shear / self.tau)
+        normal, shear = pick(normal), pick(shear)
         loads = {}
         for i, (key, beam) in enumerate(self.beams.items()):
             def record(cid, j, ratio, mode):
@@ -286,9 +416,10 @@ class FrameSolver:
                     cid, beam.surface, beam.side, frac * beam.length, frac,
                     float(np.hypot(my[i, j], mz[i, j])), float(np.hypot(fy[i, j], fz[i, j])),
                     float(normal[i, j]), float(shear[i, j]), float(ratio), mode if ratio >= 1 else "ok",
+                    self.layer_names[i][layer[i, j]],
                 )
             j = int(np.argmax(ratios[i]))
-            mode = "bending" if normal[i, j] / self.sigma[i, 0] >= shear[i, j] / self.tau[i, 0] else "shear"
+            mode = "bending" if normal_ratio[i, j] >= shear_ratio[i, j] else "shear"
             record(key, j, ratios[i, j], mode)
             for j in (0, 3):
                 if self.bonded[i, j]:

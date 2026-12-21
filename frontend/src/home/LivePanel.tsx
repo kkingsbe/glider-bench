@@ -229,9 +229,10 @@ export function LivePanel({ id, run, queued, onRemove, onStop, refresh, toast, h
   const who = `${m.model ? modelName(m.model) : "Auto-detect model"} · ${modeLabel(m.mode)} · ${startingLabel(m.starting_design)}`;
   const act = activityText(m);
   const d = design;
+  const cg = d?.cg_frame_m ?? d?.cg_m;
   const dText =
     d && d.exists
-      ? `${d.name} · ${fmtMass(d.mass_kg)} · span ${d.span_m != null ? d.span_m.toFixed(2) + " m" : "—"} · CG ${d.cg_m ? fmtMm(d.cg_m[0]) : "—"}`
+      ? `${d.name} · ${fmtMass(d.mass_kg)} · span ${d.span_m != null ? d.span_m.toFixed(2) + " m" : "—"} · CG ${cg ? fmtMm(cg[0]) : "—"}`
       : "No design yet";
 
   return (

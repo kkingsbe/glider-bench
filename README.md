@@ -129,7 +129,7 @@ To expose Mission Control through a token-managed Cloudflare Tunnel, set `CLOUDF
 
 ### What the agent can reach
 
-The agent works through five tools. Its files stay in the workspace; `run_soarsim` runs the evaluator's own CLI with checked arguments (only the documented options, every path inside the workspace, and the workspace is never on that process's import path); `run_python` runs in a sandbox that contains neither this package nor the simulator.
+The agent can use `list_files`, `read_file`, `write_file`, `run_soarsim`, `query_telemetry` and optionally `run_python`. Files stay in the workspace. `run_soarsim` runs the evaluator's CLI with checked arguments and keeps the workspace off the import path. The Python sandbox excludes the simulator and this package.
 
 | `--python-sandbox` | What it is | Use it for |
 | :--- | :--- | :--- |
@@ -137,7 +137,21 @@ The agent works through five tools. Its files stay in the workspace; `run_soarsi
 | `jail` | Local interpreter in isolated mode, scrubbed environment, and an audit hook that refuses imports beyond the standard library, numpy and yaml, any file access outside the workspace, processes, and network. | Development. It stops every ordinary route and reports attempts, but a CPython audit hook is not proof against a deliberate interpreter exploit. |
 | `auto` (default) | `docker` if the image is built, otherwise `jail`. | |
 
-The flight ledger, the record of every test flight (the exact `design.yaml`, telemetry and events) and the frozen submission are kept next to the ledger, outside the workspace. Each run summary has an `integrity` block: the sandbox used, how many times agent code was refused access outside its sandbox, how many times the ledger was found altered and restored, and how many tool calls were rejected.
+The evaluator keeps the ledger, a separate record of every test flight and the frozen submission outside the workspace. The run summary's `integrity` block reports the sandbox used, denied access attempts, ledger restorations and rejected tool calls.
+
+### Flight telemetry
+
+Each `soarsim fly design.yaml --wind calm --out runs/run_01` writes the exact as-flown `design.yaml`, `telemetry.csv` and `events.json` together. Use a new output directory to keep each set. Reusing a flight directory replaces the workspace copies. The separate evaluator records remain intact.
+
+At 50 Hz, `x, y, z` track the center of gravity in metres along fixed field axes (downrange, left, up). `vx, vy, vz` are ground velocities in m/s in those same axes. Roll, pitch and yaw describe attitude in degrees. `p_dps, q_dps, r_dps` are rates about the aircraft's forward, right and down axes. Airspeed, angle of attack and sideslip refer to the air at the CG. Noisy flights leave both air angles blank. The [workspace guide](src/gliderbench/workspace.py) gives the rotation order, sign conventions, loads and event definitions.
+
+The agent can read a flight with `query_telemetry` even when Python is disabled. For example, this request selects every fifth sample in the first two seconds and includes the last sample in that window.
+
+```json
+{"path":"runs/run_01","columns":["x","y","z","pitch_deg"],"start_s":0,"end_s":2,"stride":5}
+```
+
+The tool reads the workspace CSV without flying again. It returns whole rows with `t` first, preserves blank readings and provides `next_offset` when another page is available. Pass that value as `offset` with the same filters. Wind vectors and diagnostic labels are left for the agent to infer.
 
 ### Submissions
 

@@ -1,9 +1,10 @@
+frame: station
 name: classic_balsa
 description: Well-trimmed polyhedral built-up balsa thermal/distance glider
 booms:
   - name: fuselage
-    start: [0.42, 0.0, 0.0]
-    end: [-0.66, 0.0, 0.0]
+    start: [0.0, 0.0, 0.0]
+    end: [1.08, 0.0, 0.0]
     shape: hollow_circle
     material: carbon
     width_m: 0.010

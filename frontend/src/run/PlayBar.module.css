@@ -1,0 +1,117 @@
+.play {
+  flex: none;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  height: 36px;
+  padding: 0 var(--s2);
+  border-top: 1px solid var(--line);
+}
+.ico {
+  width: var(--ctl-h);
+  padding: 0;
+}
+.speed :global(.select) {
+  height: var(--ctl-h-s);
+  font-size: var(--fs-xs);
+  padding: 0 6px;
+}
+/* The timeline: a 3px track in --ink-3 (3:1 or better on the ground in both themes) with a 4px played part in --ink, drawn by the wrapper (a native range cannot show a played part once its track is styled);
+   the input sits on top, transparent, and keeps dragging, arrow keys and focus. --p (0..1) is set by the component. */
+.scrubw {
+  position: relative;
+  flex: 1;
+  min-width: 80px;
+  height: 16px;
+  --p: 0;
+}
+.scrubw::before,
+.scrubw::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  top: 50%;
+  height: 3px;
+  margin-top: -1.5px;
+  border-radius: 1px;
+  pointer-events: none;
+}
+.scrubw::before {
+  right: 0;
+  background: var(--ink-3);
+}
+.scrubw::after {
+  height: 4px;
+  margin-top: -2px;
+  width: calc(7px + var(--p) * (100% - 14px));
+  background: var(--ink);
+}
+.scrub {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 16px;
+  margin: 0;
+  padding: 0;
+  background: transparent;
+  -webkit-appearance: none;
+  appearance: none;
+  cursor: pointer;
+}
+.scrub::-webkit-slider-runnable-track {
+  height: 16px;
+  background: transparent;
+  border: 0;
+}
+.scrub::-moz-range-track {
+  height: 16px;
+  background: transparent;
+  border: 0;
+}
+.scrub::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  width: 14px;
+  height: 14px;
+  margin-top: 1px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.scrub::-moz-range-thumb {
+  width: 14px;
+  height: 14px;
+  border: 0;
+  border-radius: 50%;
+  background: var(--ink);
+}
+.time {
+  min-width: 108px;
+  text-align: right;
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+}
+
+@media (forced-colors: active) {
+  /* timeline: the unplayed track is a 1px CanvasText line, the played part a 4px CanvasText bar (the difference is thickness, not colour), the thumb a CanvasText disc */
+  .scrubw::before {
+    height: 1px;
+    margin-top: -0.5px;
+    background: CanvasText;
+  }
+  .scrubw::after {
+    background: CanvasText;
+  }
+  .scrub::-webkit-slider-thumb {
+    background: CanvasText;
+    border: 2px solid Canvas;
+    box-sizing: border-box;
+    outline: 1px solid CanvasText;
+  }
+  .scrub::-moz-range-thumb {
+    background: CanvasText;
+    border: 2px solid Canvas;
+    box-sizing: border-box;
+    outline: 1px solid CanvasText;
+  }
+}

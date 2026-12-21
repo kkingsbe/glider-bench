@@ -1,0 +1,50 @@
+# SoarSim v2 example: a hot-wire foam core glider. The wing is an extruded polystyrene (`xps`) core cut to a
+# NACA 2412 section, skinned in clear packing tape and carrying a 3 mm carbon rod at its spar line. Only
+# balsa sheeting counts as structure: the tape adds mass and nothing else. The tail surfaces are 3 mm xps
+# plates (spar-less) on a carbon boom. It is a worked example of the `foam_core` method, not a tuned design.
+schema_version: 2
+frame: station
+name: foam_core_glider
+construction: foamboard
+reference_member: boom
+points_m:
+  nose:       [0.000, 0.000, 0.000]
+  trim:       [0.030, 0.000, 0.000]
+  center:     [0.250, 0.000, 0.000]
+  rear:       [0.640, 0.000, 0.000]
+  wing_left:  [0.250, -0.300, 0.025]
+  wing_right: [0.250,  0.300, 0.025]
+  tail_left:  [0.650, -0.130, 0.000]
+  tail_right: [0.650,  0.130, 0.000]
+  fin_top:    [0.655, 0.000, 0.090]
+stock:
+  boom: {shape: hollow_circle, material: carbon, width_m: 0.006, wall_thickness_m: 0.0005}
+  rod:  {shape: solid_circle, material: carbon, width_m: 0.003}
+sections:
+  wing_root: {chord_m: 0.140, spar_x_frac: 0.30, incidence_deg: 3, airfoil: {naca4: "2412"}}
+  wing_tip:  {chord_m: 0.110, spar_x_frac: 0.30, incidence_deg: 2, airfoil: {naca4: "2412"}}
+  tail: {chord_m: 0.075, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {name: plate}}
+  fin:  {chord_m: 0.090, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {name: plate}}
+members:
+  boom: {stock: boom, path: [nose, trim, center, rear]}
+  wing_rod: {stock: rod, path: [wing_left, center, wing_right]}
+joints:
+  center: {kind: bonded}
+  rear: {kind: bonded}
+surfaces:
+  # The rod sits in the core, so the spar fit check applies. Taped on both sides, no sheeting.
+  main_wing:
+    spar: wing_rod
+    stations: {wing_left: wing_tip, center: wing_root, wing_right: wing_tip}
+    structure: {method: foam_core, core_material: xps, covering: packing_tape}
+  h_stab:
+    path: [tail_left, rear, tail_right]
+    stations: {tail_left: tail, rear: tail, tail_right: tail}
+    structure: {method: plate, plate_material: xps, plate_thickness_m: 0.003}
+  v_fin:
+    path: [rear, fin_top]
+    stations: {rear: fin, fin_top: fin}
+    structure: {method: plate, plate_material: xps, plate_thickness_m: 0.003}
+masses:
+  nose_weight: {at: nose, mass_kg: 0.012, material: lead}
+launch: {elevation_deg: 15, speed_mps: 9}

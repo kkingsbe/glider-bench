@@ -1,0 +1,49 @@
+# SoarSim v2 example: a foam plate glider. The wing is a single 5 mm foamboard sheet with a carbon
+# rod taped along its spar line, the tail surfaces are 3 mm extruded polystyrene sheet, and both ride on a
+# carbon boom. The wing is lightly cambered. It is a worked example of the plate method, not a
+# tuned design.
+schema_version: 2
+frame: station
+name: foam_plate_glider
+construction: foamboard
+reference_member: boom
+points_m:
+  nose:       [0.000, 0.000, 0.000]
+  trim:       [0.030, 0.000, 0.000]
+  center:     [0.250, 0.000, 0.000]
+  rear:       [0.640, 0.000, 0.000]
+  wing_left:  [0.250, -0.300, 0.025]
+  wing_right: [0.250,  0.300, 0.025]
+  tail_left:  [0.650, -0.130, 0.000]
+  tail_right: [0.650,  0.130, 0.000]
+  fin_top:    [0.655, 0.000, 0.090]
+stock:
+  boom: {shape: hollow_circle, material: carbon, width_m: 0.006, wall_thickness_m: 0.0005}
+  rod:  {shape: solid_circle, material: carbon, width_m: 0.003}
+sections:
+  wing: {chord_m: 0.140, spar_x_frac: 0.30, incidence_deg: 3, airfoil: {name: plate}}
+  tail: {chord_m: 0.075, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {name: plate}}
+  fin:  {chord_m: 0.090, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {name: plate}}
+members:
+  boom: {stock: boom, path: [nose, trim, center, rear]}
+  wing_rod: {stock: rod, path: [wing_left, center, wing_right]}
+joints:
+  center: {kind: bonded}
+  rear: {kind: bonded}
+surfaces:
+  # A `spar` member runs along the sheet: the rod is taped on and the sheet carries the rest.
+  main_wing:
+    spar: wing_rod
+    stations: {wing_left: wing, center: wing, wing_right: wing}
+    structure: {method: plate, plate_material: foamboard, plate_thickness_m: 0.005, plate_camber_frac: 0.03}
+  h_stab:
+    path: [tail_left, rear, tail_right]
+    stations: {tail_left: tail, rear: tail, tail_right: tail}
+    structure: {method: plate, plate_material: xps, plate_thickness_m: 0.003}
+  v_fin:
+    path: [rear, fin_top]
+    stations: {rear: fin, fin_top: fin}
+    structure: {method: plate, plate_material: xps, plate_thickness_m: 0.003}
+masses:
+  nose_weight: {at: nose, mass_kg: 0.012, material: lead}
+launch: {elevation_deg: 15, speed_mps: 9}

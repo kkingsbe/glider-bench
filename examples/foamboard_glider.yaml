@@ -1,10 +1,11 @@
+frame: station
 name: foamboard_glider
 description: 5 mm foamboard hand-launched glider with KFm-style wing and carbon spar
 construction: foamboard
 booms:
   - name: fuselage
-    start: [0.40, 0.0, 0.0]
-    end: [-0.66, 0.0, 0.0]
+    start: [0.0, 0.0, 0.0]
+    end: [1.06, 0.0, 0.0]
     shape: solid_rect
     material: foamboard
     width_m: 0.020

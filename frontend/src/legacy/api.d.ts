@@ -1,5 +1,6 @@
 // Hand-written types for the parts of api.js the React code uses.
 import type { LiveDesign, LiveMeta, PathsData, RunsResponse } from "../home/types";
+import type { FlightsPart, MessagesPart, Replay, RunState } from "../run/types";
 import type {
   EndpointModel,
   EndpointProfile,
@@ -31,15 +32,17 @@ export interface RestoreRunsResult {
 export interface StreamHandlers {
   meta?: (meta: LiveMeta) => void;
   design?: (design: LiveDesign) => void;
-  flights?: (flights: unknown) => void;
-  messages?: (messages: unknown) => void;
+  flights?: (flights: FlightsPart) => void;
+  messages?: (messages: MessagesPart) => void;
   error?: (event: Event) => void;
 }
 
 export interface Api {
   runs(): Promise<RunsResponse>;
+  state(runId: string): Promise<RunState>;
   paths(runId: string): Promise<PathsData>;
-  stopRun(runId: string): Promise<unknown>;
+  flight(runId: string, n: number): Promise<Replay>;
+  stopRun(runId: string): Promise<{ status?: string } | null>;
   /** Live stream for one run; returns close(). */
   stream(runId: string, since: number, handlers?: StreamHandlers): () => void;
   endpoints(): Promise<EndpointsResponse>;
