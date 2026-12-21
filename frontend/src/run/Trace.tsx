@@ -11,7 +11,7 @@ import {
   type ReactNode,
 } from "react";
 import { BreakMark, WindMark } from "./charts/marks";
-import { LIVE_STATUSES } from "../legacy/status.js";
+import { LIVE_STATUSES } from "../lib/status";
 import { cx, sr } from "./classes";
 import { ChevronIcon, FailIcon, PassIcon } from "./icons";
 import {

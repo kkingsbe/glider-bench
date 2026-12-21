@@ -1,4 +1,4 @@
-import { fmtMetres, fmtPercent, fmtUsd } from "../legacy/format.js";
+import { fmtMetres, fmtPercent, fmtUsd } from "../lib/format";
 import type { ModelGroup } from "./types";
 
 export const metres = (v: number | null | undefined, digits = 1): string =>

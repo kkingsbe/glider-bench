@@ -1,6 +1,6 @@
 // The endpoint manager: saved profiles, their cost settings and the app-wide electricity price.
 import { useEffect, useRef, useState, type FormEvent } from "react";
-import api from "../legacy/api.js";
+import api from "../lib/api";
 import {
   applySuggestions,
   COST_HINT,

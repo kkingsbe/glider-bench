@@ -1,4 +1,4 @@
-import { fmtMetres } from "../legacy/format.js";
+import { fmtMetres } from "../lib/format";
 import { ciText, costText, pct } from "./format";
 import { modelLabel } from "./labels";
 import { ModelTag } from "./parts";

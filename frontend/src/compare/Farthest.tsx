@@ -1,5 +1,5 @@
 import { useRef } from "react";
-import { fmtMetres } from "../legacy/format.js";
+import { fmtMetres } from "../lib/format";
 import { useDim } from "./highlight";
 import { modelLabel, runSummary } from "./labels";
 import { catVar } from "./palette";

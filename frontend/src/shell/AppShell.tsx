@@ -22,9 +22,8 @@ const RunPage = lazy(() => import("../run/RunPage"));
 const DialogHost = lazy(() => import("../dialogs/DialogHost"));
 
 /**
- * Renders React children into the shell's `main#view`, which legacy pages also draw into with
- * plain DOM calls. The portal target is a detached div that this component swaps in, so nothing
- * a previous page left behind survives and nothing React owns is touched by legacy code.
+ * Renders React children into the shell's `main#view`. The portal target is a detached div that
+ * this component swaps in, so nothing a previous page left behind survives.
  */
 function ViewPortal({ children }: { children: ReactNode }) {
   const { viewRef } = useShell();

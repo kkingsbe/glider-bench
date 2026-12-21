@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { Api } from "../legacy/api.js";
-import { fmtMetres } from "../legacy/format.js";
-import { LIVE_STATUSES, STATUS_LABEL } from "../legacy/status.js";
+import type { Api } from "../lib/api";
+import { fmtMetres } from "../lib/format";
+import { LIVE_STATUSES, STATUS_LABEL } from "../lib/status";
 import { scoreWords } from "./scorecardLogic";
 import { appendMessages, emptyTrace, type TraceModel } from "./traceModel";
 import type {

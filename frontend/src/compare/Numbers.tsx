@@ -1,4 +1,4 @@
-import { fmtMetres } from "../legacy/format.js";
+import { fmtMetres } from "../lib/format";
 import { modelLabel } from "./labels";
 import { MEASURES } from "./measures";
 import { runHref } from "./runs";

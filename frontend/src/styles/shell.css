@@ -1,0 +1,188 @@
+/* App bar, shared dialog parts (New run, endpoint manager), toast. */
+.skip {
+  position: absolute;
+  left: -9999px;
+  top: 8px;
+  z-index: 100;
+  background: var(--ink);
+  color: var(--ground);
+  padding: 4px 10px;
+  border-radius: var(--r);
+}
+.skip:focus {
+  left: 8px;
+}
+
+.appbar {
+  height: var(--bar-h);
+  display: flex;
+  align-items: center;
+  gap: 28px;
+  padding: 0 var(--s4);
+  border-bottom: 1px solid var(--line);
+  position: sticky;
+  top: 0;
+  z-index: 20;
+  background: var(--ground);
+}
+.wordmark {
+  font-weight: 700;
+  font-size: var(--fs-m);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.wordmark span {
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.appbar .tabs {
+  height: var(--bar-h);
+}
+.appbar .tabs button:disabled {
+  opacity: 0.5;
+  cursor: not-allowed;
+}
+.appbar .tabs button:disabled:hover {
+  color: var(--ink-2);
+}
+.ep-status {
+  margin-left: auto;
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  background: none;
+  border: 0;
+  color: var(--ink-2);
+  font: 400 var(--fs-s) var(--font-ui);
+  cursor: pointer;
+  height: var(--ctl-h);
+  padding: 0 var(--s2);
+  border-radius: var(--r);
+  max-width: 46vw;
+}
+.ep-status span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ep-status:hover {
+  color: var(--ink);
+  background: var(--raised);
+}
+.ep-status .dot {
+  flex: none;
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: var(--ink-3);
+}
+.ep-status.ok .dot {
+  background: var(--ok);
+}
+.ep-status.bad .dot {
+  background: var(--break);
+}
+.icon-btn {
+  width: var(--ctl-h);
+  padding: 0;
+}
+.icon-btn svg {
+  width: 16px;
+  height: 16px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.5;
+  stroke-linecap: round;
+  stroke-linejoin: round;
+}
+
+#view {
+  min-height: calc(100vh - var(--bar-h));
+  outline: none;
+}
+
+.toast {
+  position: fixed;
+  left: 50%;
+  bottom: 20px;
+  transform: translateX(-50%);
+  z-index: 200;
+  background: var(--ink);
+  color: var(--ground);
+  padding: 8px 14px;
+  border-radius: var(--r);
+  font-weight: 500;
+  max-width: 80vw;
+}
+.toast[hidden] {
+  display: none;
+}
+.toast-act {
+  margin-left: var(--s3);
+  padding: 2px 8px;
+  border: 1px solid currentColor;
+  border-radius: var(--r);
+  background: transparent;
+  color: inherit;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.toast-act:hover {
+  background: var(--ground);
+  color: var(--ink);
+}
+.toast-act:focus-visible {
+  outline: 2px solid var(--ground);
+  outline-offset: 2px;
+}
+
+/* 761-913px: the bar no longer fits at its natural width (914px). Tighten the gaps and let
+   the endpoint text give way (ellipsis; the full text stays in its title). Below 761px the
+   arrangement that follows takes over. */
+@media (min-width: 761px) and (max-width: 913px) {
+  .appbar {
+    gap: var(--s4);
+  }
+  .ep-status {
+    min-width: 0;
+    flex: 0 1 auto;
+    max-width: none;
+  }
+  .appbar > * {
+    flex-shrink: 0;
+  }
+  .appbar > .ep-status {
+    flex-shrink: 1;
+  }
+}
+@media (max-width: 760px) {
+  .appbar {
+    flex-wrap: wrap;
+    height: auto;
+    min-height: var(--bar-h);
+    row-gap: 0;
+    column-gap: var(--s4);
+    padding: 0 var(--s3);
+  }
+  .wordmark span {
+    display: none;
+  }
+  .ep-status span {
+    display: none;
+  } /* dot only; the title keeps the text */
+  .ep-status {
+    max-width: none;
+  }
+}
+[hidden] {
+  display: none !important;
+}
+
+/* the note a page shows when its module could not be loaded */
+.page-note {
+  padding: var(--s6) var(--s4);
+}
+.page-note p {
+  margin: var(--s2) 0 0;
+}

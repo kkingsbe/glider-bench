@@ -1,5 +1,5 @@
 /** The runs table's columns, and the pure arithmetic that fits them to the wrapper's width. */
-import { modelName } from "../legacy/format.js";
+import { modelName } from "../lib/format";
 import type { Run } from "./types";
 
 export type ColumnKey =

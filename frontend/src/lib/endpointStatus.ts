@@ -1,5 +1,5 @@
-import type { Api, EndpointModel, EndpointProfile } from "../legacy/api.js";
-import { modelName, shortUrl } from "../legacy/format.js";
+import type { Api, EndpointModel, EndpointProfile } from "./api";
+import { modelName, shortUrl } from "./format";
 
 export const ENDPOINT_STATUS_KEY = ["endpoint-status"] as const;
 const DEFAULT_TITLE = "Manage endpoints";

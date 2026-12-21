@@ -1,6 +1,6 @@
 import { useRef, type KeyboardEvent } from "react";
 import { useNavigate } from "react-router";
-import { fmtMetres } from "../legacy/format.js";
+import { fmtMetres } from "../lib/format";
 import { useDim } from "./highlight";
 import { modelLabel } from "./labels";
 import { catVar } from "./palette";

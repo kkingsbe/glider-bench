@@ -2,7 +2,7 @@
 
 React 19 + TypeScript (strict) + Vite, with charts in Observable Plot and the 3D view in react-three-fiber. Every page is React: the
 shell (`src/shell/`), the runs home (`src/home/`), a run (`src/run/`), Compare (`src/compare/`) and
-the dialogs (`src/dialogs/`). `src/legacy/` keeps the shared API, formatting and status helpers and the global CSS (tokens and shell).
+the dialogs (`src/dialogs/`). Shared code is in `src/lib/` (`api.ts`: every request and the live stream; `format.ts`: number and text formatting; `status.ts`: status labels and marks; plus routes, theme and toast helpers) and the global CSS (design tokens and the page shell) in `src/styles/`.
 
 ## The 3D view (`src/plate/`)
 
