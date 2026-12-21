@@ -1,4 +1,4 @@
-/* Run page rules that reach into markup this page does not own: the 3D drawing code (plate3d.js) writes plain class names, the wind and break marks
+/* Run page rules that reach into markup this page does not own: the 3D view (plate/) writes plain `pl-*` class names, the wind and break marks
    carry theirs (`wind-mark`, `break-mark`) for the strip, trace and scorecard modules, and the colour roles `brk` and `ok` are used by name across components. */
 
 .rd [hidden] {
@@ -14,7 +14,7 @@
   flex: none;
 }
 
-/* the plate's axis tick labels are text: plate3d.js paints them --ink-3 (3.6:1 on the light plate); here they are --ink-2 */
+/* the plate's axis tick labels are text: plate/plate.css paints them --ink-3 (3.6:1 on the light plate); here they are --ink-2 */
 .rd .plate3d .pl-label.dim {
   color: var(--ink-2);
 }
