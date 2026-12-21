@@ -8,7 +8,7 @@ import { Viewport } from "./Viewport";
 import { Workstation } from "./Workstation";
 import { sr } from "./classes";
 import { flightsSignature, useRunData } from "./useRunData";
-import type { Plate } from "../legacy/plate3d.js";
+import type { Plate } from "../plate/types";
 import type { DockTab } from "./scorecardLogic";
 import type { PlateView, RunState } from "./types";
 import s from "./RunPage.module.css";
