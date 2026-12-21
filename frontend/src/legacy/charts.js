@@ -417,7 +417,7 @@ export function createTelemetry(host, { onSeek } = {}) {
     return [lo - padv, hi + padv];
   }
 
-  const fourAcross = () => getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length === 4;   // set by the container query in run.css
+  const fourAcross = () => getComputedStyle(grid).gridTemplateColumns.trim().split(/\s+/).length === 4;   // set by the container query on the dock panel (run/Dock.module.css)
 
   function drawBase(b) {
     const { ctx, w, h } = fit(b.base, b.plot);

@@ -1,0 +1,301 @@
+/* ------------------------------------------------------------------ header */
+.head {
+  flex: none;
+}
+.bar {
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  min-height: 54px;
+  padding: 6px var(--s4);
+  border-bottom: 1px solid var(--line);
+}
+.back {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: var(--ctl-h);
+  padding: 0 var(--s2) 0 6px;
+  margin-left: -6px;
+  color: var(--ink-2);
+  text-decoration: none;
+  border-radius: var(--r);
+  font-weight: 500;
+}
+.back:hover {
+  color: var(--ink);
+  background: var(--raised);
+}
+/* The run id is the page's primary key and the last thing in the header to shorten: it keeps its own width while the who-line (see fitWho in Header.tsx) gives up whole parts, and truncates only once none of the who-line is left (data-who="0"). */
+.id {
+  margin: 0;
+  flex: 0 0 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font: 500 var(--fs-m)/var(--lh) var(--font-mono);
+}
+.bar[data-who="0"] .id {
+  flex-shrink: 1;
+}
+.status {
+  flex: none;
+}
+.fitprobe {
+  position: absolute;
+  visibility: hidden;
+  pointer-events: none;
+  white-space: nowrap;
+}
+.who.fitprobe {
+  width: 9ch;
+}
+.fitref {
+  font-size: var(--fs-xs);
+}
+/* who: the endpoint is the first thing to give way, then the mode, then the model (whole parts, chosen in fitWho); the model alone may end in an ellipsis */
+.who {
+  display: flex;
+  flex: 0 1000 auto;
+  min-width: 0;
+  overflow: hidden;
+  white-space: pre;
+}
+.who > * {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+}
+.model {
+  flex: 0 1 auto;
+  min-width: 8ch;
+}
+.wp {
+  flex: none;
+} /* a shown part after the model (settings, mode, starting design, endpoint) is whole, never ellipsised: fitWho hides it instead */
+/* numbers: the primary score leads on the right; turn, flights and elapsed are one quiet group */
+.nums {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--s4);
+  margin: 0 0 0 auto;
+  flex: none;
+}
+.nums dl {
+  margin: 0;
+}
+.nums dt {
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  line-height: 16px;
+  white-space: nowrap;
+}
+.nums dd {
+  margin: 0;
+  white-space: nowrap;
+}
+.prog {
+  display: flex;
+  gap: var(--s4);
+}
+.prog > div {
+  border-top: 1px solid var(--line);
+  padding-top: 4px;
+}
+.prog dd {
+  font: 400 16px/22px var(--font-mono);
+}
+.prog dd span {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+.prog .cost {
+  cursor: help;
+}
+.prog .basis {
+  font-size: 10px;
+  color: var(--ink-3);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  margin-left: 2px;
+}
+.lead {
+  display: grid;
+  grid-template-columns: auto auto;
+  column-gap: var(--s2);
+  align-items: baseline;
+  justify-content: start;
+  padding-left: var(--s4);
+  border-left: 1px solid var(--line);
+}
+.lead dt {
+  grid-column: 1 / -1;
+}
+.lead .fig {
+  font: 600 26px/28px var(--font-mono);
+}
+.lead .fig span {
+  line-height: 0;
+  font-size: var(--fs-s);
+  font-weight: 400;
+  color: var(--ink-2);
+}
+.lead.prov .fig {
+  font-weight: 400;
+} /* a provisional figure (best test flight) is not the score: only a final primary score is heavy */
+.lead .ref {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+.actions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+  flex: none;
+}
+.actions:not(:has(.actStop > *, .actMore > *)) {
+  display: none;
+}
+.actStop,
+.actMore {
+  display: contents;
+}
+.from a {
+  color: inherit;
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+.from a:hover {
+  color: var(--ink);
+}
+.actions :global(.btn) svg,
+.strip :global(.btn) svg {
+  margin-right: -2px;
+}
+.stopErr {
+  color: var(--break-text);
+  max-width: 40ch;
+}
+.confirmQ {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+/* the amber strip: the activity of the run that is in flight */
+.strip {
+  height: 32px;
+  background: var(--live);
+  color: var(--live-ink);
+  display: flex;
+  align-items: center;
+  gap: var(--s4);
+  padding: 0 6px 0 var(--s4);
+  font-weight: 500;
+  min-width: 0;
+}
+.strip b {
+  font-weight: 700;
+  white-space: nowrap;
+}
+.strip .pulse {
+  flex: none;
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--live-ink);
+  animation: rd-pulse 2s ease-in-out infinite;
+}
+.strip .act {
+  color: var(--live-ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  min-width: 0;
+  flex: 0 1 auto;
+}
+.strip .grow {
+  flex: 1 1 0;
+  min-width: 8px;
+}
+.stripActions {
+  display: flex;
+  align-items: center;
+  gap: var(--s2);
+}
+.strip .stopErr {
+  color: var(--live-ink);
+  font-weight: 600;
+}
+.strip :focus-visible {
+  outline-color: var(--live-ink);
+}
+@keyframes rd-pulse {
+  50% {
+    opacity: 0.35;
+  }
+}
+
+/* failed / interrupted */
+.err {
+  margin: var(--s3) var(--s4) 0;
+  border: 1px solid var(--break);
+  border-radius: var(--r);
+  padding: var(--s2) var(--s3) var(--s3);
+}
+.errHead {
+  display: flex;
+  align-items: center;
+  gap: var(--s3);
+  min-height: 28px;
+}
+.errHead h2 {
+  font-size: var(--fs-s);
+}
+.errHead :global(.btn) {
+  margin-left: auto;
+}
+.errPre {
+  margin: var(--s2) 0 0;
+  padding: var(--s2) var(--s3);
+  max-height: 150px;
+  overflow: auto;
+  white-space: pre-wrap;
+  word-break: break-word;
+  background: var(--field);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  font: 400 var(--fs-xs)/17px var(--font-mono);
+  color: var(--ink);
+}
+
+/* narrow windows */
+@media (max-width: 980px) {
+  .lead .ref,
+  .fitref {
+    display: none;
+  } /* the reference score has no room here; it stays on the plate */
+}
+@media (max-width: 760px) {
+  .bar {
+    flex-wrap: wrap;
+  }
+  .id {
+    flex-shrink: 1;
+    max-width: 34ch;
+  }
+  .nums {
+    flex-wrap: wrap;
+    row-gap: var(--s2);
+  }
+}
+
+/* Windows high-contrast mode: the live strip is a band, a rule above and below, its pulse a CanvasText disc. */
+@media (forced-colors: active) {
+  .strip {
+    border-block: 1px solid CanvasText;
+  }
+  .strip .pulse {
+    background: CanvasText;
+  }
+}
