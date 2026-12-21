@@ -1,0 +1,61 @@
+/* HUD: as narrow as its content, 16px rows. On a small stage (data-compact, set from the stage's own size) only the .core rows stay. */
+.hud {
+  position: absolute;
+  left: var(--s2);
+  top: var(--s2);
+  width: max-content;
+  max-width: min(300px, calc(100% - 16px));
+  padding: 5px var(--s2);
+  pointer-events: none;
+  background: var(--plate);
+  border: 1px solid var(--line);
+  border-radius: var(--r);
+  font-size: var(--fs-xs);
+  line-height: 16px;
+}
+.hud dl {
+  margin: 0;
+}
+.hudRow {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: var(--s2);
+  min-height: 16px;
+}
+.hudRow dt {
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.hudRow dd {
+  margin: 0;
+  max-width: 26ch;
+  font: 400 var(--fs-xs)/16px var(--font-mono);
+  text-align: right;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  justify-content: flex-end;
+}
+.hudRow dd.note {
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  max-width: none;
+  white-space: pre-line;
+} /* the value carries its own line break, at the parenthesis */
+.hudErr {
+  margin-top: 4px;
+  padding-top: 4px;
+  border-top: 1px solid var(--line);
+  color: var(--break-text);
+}
+.hud[data-compact="1"] .hudRow:not(.core) {
+  display: none;
+}
+.hud[data-compact="1"] .hudErr {
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  line-clamp: 2;
+  overflow: hidden;
+}

@@ -1,0 +1,71 @@
+/* Run detail page. Colour roles from tokens.css: --live is only for what is live, --break only for breaks and failures,
+   --ok only for a passed check. This module holds the page root; each component brings its own styles. */
+
+.rd {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - var(--bar-h));
+  min-height: 620px;
+}
+
+/* Skip links: out of sight until one has keyboard focus, then one small bar over the header. */
+.skip {
+  position: fixed;
+  top: calc(var(--bar-h) + 6px);
+  left: 8px;
+  z-index: 100;
+  display: flex;
+  background: var(--ground);
+  border: 1px solid var(--ink);
+  border-radius: var(--r);
+  font-size: var(--fs-xs);
+  line-height: 16px;
+}
+.skip:not(:focus-within) {
+  left: -9999px;
+}
+.skip a {
+  padding: 4px 10px;
+  color: var(--ink);
+  text-decoration: none;
+  white-space: nowrap;
+}
+.skip a + a {
+  border-left: 1px solid var(--line-strong);
+}
+.skip a:hover {
+  background: var(--raised);
+}
+.skip a:focus-visible {
+  outline-offset: -2px;
+}
+
+/* loading, not found, can't load */
+.state {
+  padding: var(--s6) var(--s4);
+  max-width: 64ch;
+  min-width: 0;
+}
+.state h2 {
+  font-size: var(--fs-m);
+  overflow-wrap: anywhere;
+}
+.state p {
+  margin: var(--s2) 0 0;
+  overflow-wrap: anywhere;
+}
+.stateActions {
+  display: flex;
+  gap: var(--s2);
+  margin-top: var(--s4);
+}
+.state a:global(.btn) {
+  text-decoration: none;
+}
+
+/* narrow windows */
+@media (max-width: 980px) {
+  .rd {
+    height: auto;
+  }
+}

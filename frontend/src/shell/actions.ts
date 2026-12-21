@@ -5,7 +5,7 @@ import { hashToPath } from "../lib/routes";
 import { deleteToast, restoreToastMessage } from "../lib/runMessages";
 import { theme } from "../lib/theme";
 import { showToast } from "../lib/toast";
-import type { LegacyCtx } from "../legacyTypes";
+import type { ShellCtx } from "./types";
 
 export interface ShellDeps {
   /** Router navigation to a path such as "/run/x". */
@@ -62,7 +62,7 @@ export function createShell(deps: ShellDeps) {
     dialogs.openEndpoints({ onChange: deps.refreshEndpointStatus });
   }
 
-  const ctx: LegacyCtx = {
+  const ctx: ShellCtx = {
     api,
     navigate(hash) {
       if (window.location.hash === hash) deps.remount();

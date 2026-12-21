@@ -1,0 +1,68 @@
+/* ------------------------------------------------------------------ dock */
+.dockBar {
+  flex: none;
+  display: flex;
+  align-items: stretch;
+  height: 36px;
+  padding: 0 var(--s3) 0 4px;
+  border-bottom: 1px solid var(--line);
+}
+.dockBar :global(.tabs) {
+  flex: 0 1 auto;
+  min-width: 0;
+  position: relative;
+  overflow-x: auto;
+  overflow-y: hidden;
+} /* never clipped: if the four tabs outgrow the bar they scroll */
+.panel {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+}
+.scroll {
+  overflow: auto;
+  padding: var(--s3);
+}
+.panel:focus-visible {
+  outline-offset: -2px;
+}
+.dockBar :global(.tabs) > * {
+  white-space: nowrap;
+}
+.dockBar :global(.tabs) > :focus-visible {
+  outline-offset: -2px;
+} /* the tab strip scrolls, so an outer ring would be clipped */
+.panelProgression {
+  background: var(--plate);
+  overflow: hidden;
+}
+.panelScorecard {
+  padding: 0;
+  container-type: inline-size;
+} /* after .scroll: the same specificity, and this one wins */
+.panelTelemetry {
+  background: var(--plate);
+  padding: var(--s2) var(--s3);
+  overflow: auto;
+  container-type: size;
+} /* size container: the plots pick their layout from the panel's own height and width */
+
+.yamlBar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: var(--s2);
+}
+.yaml {
+  margin: 0;
+  font: 400 var(--fs-xs)/18px var(--font-mono);
+  white-space: pre;
+  tab-size: 2;
+  min-height: 40px;
+  color: var(--ink);
+}
+.yaml.yamlEmpty {
+  color: var(--ink-2);
+  font-family: var(--font-ui);
+  font-size: var(--fs-s);
+}

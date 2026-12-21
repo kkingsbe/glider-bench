@@ -4,7 +4,7 @@ import { createRoot } from "react-dom/client";
 import { HashRouter } from "react-router";
 import "./legacy/css/tokens.css";
 import "./legacy/css/shell.css";
-import "./legacy/css/run.css";
+import "./run/runGlobal.css";
 import { AppShell } from "./shell/AppShell";
 
 if (!location.hash) history.replaceState(null, "", "#/");

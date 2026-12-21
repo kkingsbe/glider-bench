@@ -7,7 +7,6 @@ import { ENDPOINT_STATUS_KEY } from "../lib/endpointStatus";
 import { COMPARE_TITLE } from "../lib/routes";
 import { createShell } from "./actions";
 import { EndpointStatusButton } from "./EndpointStatusButton";
-import { LegacyPage } from "./LegacyPage";
 import { ShellContext, useShell } from "./ShellContext";
 import { ThemeToggle } from "./ThemeToggle";
 import { Toast } from "./Toast";
@@ -17,6 +16,8 @@ import { Toast } from "./Toast";
 const ComparePage = lazy(() => import("../compare/ComparePage"));
 // The runs home carries the signature chart (Observable Plot) and is loaded on demand too.
 const HomePage = lazy(() => import("../home/HomePage"));
+// The run page (agent trace, 3D view, charts) is the heaviest screen and loads on demand.
+const RunPage = lazy(() => import("../run/RunPage"));
 // The New run, Run again and Endpoints dialogs are loaded the first time one is opened.
 const DialogHost = lazy(() => import("../dialogs/DialogHost"));
 
@@ -69,7 +70,17 @@ function HomeRoute() {
 
 function RunRoute() {
   const { "*": runId } = useParams();
-  return runId ? <LegacyPage runId={runId} /> : <Navigate to="/" replace />;
+  const { nonce } = useShell(); // `ctx.navigate` to the current hash starts the page over
+  if (!runId) return <Navigate to="/" replace />;
+  return (
+    <ViewPortal>
+      <Suspense
+        fallback={<p className="dim" style={{ padding: "var(--s5)" }}>{`Loading ${runId}…`}</p>}
+      >
+        <RunPage key={`${runId}:${nonce}`} runId={runId} />
+      </Suspense>
+    </ViewPortal>
+  );
 }
 
 export function AppShell() {
