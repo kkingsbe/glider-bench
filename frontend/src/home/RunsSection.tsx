@@ -9,8 +9,8 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
-import { modeLabel, esc } from "../legacy/format.js";
-import { statusMark } from "../legacy/status.js";
+import { modeLabel, esc } from "../lib/format";
+import { statusMark } from "../lib/status";
 import {
   COL,
   COLUMNS,

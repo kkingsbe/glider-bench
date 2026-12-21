@@ -1,0 +1,155 @@
+{
+  "labels": {
+    "queued": "Queued",
+    "starting": "Starting",
+    "running": "Running",
+    "completed": "Completed",
+    "failed": "Failed",
+    "stopped": "Stopped",
+    "interrupted": "Interrupted"
+  },
+  "live": ["starting", "running"],
+  "terminal": ["completed", "failed", "stopped"],
+  "mark": [
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"none\" stroke=\"var(--live)\" stroke-width=\"2\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"5\" fill=\"var(--live)\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect width=\"10\" height=\"10\" fill=\"var(--ink)\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><path d=\"M1,1l8,8M9,1l-8,8\" stroke=\"var(--break)\" stroke-width=\"1.8\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect y=\"3.5\" width=\"10\" height=\"3\" fill=\"var(--ink)\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\"/><rect x=\"1\" y=\"5\" width=\"8\" height=\"4\" fill=\"var(--ink-2)\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">function toString() { [native code] }</svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">function Object() { [native code] }</svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">[object Object]</svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>",
+    "<svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>"
+  ],
+  "html": [
+    "<span class=\"status queued\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>Queued</span>",
+    "<span class=\"status starting\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"none\" stroke=\"var(--live)\" stroke-width=\"2\"/></svg>Starting</span>",
+    "<span class=\"status running\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"5\" fill=\"var(--live)\"/></svg>Running</span>",
+    "<span class=\"status completed\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect width=\"10\" height=\"10\" fill=\"var(--ink)\"/></svg>Completed</span>",
+    "<span class=\"status failed\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><path d=\"M1,1l8,8M9,1l-8,8\" stroke=\"var(--break)\" stroke-width=\"1.8\"/></svg>Failed</span>",
+    "<span class=\"status stopped\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect y=\"3.5\" width=\"10\" height=\"3\" fill=\"var(--ink)\"/></svg>Stopped</span>",
+    "<span class=\"status interrupted\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\"/><rect x=\"1\" y=\"5\" width=\"8\" height=\"4\" fill=\"var(--ink-2)\"/></svg>Interrupted</span>",
+    "<span class=\"status unknown\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>unknown</span>",
+    "<span class=\"status \"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg></span>",
+    "<span class=\"status Running\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>Running</span>",
+    "<span class=\"status toString\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">function toString() { [native code] }</svg>function toString() { [native code] }</span>",
+    "<span class=\"status constructor\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">function Object() { [native code] }</svg>function Object() { [native code] }</span>",
+    "<span class=\"status __proto__\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">[object Object]</svg>[object Object]</span>",
+    "<span class=\"status a<b\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>a<b</span>",
+    "<span class=\"status null\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>null</span>",
+    "<span class=\"status undefined\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>undefined</span>",
+    "<span class=\"status 3\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>3</span>"
+  ],
+  "htmlExtra": [
+    [
+      "<span class=\"status queued\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>Queued · next</span>",
+      "<span class=\"status queued\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>Queued</span>",
+      "<span class=\"status queued\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>Queued</span>",
+      "<span class=\"status queued\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>Queued<b></span>"
+    ],
+    [
+      "<span class=\"status starting\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"none\" stroke=\"var(--live)\" stroke-width=\"2\"/></svg>Starting · next</span>",
+      "<span class=\"status starting\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"none\" stroke=\"var(--live)\" stroke-width=\"2\"/></svg>Starting</span>",
+      "<span class=\"status starting\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"none\" stroke=\"var(--live)\" stroke-width=\"2\"/></svg>Starting</span>",
+      "<span class=\"status starting\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"4\" fill=\"none\" stroke=\"var(--live)\" stroke-width=\"2\"/></svg>Starting<b></span>"
+    ],
+    [
+      "<span class=\"status running\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"5\" fill=\"var(--live)\"/></svg>Running · next</span>",
+      "<span class=\"status running\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"5\" fill=\"var(--live)\"/></svg>Running</span>",
+      "<span class=\"status running\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"5\" fill=\"var(--live)\"/></svg>Running</span>",
+      "<span class=\"status running\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><circle cx=\"5\" cy=\"5\" r=\"5\" fill=\"var(--live)\"/></svg>Running<b></span>"
+    ],
+    [
+      "<span class=\"status completed\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect width=\"10\" height=\"10\" fill=\"var(--ink)\"/></svg>Completed · next</span>",
+      "<span class=\"status completed\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect width=\"10\" height=\"10\" fill=\"var(--ink)\"/></svg>Completed</span>",
+      "<span class=\"status completed\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect width=\"10\" height=\"10\" fill=\"var(--ink)\"/></svg>Completed</span>",
+      "<span class=\"status completed\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect width=\"10\" height=\"10\" fill=\"var(--ink)\"/></svg>Completed<b></span>"
+    ],
+    [
+      "<span class=\"status failed\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><path d=\"M1,1l8,8M9,1l-8,8\" stroke=\"var(--break)\" stroke-width=\"1.8\"/></svg>Failed · next</span>",
+      "<span class=\"status failed\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><path d=\"M1,1l8,8M9,1l-8,8\" stroke=\"var(--break)\" stroke-width=\"1.8\"/></svg>Failed</span>",
+      "<span class=\"status failed\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><path d=\"M1,1l8,8M9,1l-8,8\" stroke=\"var(--break)\" stroke-width=\"1.8\"/></svg>Failed</span>",
+      "<span class=\"status failed\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><path d=\"M1,1l8,8M9,1l-8,8\" stroke=\"var(--break)\" stroke-width=\"1.8\"/></svg>Failed<b></span>"
+    ],
+    [
+      "<span class=\"status stopped\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect y=\"3.5\" width=\"10\" height=\"3\" fill=\"var(--ink)\"/></svg>Stopped · next</span>",
+      "<span class=\"status stopped\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect y=\"3.5\" width=\"10\" height=\"3\" fill=\"var(--ink)\"/></svg>Stopped</span>",
+      "<span class=\"status stopped\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect y=\"3.5\" width=\"10\" height=\"3\" fill=\"var(--ink)\"/></svg>Stopped</span>",
+      "<span class=\"status stopped\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect y=\"3.5\" width=\"10\" height=\"3\" fill=\"var(--ink)\"/></svg>Stopped<b></span>"
+    ],
+    [
+      "<span class=\"status interrupted\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\"/><rect x=\"1\" y=\"5\" width=\"8\" height=\"4\" fill=\"var(--ink-2)\"/></svg>Interrupted · next</span>",
+      "<span class=\"status interrupted\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\"/><rect x=\"1\" y=\"5\" width=\"8\" height=\"4\" fill=\"var(--ink-2)\"/></svg>Interrupted</span>",
+      "<span class=\"status interrupted\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\"/><rect x=\"1\" y=\"5\" width=\"8\" height=\"4\" fill=\"var(--ink-2)\"/></svg>Interrupted</span>",
+      "<span class=\"status interrupted\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\"/><rect x=\"1\" y=\"5\" width=\"8\" height=\"4\" fill=\"var(--ink-2)\"/></svg>Interrupted<b></span>"
+    ],
+    [
+      "<span class=\"status unknown\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>unknown · next</span>",
+      "<span class=\"status unknown\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>unknown</span>",
+      "<span class=\"status unknown\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>unknown</span>",
+      "<span class=\"status unknown\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>unknown<b></span>"
+    ],
+    [
+      "<span class=\"status \"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg> · next</span>",
+      "<span class=\"status \"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg></span>",
+      "<span class=\"status \"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg></span>",
+      "<span class=\"status \"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg><b></span>"
+    ],
+    [
+      "<span class=\"status Running\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>Running · next</span>",
+      "<span class=\"status Running\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>Running</span>",
+      "<span class=\"status Running\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>Running</span>",
+      "<span class=\"status Running\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>Running<b></span>"
+    ],
+    [
+      "<span class=\"status toString\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">function toString() { [native code] }</svg>function toString() { [native code] } · next</span>",
+      "<span class=\"status toString\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">function toString() { [native code] }</svg>function toString() { [native code] }</span>",
+      "<span class=\"status toString\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">function toString() { [native code] }</svg>function toString() { [native code] }</span>",
+      "<span class=\"status toString\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">function toString() { [native code] }</svg>function toString() { [native code] }<b></span>"
+    ],
+    [
+      "<span class=\"status constructor\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">function Object() { [native code] }</svg>function Object() { [native code] } · next</span>",
+      "<span class=\"status constructor\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">function Object() { [native code] }</svg>function Object() { [native code] }</span>",
+      "<span class=\"status constructor\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">function Object() { [native code] }</svg>function Object() { [native code] }</span>",
+      "<span class=\"status constructor\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">function Object() { [native code] }</svg>function Object() { [native code] }<b></span>"
+    ],
+    [
+      "<span class=\"status __proto__\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">[object Object]</svg>[object Object] · next</span>",
+      "<span class=\"status __proto__\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">[object Object]</svg>[object Object]</span>",
+      "<span class=\"status __proto__\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">[object Object]</svg>[object Object]</span>",
+      "<span class=\"status __proto__\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\">[object Object]</svg>[object Object]<b></span>"
+    ],
+    [
+      "<span class=\"status a<b\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>a<b · next</span>",
+      "<span class=\"status a<b\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>a<b</span>",
+      "<span class=\"status a<b\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>a<b</span>",
+      "<span class=\"status a<b\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>a<b<b></span>"
+    ],
+    [
+      "<span class=\"status null\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>null · next</span>",
+      "<span class=\"status null\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>null</span>",
+      "<span class=\"status null\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>null</span>",
+      "<span class=\"status null\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>null<b></span>"
+    ],
+    [
+      "<span class=\"status undefined\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>undefined · next</span>",
+      "<span class=\"status undefined\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>undefined</span>",
+      "<span class=\"status undefined\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>undefined</span>",
+      "<span class=\"status undefined\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>undefined<b></span>"
+    ],
+    [
+      "<span class=\"status 3\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>3 · next</span>",
+      "<span class=\"status 3\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>3</span>",
+      "<span class=\"status 3\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>3</span>",
+      "<span class=\"status 3\"><svg width=\"10\" height=\"10\" viewBox=\"0 0 10 10\" aria-hidden=\"true\"><rect x=\".5\" y=\".5\" width=\"9\" height=\"9\" fill=\"none\" stroke=\"var(--ink-2)\" stroke-dasharray=\"2 2\"/></svg>3<b></span>"
+    ]
+  ]
+}

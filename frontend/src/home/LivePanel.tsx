@@ -1,14 +1,7 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
-import api from "../legacy/api.js";
-import {
-  fmtDuration,
-  fmtMass,
-  fmtMm,
-  modeLabel,
-  modelName,
-  startingLabel,
-} from "../legacy/format.js";
-import { LIVE_STATUSES } from "../legacy/status.js";
+import api from "../lib/api";
+import { fmtDuration, fmtMass, fmtMm, modeLabel, modelName, startingLabel } from "../lib/format";
+import { LIVE_STATUSES } from "../lib/status";
 import { PlateMount } from "../plate/PlateMount";
 import { useTick } from "./hooks";
 import { QueueSlot } from "./Queue";

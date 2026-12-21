@@ -2,7 +2,7 @@
 // The model is incremental: appending messages returns a new model that shares every turn that did not change, and the
 // UI keys turns by `key`, so a message the reader opened stays open as more arrive.
 
-import { LIVE_STATUSES } from "../legacy/status.js";
+import { LIVE_STATUSES } from "../lib/status";
 import type { Flight, Message, RunMeta, ToolCall } from "./types";
 
 /** Longest text a block of output shows before it is cut. */

@@ -1,4 +1,4 @@
-import type { DeleteRunsResult, RestoreRunsResult } from "../legacy/api.js";
+import type { DeleteRunsResult, RestoreRunsResult } from "./api";
 
 const plural = (n: number, one: string, many = `${one}s`): string => `${n} ${n === 1 ? one : many}`;
 

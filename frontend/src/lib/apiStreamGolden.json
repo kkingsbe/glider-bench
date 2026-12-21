@@ -1,0 +1,178 @@
+{
+  "sinceUrls": [
+    "/api/run/run%20x%2F1/stream?since=0",
+    "/api/run/run%20x%2F1/stream?since=7",
+    "/api/run/run%20x%2F1/stream?since=0",
+    "/api/run/run%20x%2F1/stream?since=0",
+    "/api/run/run%20x%2F1/stream?since=0",
+    "/api/run/run%20x%2F1/stream?since=0",
+    "/api/run/run%20x%2F1/stream?since=2.5"
+  ],
+  "log": [
+    [
+      "meta",
+      {
+        "status": "running"
+      }
+    ],
+    [
+      "design",
+      {
+        "v": 1
+      }
+    ],
+    [
+      "flights",
+      {
+        "start": 0,
+        "flights": []
+      }
+    ],
+    [
+      "messages",
+      {
+        "reset": false,
+        "start": 5,
+        "messages": [
+          {
+            "i": 1
+          },
+          {
+            "i": 2
+          },
+          {
+            "i": 3
+          }
+        ]
+      }
+    ],
+    [
+      "messages",
+      {
+        "start": 8,
+        "messages": [
+          {
+            "i": 4
+          }
+        ]
+      }
+    ],
+    ["error", "error"],
+    [
+      "messages",
+      {
+        "reset": true,
+        "start": 0,
+        "messages": [
+          {
+            "i": 1
+          },
+          {
+            "i": 2
+          }
+        ]
+      }
+    ],
+    [
+      "meta",
+      {
+        "status": "completed"
+      }
+    ],
+    ["error", "error"],
+    [
+      "messages",
+      {
+        "start": 2,
+        "messages": []
+      }
+    ],
+    [
+      "messages",
+      {
+        "reset": true,
+        "start": 9,
+        "messages": []
+      }
+    ],
+    ["error", "error"],
+    ["error", "error"],
+    ["error", "error"]
+  ],
+  "afterError": [
+    {
+      "url": "/api/run/r1/stream?since=5",
+      "closed": true
+    }
+  ],
+  "before1500": [
+    {
+      "url": "/api/run/r1/stream?since=5",
+      "closed": true
+    }
+  ],
+  "at1500": [
+    {
+      "url": "/api/run/r1/stream?since=5",
+      "closed": true
+    },
+    {
+      "url": "/api/run/r1/stream?since=9",
+      "closed": false
+    }
+  ],
+  "urls": [
+    "/api/run/r1/stream?since=5",
+    "/api/run/r1/stream?since=9",
+    "/api/run/r1/stream?since=2",
+    "/api/run/r1/stream?since=0"
+  ],
+  "afterClose": [
+    {
+      "url": "/api/run/r1/stream?since=5",
+      "closed": true
+    },
+    {
+      "url": "/api/run/r1/stream?since=9",
+      "closed": true
+    },
+    {
+      "url": "/api/run/r1/stream?since=2",
+      "closed": true
+    },
+    {
+      "url": "/api/run/r1/stream?since=0",
+      "closed": true
+    }
+  ],
+  "afterCloseErr": [
+    {
+      "url": "/api/run/r1/stream?since=5",
+      "closed": true
+    },
+    {
+      "url": "/api/run/r1/stream?since=9",
+      "closed": true
+    },
+    {
+      "url": "/api/run/r1/stream?since=2",
+      "closed": true
+    },
+    {
+      "url": "/api/run/r1/stream?since=0",
+      "closed": true
+    }
+  ],
+  "pendingClosed": [
+    {
+      "url": "/api/run/r2/stream?since=0",
+      "closed": true
+    }
+  ],
+  "throwUrls": ["/api/run/r3/stream?since=1", "/api/run/r3/stream?since=3"],
+  "logged": [
+    ["stream meta handler", "meta boom"],
+    ["stream messages handler", "msg boom"]
+  ],
+  "listenerNames": ["meta", "design", "flights", "messages"]
+}

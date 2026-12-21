@@ -2,7 +2,7 @@
 // (trails, the loaded flight), and the events the page listens to. It holds no three.js objects. The scene components read it and subscribe to
 // its topics; per-frame work (the clock, the pose) reaches three objects through plain callbacks, never through React state.
 
-import type { Api } from "../legacy/api.js";
+import type { Api } from "../lib/api";
 import type { Replay, ReplayFrame, PlateView } from "../run/types";
 import { advanceClock, clampFrame } from "./playback";
 import { meshSignature } from "./frames";

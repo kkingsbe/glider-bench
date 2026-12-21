@@ -11,7 +11,7 @@
  * variables, so a theme change needs no redraw.
  */
 import * as Plot from "@observablehq/plot";
-import { fmtMetres } from "../legacy/format.js";
+import { fmtMetres } from "../lib/format";
 import type { FlightPath, PathsData, Run, SeedLanding } from "./types";
 
 /* ---------------- constants ---------------- */

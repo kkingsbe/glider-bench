@@ -1,4 +1,4 @@
-import type { Api } from "../legacy/api.js";
+import type { Api } from "../lib/api";
 
 export interface ToastOptions {
   action?: { label: string; run: () => void } | null;

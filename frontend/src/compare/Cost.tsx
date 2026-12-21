@@ -1,7 +1,7 @@
 import * as Plot from "@observablehq/plot";
 import { useCallback, useRef } from "react";
 import { useNavigate } from "react-router";
-import { fmtMetres } from "../legacy/format.js";
+import { fmtMetres } from "../lib/format";
 import { useDim } from "./highlight";
 import { modelLabel } from "./labels";
 import { lackReason, measureDef, runsLacking } from "./measures";

@@ -1,5 +1,5 @@
-import { fmtDuration, fmtMetres, fmtUsd } from "../legacy/format.js";
-import { fmtCount } from "../legacy/format.js";
+import { fmtDuration, fmtMetres, fmtUsd } from "../lib/format";
+import { fmtCount } from "../lib/format";
 import type { Highlight } from "./highlight";
 import { modelLabel } from "./labels";
 import { pct } from "./format";

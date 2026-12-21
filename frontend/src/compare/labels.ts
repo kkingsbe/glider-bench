@@ -1,4 +1,4 @@
-import { modelConfigSummary, modelName } from "../legacy/format.js";
+import { modelConfigSummary, modelName } from "../lib/format";
 import { metres } from "./format";
 import type { CompareResponse, CompareRun, ModelGroup } from "./types";
 

@@ -8,7 +8,7 @@ import {
   modelConfigSummary,
   modelName,
   startingLabel,
-} from "../legacy/format.js";
+} from "../lib/format";
 import type { Flight, Reference, RunMeta, Scorecard } from "./types";
 
 /** The strip's line while the run is in flight. */

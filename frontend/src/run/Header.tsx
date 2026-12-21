@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
-import { fmtDuration } from "../legacy/format.js";
-import { LIVE_STATUSES, statusHTML } from "../legacy/status.js";
+import { fmtDuration } from "../lib/format";
+import { LIVE_STATUSES, statusHTML } from "../lib/status";
 import { useShell } from "../shell/ShellContext";
 import { cx, sr } from "./classes";
 import { CopyButton } from "./common";

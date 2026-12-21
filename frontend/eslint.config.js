@@ -5,14 +5,8 @@ import globals from "globals";
 import tseslint from "typescript-eslint";
 
 export default tseslint.config(
-  // Legacy JS/CSS is carried over unchanged until each page is ported.
   {
-    ignores: [
-      "node_modules",
-      "dist",
-      "src/legacy/**/*.js",
-      "../src/gliderbench/mission_control/static",
-    ],
+    ignores: ["node_modules", "dist", "../src/gliderbench/mission_control/static"],
   },
   js.configs.recommended,
   tseslint.configs.recommended,

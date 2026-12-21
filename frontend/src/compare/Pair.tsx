@@ -1,4 +1,4 @@
-import { fmtMetres } from "../legacy/format.js";
+import { fmtMetres } from "../lib/format";
 import type { RunEntry } from "./runs";
 import { runHref } from "./runs";
 import { signed } from "./format";
