@@ -1,6 +1,6 @@
 import { useRef } from "react";
 import { useBox } from "../lib/useBox";
-import { fmtMetres, fmtPercent } from "../legacy/format.js";
+import { fmtMetres, fmtPercent } from "../lib/format";
 import { BreakMark } from "./charts/marks";
 import { LandingRule } from "./charts/LandingRule";
 import { cx } from "./classes";

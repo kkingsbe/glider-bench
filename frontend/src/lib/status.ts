@@ -1,7 +1,7 @@
 // Status marks for runs: every status has a shape as well as a colour, plus its word.
 // Shared by the runs home and the run detail page.
 
-export const STATUS_LABEL = {
+export const STATUS_LABEL: Record<string, string> = {
   queued: "Queued",
   starting: "Starting",
   running: "Running",
@@ -11,7 +11,7 @@ export const STATUS_LABEL = {
   interrupted: "Interrupted",
 };
 
-const MARKS = {
+const MARKS: Record<string, string> = {
   // dashed hollow square: waiting
   queued: `<rect x=".5" y=".5" width="9" height="9" fill="none" stroke="var(--ink-2)" stroke-dasharray="2 2"/>`,
   // amber ring: spawned, not yet heartbeating
@@ -29,16 +29,17 @@ const MARKS = {
   interrupted: `<rect x=".5" y=".5" width="9" height="9" fill="none" stroke="var(--ink-2)"/><rect x="1" y="5" width="8" height="4" fill="var(--ink-2)"/>`,
 };
 
-export function statusMark(status) {
+/** The 10 px status glyph as an SVG string (static markup, safe to inject). */
+export function statusMark(status: string): string {
   const inner = MARKS[status] || MARKS.queued;
   return `<svg width="10" height="10" viewBox="0 0 10 10" aria-hidden="true">${inner}</svg>`;
 }
 
 /** Inline status: mark + word. `extra` is appended to the word (e.g. " · next"). */
-export function statusHTML(status, extra = "") {
+export function statusHTML(status: string, extra = ""): string {
   const label = STATUS_LABEL[status] || status;
   return `<span class="status ${status}">${statusMark(status)}${label}${extra}</span>`;
 }
 
-export const LIVE_STATUSES = new Set(["starting", "running"]);
-export const TERMINAL_STATUSES = new Set(["completed", "failed", "stopped"]);
+export const LIVE_STATUSES: Set<string> = new Set(["starting", "running"]);
+export const TERMINAL_STATUSES: Set<string> = new Set(["completed", "failed", "stopped"]);

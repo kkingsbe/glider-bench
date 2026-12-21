@@ -1,6 +1,6 @@
 import { dialogs } from "../dialogs/store";
 import type { SourceMeta } from "../dialogs/types";
-import api from "../legacy/api.js";
+import api from "../lib/api";
 import { hashToPath } from "../lib/routes";
 import { deleteToast, restoreToastMessage } from "../lib/runMessages";
 import { theme } from "../lib/theme";
@@ -11,7 +11,7 @@ export interface ShellDeps {
   /** Router navigation to a path such as "/run/x". */
   navigate: (path: string) => void;
   isHome: () => boolean;
-  /** Re-mounts the current legacy page. */
+  /** Re-mounts the current page. */
   remount: () => void;
   refreshEndpointStatus: () => void;
 }
@@ -43,7 +43,7 @@ async function deleteRuns(ids: string[]): Promise<string[]> {
   return result.deleted.map((d) => d.run_id);
 }
 
-/** Builds the legacy `ctx` and the dialog openers; created once per shell. */
+/** Builds the shell `ctx` and the dialog openers; created once per shell. */
 export function createShell(deps: ShellDeps) {
   /** `from`: a run's meta, to queue it again with the same settings. */
   function openNewRun({ from = null }: { from?: unknown } = {}) {

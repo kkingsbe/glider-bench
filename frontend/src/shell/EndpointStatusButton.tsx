@@ -1,5 +1,5 @@
 import { useQuery } from "@tanstack/react-query";
-import api from "../legacy/api.js";
+import api from "../lib/api";
 import {
   ENDPOINT_STATUS_KEY,
   endpointStatusView,

@@ -1,5 +1,5 @@
 import * as Plot from "@observablehq/plot";
-import { fmtMetres } from "../legacy/format.js";
+import { fmtMetres } from "../lib/format";
 import type { Group } from "./types";
 
 /** Plot inherits type and colour from CSS; marks use CSS variables, so a theme change needs no redraw. */

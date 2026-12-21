@@ -1,4 +1,4 @@
-import { fmtCount, fmtDuration, fmtUsd } from "../legacy/format.js";
+import { fmtCount, fmtDuration, fmtUsd } from "../lib/format";
 import type { CompareRun, Group, MeasureKey, ModelGroup } from "./types";
 
 export interface MeasureDef {

@@ -1,5 +1,5 @@
 /** Model-settings logic with no DOM: the form <-> config mapping, canonical comparison, presets and the notes. */
-import { fmtTokens, modelConfigLines, modelConfigSummary } from "../legacy/format.js";
+import { fmtTokens, modelConfigLines, modelConfigSummary } from "../lib/format";
 import type { ModelConfig, ModelSettingsCatalog } from "./types";
 
 export const SPEC_LABELS: Record<string, string> = {

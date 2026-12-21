@@ -7,8 +7,8 @@ import {
   fmtUpdated,
   modeLabel,
   modelName,
-} from "../legacy/format.js";
-import { LIVE_STATUSES, STATUS_LABEL, statusMark } from "../legacy/status.js";
+} from "../lib/format";
+import { LIVE_STATUSES, STATUS_LABEL, statusMark } from "../lib/status";
 import { COL, COLUMNS } from "./columns";
 import { elapsedFor } from "./elapsed";
 import { useTick } from "./hooks";

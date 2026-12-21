@@ -1,4 +1,4 @@
-import { toolPreview } from "../legacy/format.js";
+import { toolPreview } from "../lib/format";
 import type { LiveMeta } from "./types";
 
 export function activityText(

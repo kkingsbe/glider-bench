@@ -1,8 +1,8 @@
 // Model settings sheet: how one model is loaded and sampled for a run. The same settings as the
 // Run settings panel of Unsloth Studio, plus the presets saved here and the ones saved there.
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from "react";
-import api from "../legacy/api.js";
-import { modelConfigLines } from "../legacy/format.js";
+import api from "../lib/api";
+import { modelConfigLines } from "../lib/format";
 import {
   buildSources,
   catalogNote,

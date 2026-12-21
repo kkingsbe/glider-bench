@@ -1,5 +1,5 @@
 import { useMemo, useRef } from "react";
-import { fmtMetres, modelName } from "../legacy/format.js";
+import { fmtMetres, modelName } from "../lib/format";
 import { useBox } from "../lib/useBox";
 import { PlotSvg } from "../lib/PlotSvg";
 import { QueueSlot } from "./Queue";

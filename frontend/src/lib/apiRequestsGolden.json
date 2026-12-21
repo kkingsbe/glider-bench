@@ -1,0 +1,500 @@
+{
+  "runs": {
+    "value": {
+      "result": "runs"
+    },
+    "calls": [
+      {
+        "url": "/api/runs",
+        "method": "GET",
+        "headers": {},
+        "keys": ["method", "headers"]
+      }
+    ]
+  },
+  "state": {
+    "value": {
+      "result": "state"
+    },
+    "calls": [
+      {
+        "url": "/api/run/run%201/state",
+        "method": "GET",
+        "headers": {},
+        "keys": ["method", "headers"]
+      }
+    ]
+  },
+  "state-weird": {
+    "value": {
+      "result": "state-weird"
+    },
+    "calls": [
+      {
+        "url": "/api/run/a%20b%2Fc%3Fd%26e%3D%C3%BC%23%25/state",
+        "method": "GET",
+        "headers": {},
+        "keys": ["method", "headers"]
+      }
+    ]
+  },
+  "paths": {
+    "value": {
+      "result": "paths"
+    },
+    "calls": [
+      {
+        "url": "/api/run/r%2F2/paths",
+        "method": "GET",
+        "headers": {},
+        "keys": ["method", "headers"]
+      }
+    ]
+  },
+  "flight": {
+    "value": {
+      "result": "flight"
+    },
+    "calls": [
+      {
+        "url": "/api/run/r/flight/3",
+        "method": "GET",
+        "headers": {},
+        "keys": ["method", "headers"]
+      }
+    ]
+  },
+  "flight-zero": {
+    "value": {
+      "result": "flight-zero"
+    },
+    "calls": [
+      {
+        "url": "/api/run/r/flight/0",
+        "method": "GET",
+        "headers": {},
+        "keys": ["method", "headers"]
+      }
+    ]
+  },
+  "createRuns": {
+    "value": {
+      "result": "createRuns"
+    },
+    "calls": [
+      {
+        "url": "/api/runs",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"model\":\"m\",\"n\":2,\"nested\":{\"a\":[1,null]}}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "stopRun": {
+    "value": {
+      "result": "stopRun"
+    },
+    "calls": [
+      {
+        "url": "/api/run/a%20b%2Fc%3Fd%26e%3D%C3%BC%23%25/stop",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "deleteRuns": {
+    "value": {
+      "result": "deleteRuns"
+    },
+    "calls": [
+      {
+        "url": "/api/runs/delete",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"run_ids\":[\"a\",\"b\"]}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "deleteRuns-empty": {
+    "value": {
+      "result": "deleteRuns-empty"
+    },
+    "calls": [
+      {
+        "url": "/api/runs/delete",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"run_ids\":[]}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "restoreRuns": {
+    "value": {
+      "result": "restoreRuns"
+    },
+    "calls": [
+      {
+        "url": "/api/runs/restore",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"trash_ids\":[\"t1\"]}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "endpoints": {
+    "value": {
+      "result": "endpoints"
+    },
+    "calls": [
+      {
+        "url": "/api/endpoints",
+        "method": "GET",
+        "headers": {},
+        "keys": ["method", "headers"]
+      }
+    ]
+  },
+  "saveEndpoint": {
+    "value": {
+      "result": "saveEndpoint"
+    },
+    "calls": [
+      {
+        "url": "/api/endpoints",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"name\":\"x\",\"base_url\":\"http://h\",\"api_key\":null}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "deleteEndpoint": {
+    "value": {
+      "result": "deleteEndpoint"
+    },
+    "calls": [
+      {
+        "url": "/api/endpoints/a%20b%2Fc%3Fd%26e%3D%C3%BC%23%25",
+        "method": "DELETE",
+        "headers": {},
+        "keys": ["method", "headers"]
+      }
+    ]
+  },
+  "saveCostSettings": {
+    "value": {
+      "result": "saveCostSettings"
+    },
+    "calls": [
+      {
+        "url": "/api/cost-settings",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"usd_per_kwh\":0.15}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "saveCostSettings-null": {
+    "value": {
+      "result": "saveCostSettings-null"
+    },
+    "calls": [
+      {
+        "url": "/api/cost-settings",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"usd_per_kwh\":null}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "priceSuggestions": {
+    "value": {
+      "result": "priceSuggestions"
+    },
+    "calls": [
+      {
+        "url": "/api/endpoints/price-suggestions",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"base_url\":\"http://h\",\"models\":[\"a\",\"b\"]}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "models-name": {
+    "value": {
+      "result": "models-name"
+    },
+    "calls": [
+      {
+        "url": "/api/endpoints/models",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"endpoint\":\"my endpoint\"}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "models-name-empty": {
+    "value": {
+      "result": "models-name-empty"
+    },
+    "calls": [
+      {
+        "url": "/api/endpoints/models",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"endpoint\":\"\"}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "models-body": {
+    "value": {
+      "result": "models-body"
+    },
+    "calls": [
+      {
+        "url": "/api/endpoints/models",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"base_url\":\"http://h\",\"api_key\":\"k\"}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "modelSettings": {
+    "value": {
+      "result": "modelSettings"
+    },
+    "calls": [
+      {
+        "url": "/api/endpoints/model-settings",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"endpoint\":\"ep\",\"model\":\"org/model\"}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "modelSettings-nulls": {
+    "value": {
+      "result": "modelSettings-nulls"
+    },
+    "calls": [
+      {
+        "url": "/api/endpoints/model-settings",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"endpoint\":null,\"model\":null}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "modelSettings-empty-model": {
+    "value": {
+      "result": "modelSettings-empty-model"
+    },
+    "calls": [
+      {
+        "url": "/api/endpoints/model-settings",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"endpoint\":\"ep\",\"model\":null}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "validateModelConfig": {
+    "value": {
+      "result": "validateModelConfig"
+    },
+    "calls": [
+      {
+        "url": "/api/model-config/validate",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"config\":{\"context_length\":1024}}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "savePreset": {
+    "value": {
+      "result": "savePreset"
+    },
+    "calls": [
+      {
+        "url": "/api/model-presets",
+        "method": "POST",
+        "headers": {
+          "Content-Type": "application/json"
+        },
+        "body": "{\"name\":\"p 1\",\"config\":{\"seed\":3}}",
+        "keys": ["method", "headers", "body"]
+      }
+    ]
+  },
+  "deletePreset": {
+    "value": {
+      "result": "deletePreset"
+    },
+    "calls": [
+      {
+        "url": "/api/model-presets/a%20b%2Fc%3Fd%26e%3D%C3%BC%23%25",
+        "method": "DELETE",
+        "headers": {},
+        "keys": ["method", "headers"]
+      }
+    ]
+  },
+  "failures": {
+    "network": {
+      "threw": true,
+      "isApiError": true,
+      "isError": true,
+      "name": "ApiError",
+      "status": 0,
+      "message": "Can't reach Mission Control. Is `gliderbench ui` still running?",
+      "ownKeys": ["name", "status"]
+    },
+    "json-error": {
+      "threw": true,
+      "isApiError": true,
+      "isError": true,
+      "name": "ApiError",
+      "status": 400,
+      "message": "bad key: temperature",
+      "ownKeys": ["name", "status"]
+    },
+    "json-error-empty": {
+      "threw": true,
+      "isApiError": true,
+      "isError": true,
+      "name": "ApiError",
+      "status": 400,
+      "message": "400 Bad Request",
+      "ownKeys": ["name", "status"]
+    },
+    "json-no-error-key": {
+      "threw": true,
+      "isApiError": true,
+      "isError": true,
+      "name": "ApiError",
+      "status": 502,
+      "message": "502 Bad Gateway",
+      "ownKeys": ["name", "status"]
+    },
+    "json-null": {
+      "threw": true,
+      "isApiError": true,
+      "isError": true,
+      "name": "ApiError",
+      "status": 500,
+      "message": "500 Internal Server Error",
+      "ownKeys": ["name", "status"]
+    },
+    "json-zero": {
+      "threw": true,
+      "isApiError": true,
+      "isError": true,
+      "name": "ApiError",
+      "status": 500,
+      "message": "500 ",
+      "ownKeys": ["name", "status"]
+    },
+    "json-string": {
+      "threw": true,
+      "isApiError": true,
+      "isError": true,
+      "name": "ApiError",
+      "status": 418,
+      "message": "418 Teapot",
+      "ownKeys": ["name", "status"]
+    },
+    "json-number-error": {
+      "threw": true,
+      "isApiError": true,
+      "isError": true,
+      "name": "ApiError",
+      "status": 400,
+      "message": 42,
+      "ownKeys": ["name", "status"]
+    },
+    "non-json": {
+      "threw": true,
+      "isApiError": true,
+      "isError": true,
+      "name": "ApiError",
+      "status": 500,
+      "message": "500 Server Error",
+      "ownKeys": ["name", "status"]
+    },
+    "non-json-no-text": {
+      "threw": true,
+      "isApiError": true,
+      "isError": true,
+      "name": "ApiError",
+      "status": 503,
+      "message": "503 ",
+      "ownKeys": ["name", "status"]
+    },
+    "empty-204": {},
+    "empty-ok-nonjson": {
+      "resolved": null
+    },
+    "ok-null": {
+      "resolved": null
+    },
+    "ok-false": {
+      "resolved": false
+    },
+    "ok-list": {
+      "resolved": [1, 2]
+    },
+    "post-error": {
+      "status": 409,
+      "message": "already queued"
+    }
+  }
+}

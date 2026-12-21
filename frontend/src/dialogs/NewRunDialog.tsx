@@ -8,8 +8,8 @@ import {
   type ChangeEvent,
   type FormEvent,
 } from "react";
-import api from "../legacy/api.js";
-import { modelConfigLines, modelConfigSummary } from "../legacy/format.js";
+import api from "../lib/api";
+import { modelConfigLines, modelConfigSummary } from "../lib/format";
 import { EndpointsDialog } from "./EndpointsDialog";
 import { ModelSettingsDialog } from "./ModelSettingsDialog";
 import {

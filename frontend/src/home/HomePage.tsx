@@ -1,6 +1,6 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
-import api from "../legacy/api.js";
+import api from "../lib/api";
 import { HOME_TITLE } from "../lib/routes";
 import { useShell } from "../shell/ShellContext";
 import { RUNS_KEY, useRuns } from "./api";

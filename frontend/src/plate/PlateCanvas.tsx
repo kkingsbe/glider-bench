@@ -4,7 +4,7 @@
 import { Canvas, type RootState } from "@react-three/fiber";
 import { Component, useEffect, useRef, useState, type ReactNode } from "react";
 import type { EventManager } from "@react-three/fiber";
-import type { Api } from "../legacy/api.js";
+import type { Api } from "../lib/api";
 import { PlateController } from "./controller";
 import { PlateEnvContext, useTopic } from "./env";
 import { PlateKit } from "./kit";

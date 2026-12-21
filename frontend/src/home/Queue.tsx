@@ -1,5 +1,5 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
-import { modeLabel, modelName, startingLabel } from "../legacy/format.js";
+import { modeLabel, modelName, startingLabel } from "../lib/format";
 import type { Run } from "./types";
 import s from "./Panels.module.css";
 

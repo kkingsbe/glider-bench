@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo } from "react";
-import type { Api } from "../legacy/api.js";
+import type { Api } from "../lib/api";
 import { PlateMount } from "../plate/PlateMount";
 import type { Plate, PlateUpdate } from "../plate/types";
 import type { PlateStore } from "./plateStore";
