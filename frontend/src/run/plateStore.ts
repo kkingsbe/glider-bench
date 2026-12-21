@@ -1,9 +1,9 @@
-// The bridge between the imperative 3D view (legacy/plate3d.js, rewritten in stage 6) and the React components that show and drive it.
+// The bridge between the 3D view (plate/) and the React components that show and drive it.
 // The plate pushes events; this keeps the latest snapshot for `useSyncExternalStore`. The replay frame has its own subscription,
 // because it changes every animation frame while a flight plays and only the HUD, the play bar and the telemetry cursor read it.
 
 import { useSyncExternalStore } from "react";
-import type { Plate, PlateState } from "../legacy/plate3d.js";
+import type { Plate, PlateState } from "../plate/types";
 import type { PlateView } from "./types";
 
 /** What the controls show before the 3D view has loaded (or when it never does). */

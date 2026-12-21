@@ -1,6 +1,5 @@
 import { useRef, type KeyboardEvent, type ReactNode } from "react";
 import type { Api } from "../legacy/api.js";
-import type { CameraName } from "../legacy/plate3d.js";
 import { useBox } from "../lib/useBox";
 import { cx } from "./classes";
 import { Tablist, type TabItem } from "./common";
@@ -13,7 +12,7 @@ import { PlayBar } from "./PlayBar";
 import { usePlateError, usePlateSnap, type PlateStore } from "./plateStore";
 import type { PlateFeed } from "./useRunData";
 import type { Design, Flight, PlateView, Reference } from "./types";
-import type { Plate } from "../legacy/plate3d.js";
+import type { CameraName, Plate } from "../plate/types";
 import s from "./Viewport.module.css";
 
 const VIEWS: TabItem<PlateView>[] = [

@@ -1,0 +1,72 @@
+/* The 3D view's own markup. Global on purpose: the labels, the note and the canvas are plain class names (`pl-*`) the run page and the
+   home panel style around (runGlobal.css lifts the axis labels to --ink-2 on the run page). */
+:where(.plate3d) {
+  position: relative;
+  overflow: hidden;
+  background: var(--plate);
+}
+.plate3d .pl-canvas {
+  display: block;
+  touch-action: none;
+}
+.plate3d .pl-canvas.grab {
+  cursor: grab;
+}
+.plate3d .pl-canvas.grabbing {
+  cursor: grabbing;
+}
+.plate3d .pl-canvas:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: -2px;
+}
+.plate3d .pl-labels {
+  position: absolute;
+  inset: 0;
+  overflow: hidden;
+  pointer-events: none;
+}
+.plate3d .pl-label {
+  position: absolute;
+  left: 0;
+  top: 0;
+  white-space: nowrap;
+  will-change: transform;
+  font: 400 12px/14px var(--font-mono);
+  color: var(--ink-2);
+}
+.plate3d .pl-label.ink {
+  color: var(--ink);
+}
+.plate3d .pl-label.brk {
+  color: var(--break-text);
+}
+.plate3d .pl-label.dim {
+  color: var(--ink-3);
+}
+.plate3d .pl-label.idx {
+  color: var(--ink-2);
+  font-size: 10.5px;
+  line-height: 12px;
+}
+.plate3d .pl-label.big {
+  font: 500 13px/16px var(--font-mono);
+}
+.plate3d .pl-note {
+  position: absolute;
+  inset: 0;
+  display: none;
+  place-items: center;
+  text-align: center;
+  padding: var(--s4);
+  color: var(--ink-2);
+  font: 400 var(--fs-s) / var(--lh) var(--font-ui);
+  pointer-events: none;
+}
+.plate3d .pl-note.on {
+  display: grid;
+}
+/* clear of the projected reference label */
+.plate3d .pl-note.pl-corner {
+  place-items: start;
+  text-align: left;
+}

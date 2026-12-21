@@ -1,10 +1,27 @@
 # Mission Control frontend
 
-React 19 + TypeScript (strict) + Vite, with charts in Observable Plot. Every page is React: the
+React 19 + TypeScript (strict) + Vite, with charts in Observable Plot and the 3D view in react-three-fiber. Every page is React: the
 shell (`src/shell/`), the runs home (`src/home/`), a run (`src/run/`), Compare (`src/compare/`) and
-the dialogs (`src/dialogs/`). `src/legacy/` keeps the shared API, formatting and status helpers, the
-global CSS (tokens and shell) and the three.js 3D view (`plate3d.js`), which the run page mounts through a thin wrapper until it is
-rewritten in react-three-fiber.
+the dialogs (`src/dialogs/`). `src/legacy/` keeps the shared API, formatting and status helpers and the global CSS (tokens and shell).
+
+## The 3D view (`src/plate/`)
+
+One implementation serves the run page (`mode="detail"`: model inspector, replay, long exposure) and the home live panel
+(`mode="home"`: the fixed side-on frame of every test-flight trail). `PlateMount` lazy-loads `PlateCanvas`, so three.js,
+react-three-fiber and everything under `plate/` are a separate chunk that neither page loads until it shows a plate.
+
+- **Controller** (`controller.ts`): a plain class that owns the state (view, camera, playback, flights, trails, orbits), fetches flights
+  and notifies. Components read it through version topics (`useTopic`); `run/plateStore.ts` bridges it into React for the page.
+- **Scene** (`Scene.tsx`, `Ground`, `Trails`, `Strobes`, `Glider`, `Replay`): React components that mount three.js objects built by
+  `build.ts` and the `PlateKit` (`kit.ts`: role-coloured, tracked materials and the palette read from CSS variables).
+- **Per-frame work stays out of React**: the playback clock, camera easing (`rig.ts`), glider pose, ribbon progress and label projection
+  (`labelSet.ts`) run in one `useFrame` driver and write three objects and DOM directly. The canvas uses `frameloop="demand"` and the
+  driver asks for another frame only while something moves, so an idle page draws nothing.
+- **Pure maths** is in plain modules with tests (`plateMath.test.ts`): `frames` (body FRD, Earth Z-up, three Y-up; the replay quaternion is
+  applied as `set(qx, qz, -qy, qw)`), `cameras`, `orbit`, `playback`, `labels`, `trailData`, `palette`, `visibility`.
+- **Disposal**: mounted objects are removed and disposed by their components (`useMounted`); the kit disposes the rest; the canvas frees
+  the renderer and its WebGL context on unmount.
+- `three` is pinned at 0.160.0 (an upgrade would change rendering); the fat lines come from `three/addons/lines`.
 
 Requires Node 22+ (`.nvmrc` pins 24).
 

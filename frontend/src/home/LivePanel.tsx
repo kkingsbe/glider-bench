@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import api from "../legacy/api.js";
 import {
   fmtDuration,
@@ -9,7 +9,7 @@ import {
   startingLabel,
 } from "../legacy/format.js";
 import { LIVE_STATUSES } from "../legacy/status.js";
-import type { Plate } from "../legacy/plate3d.js";
+import { PlateMount } from "../plate/PlateMount";
 import { useTick } from "./hooks";
 import { QueueSlot } from "./Queue";
 import { activityText } from "./activity";
@@ -92,18 +92,11 @@ export function LivePanel({ id, run, queued, onRemove, onStop, refresh, toast, h
   const [stopping, setStopping] = useState(false);
   const [is3d, setIs3d] = useState(false);
   const [offline, setOffline] = useState(false);
-  const hostRef = useRef<HTMLDivElement>(null);
   const actsRef = useRef<HTMLSpanElement>(null);
   const stopBtn = useRef<HTMLButtonElement>(null);
   const keepBtn = useRef<HTMLButtonElement>(null);
   const openLink = useRef<HTMLAnchorElement>(null);
-  const plate = useRef<Plate | null>(null);
-  const latest = useRef({ paths, design });
   const want = useRef<PendingFocus>(null);
-
-  useEffect(() => {
-    latest.current = { paths, design };
-  });
 
   // the stream: meta, design and flights (which refetch the paths)
   const refreshPaths = useCallback(async () => {
@@ -121,48 +114,13 @@ export function LivePanel({ id, run, queued, onRemove, onStop, refresh, toast, h
     });
   }, [id, refreshPaths]);
 
-  // the 3D plate, loaded on demand and put away with the panel
-  useEffect(() => {
-    let cancelled = false;
-    let mine: Plate | null = null;
-    (async () => {
-      try {
-        const mod = await import("../legacy/plate3d.js");
-        const host = hostRef.current;
-        if (cancelled || !host) return;
-        const p = await mod.createPlate(host, { api, runId: id, mode: "home" });
-        if (cancelled || !p) {
-          p?.dispose?.();
-          return;
-        }
-        mine = plate.current = p;
-        setIs3d(true);
-        const { paths: pp, design: dd } = latest.current;
-        p.update?.({ paths: pp ?? undefined, design: dd ?? undefined, flights: pp?.flights });
-      } catch (e) {
-        console.warn("3D plate unavailable", e);
-        if (!cancelled) setOffline(true);
-      }
-    })();
-    return () => {
-      cancelled = true;
-      plate.current = null;
-      try {
-        mine?.dispose?.();
-      } catch (e) {
-        console.error(e);
-      }
-    };
-  }, [id]);
-  useEffect(() => {
-    if (design) plate.current?.update?.({ design });
-  }, [design]);
-  useEffect(() => {
-    if (paths)
-      plate.current?.update?.({ paths, design: design ?? undefined, flights: paths.flights });
-    // the design rides along with new paths; it is not a reason to update on its own
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [paths]);
+  // the 3D plate (a lazy chunk, put away with the panel) is fed the paths and the design
+  const plateData = useMemo(() => (paths ? { paths, flights: paths.flights } : null), [paths]);
+  const onPlateFail = useCallback((e: unknown) => {
+    console.warn("3D plate unavailable", e);
+    setOffline(true);
+  }, []);
+  const onPlateShown = useCallback(() => setIs3d(true), []);
 
   // the panel that replaced a focused one starts with focus on its safe control
   useEffect(() => {
@@ -295,7 +253,17 @@ export function LivePanel({ id, run, queued, onRemove, onStop, refresh, toast, h
       </div>
       <div className={s.liveBody}>
         <div className={cx(s.plate, is3d && "is-3d")}>
-          <div className={s.plateHost} ref={hostRef} />
+          <PlateMount
+            key={id}
+            api={api}
+            runId={id}
+            mode="home"
+            className={s.plateHost}
+            design={design ?? undefined}
+            data={plateData}
+            onShown={onPlateShown}
+            onFail={onPlateFail}
+          />
           {!is3d && <PlateFallback note="No test flights yet" />}
           {offline && <p className={s.plateNote}>3D view unavailable offline</p>}
         </div>
