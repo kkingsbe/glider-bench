@@ -358,7 +358,7 @@ def test_v2_designs_under_legacy_names_keep_todays_check_and_the_1_5_m_envelope(
     assert "Construction 'foamboard' is not allowed in class 'balsa_rib'" in errors
     data = starter(None)
     data["surfaces"]["h_stab"]["structure"]["method"] = "printed_pla"
-    assert [e for e in errors_of(data, "balsa_rib") if "Cannot assemble" not in e] == [
+    assert errors_of(data, "balsa_rib") == [
         "Surface 'h_stab' uses build method 'printed_pla', which is not allowed in class 'balsa_rib'"]
     # The envelope stays 1.5 m, and a legacy class does not apply the new materials or carbon rules.
     assert mentions(errors_of(long_wing(1.6), "balsa_rib"), "span", "1.5 m", "'balsa_rib'")

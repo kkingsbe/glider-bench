@@ -197,6 +197,12 @@ def starter_for(version: int, construction: str | None = None) -> str:
     return text.replace("construction: balsa_rib", f"construction: {construction}", 1)
 
 
+def _wind_profiles(track: TrackType) -> str:
+    """The wind profiles a run on this track is offered, as the prompt and the README both list them."""
+    names = ["calm", "light_breeze", "crosswind", "gusty", *([track] if track != "standard" else [])]
+    return ", ".join(f"`{name}`" for name in names)
+
+
 def _build_readme(
     flight_budget: int,
     *,
@@ -212,7 +218,7 @@ def _build_readme(
     )
     materials_block = (
         "  - Stock materials and coverings, with density, modulus, failure stress and shear strength, are the tables under\n"
-        "    \"Materials and coverings\" in `DESIGN_SCHEMA.md`. `balsa_rib` surfaces choose a `covering` and a `balsa_grade`.\n"
+        "    \"Materials and coverings\" in `DESIGN_SCHEMA.md`. `balsa_rib` and `foam_core` surfaces choose a `covering` and a `balsa_grade`.\n"
         "  - Lead ballast: `rho = 11,340 kg/m^3`\n"
         if design_version == 2 else
         """  - `balsa`: `rho = 160 kg/m^3`, `E = 3.4 GPa`, `sigma_y = 20 MPa`
@@ -255,7 +261,17 @@ def _build_readme(
         "Use `bodies` for shells on member points and `masses` for lead ballast."
         if design_version == 2 else "Use `pods` for fuselage shells and `ballast` for lead trim masses."
     )
-    profiles_list = "`calm`, `light_breeze`, `crosswind`, `gusty`, `thermal`, `storm`"
+    profiles_list = _wind_profiles(track)
+    # A v2 run also has a class of its own, so its build methods are not called classes.
+    construction_heading = (
+        "Build methods (`construction` in `design.yaml`, or `structure.method` for one surface)"
+        if design_version == 2 else "Construction Classes (`construction` field in `design.yaml`)"
+    )
+    warnings_note = (
+        " Every problem found is listed. A warning marks something valid that is probably not intended, such as a wing "
+        "drawn from right to left (upside down) or a field the build method ignores."
+        if design_version == 2 else ""
+    )
     sensor_note = (
         "This logger adds simulated sensor noise and bias. The angle vanes are absent, so "
         "`alpha_deg` and `beta_deg` are blank (unknown). Event positions are recorded separately without sensor noise."
@@ -344,7 +360,7 @@ Run `soarsim validate design.yaml` to check your design. {schema_note}
 - **Release conditions:** The CG starts at `(0, 0, 1.8)` m. The nose aligns with the initial ground velocity at heading 0 (field `+x`) and the chosen elevation. Wind can change the initial angle of attack and sideslip.
 - **Throw speed limit:** `v_max(m) = sqrt(2 * 24.0 / (0.12 + m))` where `m` is total glider mass in kg.
 - **Materials:**
-{materials_block}- **Construction Classes (`construction` field in `design.yaml`):**
+{materials_block}- **{construction_heading}:**
 {construction_block}- {pod_note}
 
 ## CLI Reference
@@ -353,7 +369,7 @@ Run `soarsim validate design.yaml` to check your design. {schema_note}
   ```bash
   soarsim validate design.yaml
   ```
-  Checks envelope limits, structural connectivity, internal spar fit inside airfoil thickness, airfoil geometry validity, mass, center of gravity, moments of inertia, and launch speed limit. It also reports where the nose, tail and each surface sit, the CG as a percentage of the main wing's mean aerodynamic chord (MAC), the neutral point, the pitch static margin (positive is stable) and the yaw stability derivative `Cn_beta` (positive is stable), evaluated at an estimated cruise speed.
+  Checks envelope limits, structural connectivity, internal spar fit inside airfoil thickness, airfoil geometry validity, mass, center of gravity, moments of inertia, and launch speed limit. It also reports where the nose, tail and each surface sit, the CG as a percentage of the main wing's mean aerodynamic chord (MAC), the neutral point, the pitch static margin (positive is stable) and the yaw stability derivative `Cn_beta` (positive is stable), evaluated at an estimated cruise speed.{warnings_note}
 
 {budget_section}
 - **Finalize Submission:**
@@ -398,18 +414,15 @@ def generate_task_prompt(
             "a convective soaring field with light-to-moderate winds and localized thermal updrafts/downdrafts—rewarding "
             "low sink rate, gentle stability, and efficient soaring without structural failure."
         )
-        profile_hint = "`calm`, `light_breeze`, `crosswind`, `gusty`, `thermal`"
     elif track == "storm":
         env_desc = (
             "a windy, stormy field with strong headwinds (5.5-8.5 m/s), sharp vertical wind shear, and heavy turbulence—"
             "rewarding high wind penetration, strong spars, and low-drag stability without blowing backwards or snapping."
         )
-        profile_hint = "`calm`, `light_breeze`, `crosswind`, `gusty`, `storm`"
     else:
         env_desc = (
             "a range of realistic outdoor wind conditions—from calm air to crosswinds and gusty turbulence—without structural failure."
         )
-        profile_hint = "`calm`, `light_breeze`, `crosswind`, `gusty`"
 
     sensor_clause = (
         " Note: the onboard MEMS/baro/GPS/pitot logger produces noisy sensor readings and has no direct alpha/beta vanes."
@@ -421,7 +434,7 @@ def generate_task_prompt(
         flight_instr = (
             f"You have a budget of {flight_budget} virtual test flights via "
             "`soarsim fly design.yaml --wind <profile> --out <dir>` "
-            f"(available profiles: {profile_hint}). "
+            f"(available profiles: {_wind_profiles(track)}). "
             "Use a fresh output directory per flight. It contains the as-flown `design.yaml`, "
             "50 Hz `telemetry.csv` and physical events in `events.json`. "
             "Use `query_telemetry` to select columns, time windows and sampling stride. See `README.md` for frames and units."

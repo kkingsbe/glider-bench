@@ -59,18 +59,21 @@ collection regardless of declaration order. Only `path` order is geometric.
 | `frame` | Optional. Only `station` is accepted. |
 | `reference_member` | Required member ID, or spar-less surface ID, for connectivity checks and tracking the surviving airframe. It confers no special support or stiffness. |
 | `points_m` | Named finite [x, y, z] positions in the station frame. A point alone contributes no material. |
-| `stock` | Named beam cross sections using the existing boom materials, shapes and wall rules. Circular width is outside diameter. The rectangular stock here is square. |
+| `stock` | Named beam cross sections in any material of [materials.md](materials.md), with the existing boom shapes and wall rules. Circular width is outside diameter. The rectangular stock here is square. |
 | `sections` | Named chord, spar fraction, absolute incidence and inline [airfoil](../../src/soarsim/schema.py) definition. Require positive chord, 0.08 < spar fraction < 0.75 and incidence from −30° to +30°. |
-| `members` | Each references one stock and an ordered path of at least two point IDs. Consecutive points define straight beam segments. May be empty when a spar-less surface exists. |
+| `members` | Each references one stock and an ordered path of at least two point IDs. Consecutive points define straight beam segments, each at most 3 m long (a longer one needs another point). May be empty when a spar-less surface exists. |
 | `joints` | Keyed by point ID. A `bonded` joint connects all incident segments there. A `seam`, if present, names two distinct surfaces ending there. |
-| `surfaces` | Either a `spar` member or a spar-less `path` of at least two point IDs (exactly one of the two), a point-to-section `stations` map and construction details. Stations exactly cover the spar or path. Each member carries at most one surface. A `path` surface must not share a name with a member. Optional `tabs`: fixed trim tabs, see "Ballast and trim tabs". |
+| `surfaces` | Either a `spar` member or a spar-less `path` of at least two point IDs (exactly one of the two), a point-to-section `stations` map and construction details. Stations are keyed by point ID and exactly cover the spar or path, which passes each point once: one surface cannot be a closed loop. Each member carries at most one surface. A `path` surface must not share a name with a member. Optional `tabs`: fixed trim tabs, see "Ballast and trim tabs". |
 | `bodies` | Optional. An ellipsoidal shell centres on a named point along a straight portion of its member. The long axis follows the member. This retains the current pod model. |
 | `masses` | Optional. A positive, concentrated mass at a connected point. The ballast and shell in this example share a location and have separate masses. The lead must fit: see "Ballast and trim tabs". |
 | `launch` | Existing speed and elevation fields. Apply the existing mass-dependent speed limit after assembly. |
 
 A surface's `structure` also takes `covering` (default `film_light`) and `balsa_grade`
-(`balsa_light`, `balsa` or `balsa_hard`, default `balsa`). Both apply to `balsa_rib` surfaces only
-and are errors on a `foamboard`, `printed_pla` or `plate` surface (see Build methods below).
+(`balsa_light`, `balsa` or `balsa_hard`, default `balsa`). Both apply to `balsa_rib` and `foam_core`
+surfaces (a bare `foam_core` has no covering, and its grade is that of its sheeting) and are errors on a
+`foamboard`, `printed_pla` or `plate` surface (see Build methods below). The ribs, strips, `foam_layers`
+and printed shell fields have defaults, so on a method that does not read them they are ignored, with a
+warning when they were changed.
 
 ### From points to surfaces
 
@@ -81,8 +84,9 @@ At an interior station use the normalized sum of the two adjacent unit
 span directions. Reject a reversal that leaves the direction undefined.
 
 Let **x** be the aft unit vector (+x). The upper-face direction at zero
-incidence is **n** = **x** × **s**. Both main spars run left to right so
-their upper faces point up. The two posts run in opposite directions so
+incidence is **n** = **x** × **s**. Draw a wing or tailplane from left to right:
+one drawn from right to left is upside down, which is valid, so `soarsim validate`
+only warns about it. Both main spars run left to right so their upper faces point up. The two posts run in opposite directions so
 their upper faces point outboard. This ordering matters for cambered
 sections. Mission Control's model view draws arrows toward the upper face.
 

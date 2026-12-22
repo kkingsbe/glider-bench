@@ -569,8 +569,16 @@ viewable as a v1 archive. Class leaderboards start empty. Done 2026-12-21:
 - Mission Control shows current runs by default. The home and Compare pages have a
   Current / Archive switch once an archived run exists, and an archived run says so on its page.
 - An archived run is never grouped with a current one, and a sweep never reuses its result.
-- The class reference gliders are shown only against current runs. They were measured under
-  the current rules.
+- The class reference gliders are shown only against runs scored by the current rules, which
+  is every run since version 2. They were measured under those rules.
+
+`BENCHMARK_VERSION = 3` since 2026-12-22. An audit found that the design reference and the
+validator's messages kept some agents from any valid design: one run made 42 simulator calls
+and all of them failed. The reference now says which kind of ID each field takes, shows an
+example file and lists the real limits. The validator reports every problem at once, in the
+file's own terms, and warns about wings drawn upside down and ignored fields. Scoring, flight
+physics and which designs are valid did not change, but the instructions did, so version 2
+runs are in the archive.
 
 ## Parked
 

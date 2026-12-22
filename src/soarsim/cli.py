@@ -15,7 +15,9 @@ import typer
 
 from soarsim.airfoils import validate_airfoil
 from soarsim.classes import CLASS_RULES, carbon_stock_mass_kg
-from soarsim.schema import Design, body_to_frame, design_from_yaml, design_version, frame_axes_text
+from soarsim.schema import (
+    Design, body_to_frame, design_error_lines, design_from_yaml, design_version, frame_axes_text,
+)
 from soarsim.stability import layout_report, stability_report, trim_report
 from soarsim.structure import ValidationResult, validate_design
 from soarsim.viewer import generate_replay_html
@@ -111,15 +113,20 @@ def _ledger_class() -> str | None:
 def _run_static_validation(design_bytes: bytes) -> tuple[Design, ValidationResult]:
     # Every command here refuses a v1 file with no `frame` key, so a design written from scratch
     # cannot silently be read in the legacy body frame. A v2 file is always in the station frame.
-    design = design_from_yaml(design_bytes.decode("utf-8"), require_frame=True)
     ledger_path = _resolve_ledger_path()
     ledger = _read_ledger(ledger_path) if ledger_path and ledger_path.is_file() else {}
-    expected = ledger.get("design_version")
-    if expected is not None and design_version(design) != expected:
-        raise ValueError(f"This workspace requires design v{expected}")
+    design = design_from_yaml(design_bytes.decode("utf-8"), require_frame=True,
+                              expected_version=ledger.get("design_version"))
     res = validate_design(design, airfoil_validator=validate_airfoil,
                           allowed_construction=ledger.get("construction_class"))
     return design, res
+
+
+def _refuse_design(exc: Exception, headline: str = "Validation: FAIL") -> typer.Exit:
+    """Report a file that could not be read as a design, one line per problem, and return the exit to raise."""
+    lines = "".join(f"\n    - {line}" for line in design_error_lines(exc))
+    typer.echo(f"{headline}\n  Errors:{lines}", err=True)
+    return typer.Exit(code=1)
 
 
 def _layout_and_stability_lines(design: Design, res: ValidationResult) -> list[str]:
@@ -131,6 +138,7 @@ def _layout_and_stability_lines(design: Design, res: ValidationResult) -> list[s
     def x_of(x_body: float) -> float:
         return body_to_frame((x_body, 0.0, 0.0), design.frame)[0]
 
+    main_wing = " + ".join(repr(name) for name in layout.main_surfaces)
     lines = [f"  Layout   : nose at x={x_of(layout.nose_x_m):+.4f} m, tail at x={x_of(layout.tail_x_m):+.4f} m"]
     width = max(len(sf.name) for sf in layout.surfaces)
     for sf in layout.surfaces:
@@ -143,7 +151,7 @@ def _layout_and_stability_lines(design: Design, res: ValidationResult) -> list[s
         lines.append(f"    {sf.name:<{width}} : {where}, area={sf.area_m2:.4f} m^2{tag}")
     if layout.cg_frac_mac is not None:
         lines.append(
-            f"  Balance  : CG at {layout.cg_frac_mac * 100:+.1f}% MAC of {layout.main_surface!r} "
+            f"  Balance  : CG at {layout.cg_frac_mac * 100:+.1f}% MAC of {main_wing} "
             f"(MAC={layout.mac_m:.4f} m, MAC LE x={x_of(layout.mac_le_x_m):+.4f} m)"
         )
 
@@ -169,7 +177,7 @@ def _layout_and_stability_lines(design: Design, res: ValidationResult) -> list[s
         f"  Stability: at {stab.airspeed_mps:.1f} m/s, neutral point x={x_of(stab.neutral_point_x_m):+.4f} m{np_mac}"
     )
     lines.append(f"    pitch : static margin {stab.static_margin_frac_mac * 100:+.1f}% MAC ({pitch})")
-    lines.append(f"    yaw   : Cn_beta {stab.cn_beta_per_rad:+.4f} /rad ({yaw})")
+    lines.append(f"    yaw   : Cn_beta {stab.cn_beta_per_rad:+.4f} /rad ({yaw}, on the area and span of {main_wing})")
     if trim is not None and trim.alpha_deg is None:
         lines.append(f"  Trim     : at launch speed {trim.airspeed_mps:.1f} m/s, no stable trim in the attached-flow range")
     elif trim is not None:
@@ -182,9 +190,25 @@ def _layout_and_stability_lines(design: Design, res: ValidationResult) -> list[s
 
 def _print_validation_summary(design: Design, res: ValidationResult) -> None:
     status = "PASS" if res.valid else "FAIL"
-    cg = body_to_frame(res.cg_m, design.frame)
     typer.echo(f"Validation: {status} ({design.name})")
     typer.echo(f"  Frame    : {design.frame} ({frame_axes_text(design.frame)})")
+    if res.structural_model is None:
+        typer.echo("  Mass, CG, size and stability are not known until the errors below are fixed.")
+    else:
+        _print_numbers(design, res)
+    if res.warnings:
+        typer.echo("  Warnings:")
+        for w in res.warnings:
+            typer.echo(f"    - {w}")
+    if res.errors:
+        typer.echo("  Errors:")
+        for e in res.errors:
+            typer.echo(f"    - {e}")
+
+
+def _print_numbers(design: Design, res: ValidationResult) -> None:
+    """What an assembled design weighs, how big it is and how it balances."""
+    cg = body_to_frame(res.cg_m, design.frame)
     typer.echo(
         f"  Envelope : span={res.span_m:.3f} m, length={res.length_m:.3f} m, "
         f"wing_area={res.total_wing_area_m2:.4f} m^2"
@@ -209,14 +233,6 @@ def _print_validation_summary(design: Design, res: ValidationResult) -> None:
     )
     for line in _layout_and_stability_lines(design, res):
         typer.echo(line)
-    if res.warnings:
-        typer.echo("  Warnings:")
-        for w in res.warnings:
-            typer.echo(f"    - {w}")
-    if res.errors:
-        typer.echo("  Errors:")
-        for e in res.errors:
-            typer.echo(f"    - {e}")
 
 
 def _apply_sensor_noise(rows: list[dict[str, float]], seed: int) -> list[dict[str, str]]:
@@ -341,8 +357,7 @@ def validate_cmd(
     try:
         design, res = _run_static_validation(design_path.read_bytes())
     except Exception as exc:
-        typer.echo(f"Validation: FAIL\n  Error: {exc}", err=True)
-        raise typer.Exit(code=1)
+        raise _refuse_design(exc)
 
     _print_validation_summary(design, res)
     if not res.valid:
@@ -382,12 +397,15 @@ def fly_cmd(
         design_bytes = design_path.read_bytes()
         design, res = _run_static_validation(design_bytes)
     except Exception as exc:
-        typer.echo(f"Pre-flight check failed: {exc}", err=True)
-        raise typer.Exit(code=1)
+        raise _refuse_design(exc, "Pre-flight check failed")
 
     if not res.valid:
         _print_validation_summary(design, res)
         raise typer.Exit(code=1)
+
+    # A flight costs a credit, so say here too what `validate` would have warned about.
+    for warning in res.warnings:
+        typer.echo(f"Warning: {warning}")
 
     # Only replace an earlier flight snapshot. An output directory may also
     # contain the working design, especially when flying a different input file.
@@ -493,8 +511,7 @@ def submit_cmd(
         design_bytes = design_path.read_bytes()
         design, res = _run_static_validation(design_bytes)
     except Exception as exc:
-        typer.echo(f"Submission rejected: {exc}", err=True)
-        raise typer.Exit(code=1)
+        raise _refuse_design(exc, "Submission rejected")
 
     if not res.valid:
         _print_validation_summary(design, res)
@@ -554,7 +571,10 @@ def replay_cmd(
         typer.echo(f"Error: Unknown wind profile {wind!r}. Available: {valid}", err=True)
         raise typer.Exit(code=1)
 
-    design, res = _run_static_validation(design_path.read_bytes())
+    try:
+        design, res = _run_static_validation(design_path.read_bytes())
+    except Exception as exc:
+        raise _refuse_design(exc)
     if not res.valid:
         _print_validation_summary(design, res)
         raise typer.Exit(code=1)

@@ -10,7 +10,10 @@ import numpy as np
 from . import materials as mat
 from .classes import OPEN, ClassRules
 from .frame import Beam, Frame, Layer, PAD_MASS_FACTOR
-from .schema import AirfoilSpec, GliderDesignV2, LiftingSurfaceSpec, PlateSection, SectionSpec, StructureSpec
+from .schema import (
+    METHOD_FIELDS, AirfoilSpec, DesignErrors, GliderDesignV2, LiftingSurfaceSpec, PanelStructure, PlateSection,
+    SectionSpec, StructureSpec,
+)
 from .structure import (
     PartGeometry, SectionProps, section_geometry,
     BallastModel, BoomModel, MassElement, PodModel, StructuralModel, ValidationResult,
@@ -19,14 +22,54 @@ from .structure import (
 )
 
 SEAM_TOLERANCE_M = 0.0001
+MIN_SEGMENT_M = 0.0001
+MAX_SEGMENT_M = 3.0  # one straight beam element
 
 
 def _directions(path, points):
     delta = np.diff([points[p] for p in path], axis=0)
     lengths = np.linalg.norm(delta, axis=1)
-    if np.any(lengths <= 1e-4):
-        raise ValueError(f"Zero or too short segment on path {path}")
+    if np.any(lengths <= MIN_SEGMENT_M):
+        k = int(np.argmax(lengths <= MIN_SEGMENT_M))
+        raise ValueError(f"Zero or too short segment {path[k]!r} to {path[k + 1]!r} on path {path}")
     return delta / lengths[:, None], lengths
+
+
+def design_warnings(design: GliderDesignV2) -> list[str]:
+    """Things in a valid file that probably do not do what the designer meant. None of them makes it invalid."""
+    out = []
+    for name, spec in design.surfaces.items():
+        path = design.surface_path(name)
+        steps = [(a, b, design.points_m[b][1] - design.points_m[a][1], abs(design.points_m[b][2] - design.points_m[a][2]))
+                 for a, b in zip(path, path[1:])]
+        level = [(a, b, dy) for a, b, dy, dz in steps if abs(dy) >= dz and dy]
+        left = [(a, b) for a, b, dy in level if dy < 0]
+        effect = "its upper face points down: camber, positive incidence and positive tab deflection push it down"
+        if left and len(left) == len(level):
+            whose = "its `path`" if spec.path is not None else f"the path of its spar {spec.spar!r}"
+            out.append(f"Surface {name!r} is drawn from right to left (toward -y), so {effect}. "
+                       f"Reverse {whose} unless you want that")
+        elif left:
+            out.append(f"Surface {name!r} runs from right to left (toward -y) between "
+                       f"{', '.join(f'{a!r} and {b!r}' for a, b in left)}, so there {effect}")
+        method = design.surface_method(name)
+        # A dumped design states every default, so only a changed value counts as given.
+        ignored = [field for field in dict.fromkeys(sum(METHOD_FIELDS.values(), ()))
+                   if field not in METHOD_FIELDS[method]
+                   and getattr(spec.structure, field) != PanelStructure.model_fields[field].default]
+        if ignored:
+            out.append(f"Surface {name!r}: {', '.join(f'`{field}`' for field in ignored)} "
+                       f"{'has' if len(ignored) == 1 else 'have'} no effect on a `{method}` surface")
+    for key, section in design.sections.items():
+        foil = section.airfoil
+        if getattr(foil, "te_thickness_frac", 0.0) and foil.cst_upper is None:
+            out.append(f"Section {key!r}: `te_thickness_frac` applies only to a CST airfoil and has no effect here")
+        code = getattr(foil, "naca4", None)
+        if code and code[0] != "0" and code[1] == "0":
+            out.append(f"Section {key!r}: NACA {code} asks for {code[0]}% camber at position 0, which gives a symmetric "
+                       f"section. The second digit is the camber position in tenths of the chord, for example "
+                       f"{code[0]}4{code[2:]}")
+    return out
 
 
 def _chords(name, path, points, sections):
@@ -124,7 +167,16 @@ def _layers(construction, st, pair, summaries):
                         thickness, (0.5 - front) * chord)]
 
 
-def _skin(design, frame, name, path, stock, check_airfoil, errors):
+def _section_labels(spec, path):
+    """Name each station by its section and every point that uses it, since that is what has to be edited."""
+    at = defaultdict(list)
+    for point in path:
+        at[spec.stations[point]].append(repr(point))
+    return [f"section {spec.stations[p]!r} (at {', '.join(at[spec.stations[p]])})" for p in path]
+
+
+def _skin(design, frame, name, path, stock, check_airfoil):
+    errors = []
     spec = design.surfaces[name]
     method = design.surface_method(name)
     sections = [design.sections[spec.stations[p]] for p in path]
@@ -153,18 +205,22 @@ def _skin(design, frame, name, path, stock, check_airfoil, errors):
     )
     summaries = _check_surface(surf, method, check_airfoil, errors,
                                [sec.spar_x_frac for sec in sections], has_spar=stock is not None,
-                               plate_thickness_m=spec.structure.plate_thickness_m if plate else None)
+                               plate_thickness_m=spec.structure.plate_thickness_m if plate else None,
+                               station_labels=_section_labels(spec, path),
+                               stock_id=design.members[spec.spar].stock if stock is not None else None)
     if method == "foamboard" and structure.foam_layers > 1:
         laminate = mat.FOAMBOARD_SHEET_THICKNESS_M * structure.foam_layers
-        for idx, (sec, af) in enumerate(zip(sections, summaries)):
+        thin = {}
+        for label, sec, af in zip(_section_labels(spec, path), sections, summaries):
             max_t_m = af.max_thickness_frac * sec.chord_m
             if max_t_m < laminate - 1e-4:
-                errors.append(f"Surface {name!r} section {idx}: max airfoil thickness {max_t_m*1e3:.2f} mm is "
-                              f"thinner than the {laminate*1e3:.1f} mm of {structure.foam_layers} foamboard layers")
+                thin[label] = (f"Surface {name!r} {label}: max airfoil thickness {max_t_m*1e3:.2f} mm is "
+                               f"thinner than the {laminate*1e3:.1f} mm of {structure.foam_layers} foamboard layers")
+        errors.extend(thin.values())
     if method == "printed_pla" and structure.rib_spacing_m < mat.MIN_RIB_SPACING_M:
         errors.append(f"Surface {name!r} printed rib spacing below {mat.MIN_RIB_SPACING_M} m")
     if errors:
-        raise ValueError(f"Cannot assemble surface {name!r}")
+        raise DesignErrors(errors)
     panels, layers = [], []
     st_v2 = spec.structure
     foam_core = ((mat.stock_material(st_v2.core_material).density_kg_m3,
@@ -285,7 +341,56 @@ def _check_ballast(design: GliderDesignV2, points, errors) -> None:
                           f"({sum(m for _, m in items) * 1000:.1f} g) but only {space * 1e6:.2f} cm3 fits there: {source}")
 
 
+def _joint_errors(design: GliderDesignV2, paths, points):
+    """Missing and pointless joints, from the paths alone, so they show together with any surface errors."""
+    ends, bent = defaultdict(list), {}
+    for name, path in sorted(paths.items()):
+        for a, b in zip(path, path[1:]):
+            ends[a].append(name)
+            ends[b].append(name)
+        for a, p, b in zip(path, path[1:], path[2:]):
+            before, after = points[p] - points[a], points[b] - points[p]
+            la, lb = np.linalg.norm(before), np.linalg.norm(after)
+            if min(la, lb) > MIN_SEGMENT_M and np.linalg.norm(before / la - after / lb) > 1e-7:
+                bent[p] = name
+    open_points = {}
+    for point, names in sorted(ends.items()):
+        members = sorted(set(names))
+        if point in design.joints:
+            if len(names) < 2:
+                yield f"Joint {point!r} needs at least two incident segments: only an end of {names[0]!r} is there"
+        elif len(members) > 1:
+            open_points[point] = f"{' and '.join(members)} meet"
+        elif point in bent:
+            open_points[point] = f"{bent[point]} bends"
+        elif len(names) > 2:
+            open_points[point] = f"{members[0]} passes more than once"
+    if open_points:
+        missing = ", ".join(f"{point!r} ({why})" for point, why in open_points.items())
+        yield (f"Each shared point or bend requires a bonded joint. Missing under `joints`: {missing}. "
+               f"Write for example `{next(iter(open_points))}: {{kind: bonded}}`")
+
+
+def _seam_errors(design: GliderDesignV2, point, seam, chords, points):
+    """Both panels of a seam must share the chord there and leave it in distinct directions."""
+    diff = chords[seam[0]][point] - chords[seam[1]][point]
+    if np.max(np.linalg.norm(diff, axis=1)) > SEAM_TOLERANCE_M:
+        yield (f"Seam {point!r} chord endpoints of {seam[0]!r} and {seam[1]!r} differ by more than "
+               f"{SEAM_TOLERANCE_M * 1e3:g} mm")
+        return
+    dirs = []
+    for surface in seam:
+        path = design.surface_path(surface)
+        neighbor = path[1] if point == path[0] else path[-2]
+        v = (points[neighbor] - points[point])[1:]
+        dirs.append(v / np.linalg.norm(v))
+    if np.dot(*dirs) > 1 - 1e-8:
+        yield f"Seam {point!r} has overlapping panels"
+
+
 def assemble(design: GliderDesignV2, check_airfoil, errors, rules: ClassRules = OPEN) -> ValidationResult:
+    """Build the flight model. Problems that leave no model are raised together as `DesignErrors`. A model that
+    breaks a limit is returned, with the reasons added to `errors`."""
     points = {name: np.array(xyz, dtype=float) for name, xyz in design.points_m.items()}
     frame = Frame(design.reference_member, points, set(design.joints))
     paths = design.paths()
@@ -294,21 +399,35 @@ def assemble(design: GliderDesignV2, check_airfoil, errors, rules: ClassRules = 
     elements, pods, ballasts = [], [], []
     incidence = defaultdict(list)
     edges = set()
-    bent = set()
+    problems = []
     for name, path in sorted(paths.items()):
         # A spar-less surface is its own member and has no stock.
         stock = design.stock[design.members[name].stock] if name in design.members else None
-        axes, lengths = _directions(path, points)
-        if np.any(lengths > 3):
-            raise ValueError(f"Member {name!r} exceeds the airframe envelope")
-        for j in range(1, len(axes)):
-            if np.linalg.norm(axes[j-1] - axes[j]) > 1e-7:
-                bent.add(path[j])
+        try:
+            axes, lengths = _directions(path, points)
+        except ValueError as exc:
+            problems.append(str(exc))
+            continue
+        for a, b, length in zip(path, path[1:], lengths):
+            if length > MAX_SEGMENT_M:
+                problems.append(f"{'Member' if stock else 'Surface'} {name!r}: the segment {a!r} to {b!r} is "
+                                f"{length:.3f} m long, over the {MAX_SEGMENT_M:g} m limit of one segment. Add a point "
+                                f"between them to split it")
         if name in skin:
             surface = skin[name]
-            panels, chords[surface], layers = _skin(design, frame, surface, path, stock, check_airfoil, errors)
+            try:
+                panels, chords[surface], layers = _skin(design, frame, surface, path, stock, check_airfoil)
+            except DesignErrors as exc:
+                problems += exc.errors
+                continue
+            except ValueError as exc:
+                problems.append(str(exc))
+                continue
         elif min(stock.width_m, stock.height_m or stock.width_m) < mat.MIN_BOOM_DIM_M:
-            raise ValueError(f"Bare member {name!r} below minimum {mat.MIN_BOOM_DIM_M} m")
+            problems.append(f"Member {name!r} is bare (no surface has it as `spar`), and its stock "
+                            f"{design.members[name].stock!r} is below the minimum {mat.MIN_BOOM_DIM_M} m width and height "
+                            f"of a bare member")
+            continue
         if stock is not None:
             cs = compute_cross_section(stock.shape, stock.width_m, stock.height_m or stock.width_m,
                                        stock.wall_thickness_m)
@@ -318,7 +437,8 @@ def assemble(design: GliderDesignV2, check_airfoil, errors, rules: ClassRules = 
         for i, (a, b) in enumerate(zip(path, path[1:])):
             pair = frozenset((design.points_m[a], design.points_m[b]))
             if pair in edges:
-                raise ValueError(f"Duplicate beam segment {a!r} to {b!r}")
+                problems.append(f"Duplicate beam segment {a!r} to {b!r}")
+                continue
             edges.add(pair)
             cid = f"segment:{name}:{i}"
             length, axis = float(lengths[i]), axes[i]
@@ -343,34 +463,31 @@ def assemble(design: GliderDesignV2, check_airfoil, errors, rules: ClassRules = 
                                        basis, stock.material, cs, mass, center, inertia, None)
                 elements.append(MassElement(cid, mass, center, inertia, length/2))
                 frame.vertices[cid] = [points[a], points[b]]
+    problems += _joint_errors(design, paths, points)
+    for point, joint in sorted(design.joints.items()):
+        # A surface that failed above has no chords to compare.
+        if joint.seam and all(surface in chords for surface in joint.seam):
+            problems += _seam_errors(design, point, joint.seam, chords, points)
+    if problems:
+        # What needs no finished model is still worth reporting now.
+        for name, spec in sorted(design.bodies.items()):
+            try:
+                _body(name, spec, design, frame)
+            except ValueError as exc:
+                problems.append(str(exc))
+        _check_ballast(design, points, problems)
+        raise DesignErrors(dict.fromkeys(problems))
     for point, beams in sorted(incidence.items()):
         if point not in design.joints:
-            if len({beam.member for beam in beams}) > 1 or point in bent or len(beams) > 2:
-                raise ValueError(f"Shared point or bend {point!r} requires a bonded joint")
             continue
-        if len(beams) < 2:
-            raise ValueError(f"Joint {point!r} needs at least two incident segments")
-        seam = design.joints[point].seam
-        if seam:
-            diff = chords[seam[0]][point] - chords[seam[1]][point]
-            if np.max(np.linalg.norm(diff, axis=1)) > SEAM_TOLERANCE_M:
-                raise ValueError(f"Seam {point!r} chord endpoints differ by more than 0.1 mm")
-            # Both incident panels must depart the seam in distinct directions.
-            dirs = []
-            for surface in seam:
-                path = design.surface_path(surface)
-                neighbor = path[1] if point == path[0] else path[-2]
-                v = (points[neighbor] - points[point])[1:]
-                dirs.append(v / np.linalg.norm(v))
-            if np.dot(*dirs) > 1 - 1e-8:
-                raise ValueError(f"Seam {point!r} has overlapping panels")
         key = f"joint:{point}"
         frame.attachments[key] = point
         mass = PAD_MASS_FACTOR * sum(b.gauge * b.mass_per_length for b in beams)
         elements.append(MassElement(key, mass, points[point], np.zeros((3, 3))))
     lost = frame.disconnected(set())
     if lost:
-        raise ValueError(f"Disconnected from reference_member: {sorted(lost)}")
+        raise ValueError(f"Disconnected from reference_member: {sorted(lost)}. Members connect only where their paths "
+                         f"share a point ID that has a joint, not where they cross or have equal coordinates")
     for name, spec in sorted(design.bodies.items()):
         pod = _body(name, spec, design, frame)
         pods.append(pod)

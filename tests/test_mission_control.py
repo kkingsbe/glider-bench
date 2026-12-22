@@ -306,7 +306,7 @@ def test_create_run_writes_run_json_and_queues(env):
     assert rj["started_at"] is None and rj["pid"] is None and isinstance(rj["queued_at"], float)
     assert rj["params"] == {
         "endpoint": "ep1", "base_url": "http://127.0.0.1:9/v1", "model": "org/Some-Model", "mode": "one_shot",
-        "starting_design": "starter", "design_version": 2, "benchmark_version": 2, "budget": 0, "max_turns": 7, "temperature": 0.2, "max_tokens": 512,
+        "starting_design": "starter", "design_version": 2, "benchmark_version": BENCHMARK_VERSION, "budget": 0, "max_turns": 7, "temperature": 0.2, "max_tokens": 512,
         "allow_python": False, "stream": False,
     }
     assert "sk-secret-123" not in json.dumps(rj)
@@ -1511,11 +1511,11 @@ def test_queued_run_reports_the_benchmark_version(env):
     env.start()
     assert env.post("/api/runs", {"endpoint": "local", "name": "bv_new"})[0] == 201
     params = json.loads((env.runs / "bv_new" / "run.json").read_text())["params"]
-    assert params["benchmark_version"] == BENCHMARK_VERSION == 2
+    assert params["benchmark_version"] == BENCHMARK_VERSION
     st, listing = env.get("/api/runs")
-    assert listing["benchmark_version"] == 2
-    assert [r["benchmark_version"] for r in listing["runs"]] == [2]
-    assert env.get("/api/run/bv_new/state")[1]["meta"]["benchmark_version"] == 2
+    assert listing["benchmark_version"] == BENCHMARK_VERSION
+    assert [r["benchmark_version"] for r in listing["runs"]] == [BENCHMARK_VERSION]
+    assert env.get("/api/run/bv_new/state")[1]["meta"]["benchmark_version"] == BENCHMARK_VERSION
 
 
 def test_run_benchmark_version_resolution_and_default(env):
@@ -1530,7 +1530,7 @@ def test_run_benchmark_version_resolution_and_default(env):
     (env.runs / "bv_cond" / "live_state.json").write_text(json.dumps({"run_id": "bv_cond", "status": "completed", "benchmark_version": 2}), encoding="utf-8")
     (env.runs / "bv_cond" / "run_summary.json").write_text(json.dumps({"conditions": {"mode": "iterative", "benchmark_version": 1}}), encoding="utf-8")
     st, listing = env.get("/api/runs")
-    assert st == 200 and listing["benchmark_version"] == 2
+    assert st == 200 and listing["benchmark_version"] == BENCHMARK_VERSION
     by_id = {r["run_id"]: r["benchmark_version"] for r in listing["runs"]}
     assert by_id == {"bv_none": 1, "bv_live": 2, "bv_cond": 1}
     assert env.get("/api/run/bv_none/state")[1]["meta"]["benchmark_version"] == 1

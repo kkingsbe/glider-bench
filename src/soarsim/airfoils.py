@@ -841,7 +841,8 @@ def validate_airfoil(
             conf = check_neuralfoil_confidence(coords, min_required=min_confidence)
             if conf < min_confidence:
                 errors.append(
-                    f"Airfoil NeuralFoil analysis_confidence={conf:.3f} < {min_confidence:.2f} (OOD/non-physical profile)"
+                    f"Airfoil NeuralFoil analysis_confidence={conf:.3f} < {min_confidence:.2f}: the polar model does not "
+                    f"know sections of this shape well enough. Thicker or less cambered sections score higher"
                 )
         except Exception as exc:
             conf = 0.0

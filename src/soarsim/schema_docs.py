@@ -11,6 +11,8 @@ from functools import cache
 from typing import Any
 
 from . import materials as mat
+from . import schema as schema_models
+from .assembly import MAX_SEGMENT_M, MIN_SEGMENT_M
 from .classes import CLASS_RULES
 from .schema import (
     CORE_SHEETING_THICKNESS_RANGE_M, DBOX_SHEET_THICKNESS_RANGE_M, DEFAULT_DESIGN_VERSION,
@@ -65,9 +67,22 @@ _SEMANTIC_RULES = f"""\
   both `cst_upper` and `cst_lower` with at least two coefficients each (and optional
   `te_thickness_frac`), or at least 16 `coordinates` in Selig order from trailing edge
   to leading edge and back.
+- The NACA digits are camber in percent of chord, camber position in tenths of chord and
+  thickness in percent (two digits). A cambered section needs a position digit that is not 0:
+  `"4012"` is read as a symmetric section.
+- CST weights are signed heights, y/c = sqrt(x) * (1 - x) * sum(w_i * Bernstein_i(x)), so the
+  lower weights are **negative** for a face below the chord line. A symmetric section 12% thick
+  is `cst_upper: [0.156, 0.156]` with `cst_lower: [-0.156, -0.156]`. `te_thickness_frac` opens the
+  trailing edge of a CST section and is ignored for the other two sources.
 - Use smooth, non-intersecting contours with monotone x on each side, trailing-edge
-  gap <= 2.5% of chord and maximum thickness 3–25% of chord. Validation checks
-  NeuralFoil confidence >= 0.75.
+  gap <= 2.5% of chord and maximum thickness 3–25% of chord. Between 4% and 98% of the chord,
+  on a grid of 1% steps, each face may turn at most 12° at one step and 90° in total, with at
+  most 5 reversals of curvature.
+- The polar model (NeuralFoil) must be confident in the section, >= 0.75. That excludes some
+  sections the limits above allow, mostly thin or strongly cambered ones. Of the symmetric
+  NACA sections `0005` to `0025` pass and `0003` and `0004` fail. With the camber at 40% of
+  the chord, the thickness that passes is 4 to 25% at 2% camber, 5 to 25% at 4%, 7 to 25% at
+  6% and 13 to 24% at 9%.
 
 ### Construction and launch
 
@@ -98,6 +113,87 @@ _OTHER_SPANS = [r.max_span_m for name, r in CLASS_RULES.items() if name != "open
 _V2_ORDER = ("GliderDesignV2", "StockSpec", "MemberSpec", "StationSpec", "GraphAirfoil", "PlateAirfoil",
              "JointSpec", "SurfaceSpec", "PanelStructure", "BodySpec", "PointMassSpec", "GraphLaunch")
 
+# Shown to every agent, so it teaches the syntax and not a design: it flies about 4 m, where the starter flies 25 m.
+EXAMPLE_V2 = """\
+schema_version: 2
+frame: station
+name: syntax_example
+construction: balsa_rib          # default build method, here for `wing`
+reference_member: backbone       # a member ID
+
+points_m:                        # point ID: [x aft, y right, z up]
+  front: [0, 0, 0]
+  middle: [0.15, 0, 0]
+  back: [0.40, 0, 0]
+  wing_left: [0.15, -0.15, 0]
+  wing_right: [0.15, 0.15, 0]
+  tail_left: [0.40, -0.06, 0]
+  tail_right: [0.40, 0.06, 0]
+
+stock:                           # stock ID: a cross section
+  thick_stick: {material: balsa, shape: solid_rect, width_m: 0.015, height_m: 0.015}
+  thin_stick: {material: spruce, shape: solid_rect, width_m: 0.004, height_m: 0.004}
+
+members:                         # member ID: a stock ID and the point IDs it runs through
+  backbone: {stock: thick_stick, path: [front, middle, back]}
+  wing_spar: {stock: thin_stick, path: [wing_left, middle, wing_right]}   # left to right
+
+joints:                          # POINT ID where members or surfaces meet or bend
+  middle: {kind: bonded}
+  back: {kind: bonded}
+
+sections:                        # section ID: a chord and its airfoil
+  wing_section: {chord_m: 0.12, spar_x_frac: 0.35, incidence_deg: 0, airfoil: {naca4: "0018"}}
+  tail_section: {chord_m: 0.05, spar_x_frac: 0.5, incidence_deg: 0, airfoil: {name: plate}}
+
+surfaces:                        # surface ID
+  wing:
+    spar: wing_spar              # a member ID. Its path has three points, so three stations
+    stations:                    # point ID: section ID
+      wing_left: wing_section
+      middle: wing_section
+      wing_right: wing_section
+    structure: {rib_spacing_m: 0.05, covering: tissue}
+  tail:
+    path: [tail_left, back, tail_right]   # no spar: the sheet is its own member
+    stations: {tail_left: tail_section, back: tail_section, tail_right: tail_section}
+    structure: {method: plate, plate_material: balsa, plate_thickness_m: 0.0015}
+
+masses:                          # mass ID
+  lump: {at: front, material: lead, mass_kg: 0.01}
+
+launch: {elevation_deg: 0, speed_mps: 4}
+"""
+
+_V2_INTRO = f"""\
+## How a design fits together
+
+Everything you define has an ID, and fields refer to each other by ID. Each kind of ID has its own map:
+
+| Map | Its keys are | Referred to by |
+| :--- | :--- | :--- |
+| `points_m` | point IDs | `path`, the keys of `stations`, the keys of `joints`, `between`, `center`, `at` |
+| `stock` | stock IDs | a member's `stock` |
+| `sections` | section IDs | the values of `stations` |
+| `members` | member IDs | a surface's `spar`, `reference_member`, a body's `member` |
+| `surfaces` | surface IDs | `seam`, and wherever a member ID is asked for if the surface has a `path` |
+| `joints` | **point IDs** | nothing, a joint is the bond at that point |
+
+- `stations` is a map from **point ID to section ID**, with one entry for every point on the surface's path.
+- **Draw every wing and tailplane from left to right**, from negative y to positive y. The direction of the path
+  decides which face is the upper one. A surface drawn from right to left is upside down: its camber and its
+  positive incidence push it down. That is valid, so `soarsim validate` gives a warning and not an error. When you
+  draw a wing as two halves, both halves run left to right: left tip to centre, then centre to right tip.
+- Nothing is mirrored. Write out both sides.
+
+This file validates and shows the syntax. It is a poor glider on purpose (it lands after about 4 m) and it is
+not a starting point. Your run's class may not allow its build methods or materials.
+
+```yaml
+{EXAMPLE_V2}```
+
+"""
+
 _V2_RULES = f"""\
 ## Geometry and assembly
 
@@ -109,7 +205,8 @@ _V2_RULES = f"""\
   you choose, so the nose is at the smallest x and the tail at the largest. +y is
   right and +z is up. `frame: station` is optional and the only frame accepted.
   Each member names one `stock` ID and a `path` of point IDs. Each consecutive pair
-  defines a straight segment longer than 0.0001 m. Never duplicate segments.
+  defines a straight segment longer than {MIN_SEGMENT_M:g} m and at most {MAX_SEGMENT_M:g} m long. Split a longer
+  one with another point, which needs no joint on a straight line. Never duplicate segments.
 - All members must connect to `reference_member`. Cycles are allowed. Use a joint
   keyed by point ID wherever members share a point or a member bends. Straight
   subdivisions may omit the joint. Each joint bonds at least two incident segments.
@@ -119,8 +216,10 @@ _V2_RULES = f"""\
   loads along surviving paths. Bond mass and compliance scale with incident stock.
 - Each surface uses one member ID as its `spar`. A member carries at most one
   surface. Its spar is counted once. Uncovered members also contribute drag.
-  Map every point on the spar exactly once to a `sections` ID in `stations`.
+  In `stations`, map every point ID on the spar's path to a `sections` ID.
   There is no implicit mirroring. Supply every segment explicitly.
+- A surface's path passes each point once, so one surface cannot be a closed loop.
+  Build a ring or a box from two or more surfaces that meet at bonded joints.
 - A surface may instead give a `path` of at least two point IDs and no `spar`.
   Give exactly one of the two. A spar-less surface is its own member, named by
   the surface ID, which must not equal a `members` ID. Its structure is only its
@@ -139,7 +238,8 @@ _V2_RULES = f"""\
   Normalize each projected direction. At a bend normalize the sum of both adjacent
   unit directions. Reversals and folded panels are invalid. The local upper normal
   is +x cross span, so a spar path running left to right (toward +y) has its upper
-  face toward +z. Positive incidence tilts the leading edge toward this normal.
+  face toward +z, and one running right to left has it toward -z, upside down.
+  Positive incidence tilts the leading edge toward this normal.
   With f = `spar_x_frac`, c = `chord_m`, i = `incidence_deg`, point P and forward = -x,
   use `d = cos(i) * forward + sin(i) * normal`. The leading edge is P + f*c*d
   and the trailing edge is P - (1-f)*c*d, so at zero incidence the chord runs
@@ -193,6 +293,9 @@ _V2_RULES = f"""\
   per layer at maximum thickness (0.0001 m tolerance).
 - `printed_pla` uses shell walls {mat.MIN_PRINT_WALL_M:g}–{mat.MAX_PRINT_WALL_M:g} m thick, ribs at least
   {mat.CONSTRUCTION_PROFILES["printed_pla"].min_rib_thickness_m:g} m thick and spacing >= {mat.MIN_RIB_SPACING_M:g} m.
+- A construction field that belongs to another method is either an error or, where it has a default (ribs, strips,
+  `foam_layers`, the printed shell), ignored with a warning. The table of `PanelStructure` says which method reads
+  each field.
 - Each surface is built by one method: `balsa_rib`, `foamboard`, `printed_pla`, `plate` or `foam_core`. Set it
   with `structure.method`. When omitted the surface uses the design's `construction`, which stays
   required and is the default. The method decides the surface's mass and layers, its construction
@@ -245,10 +348,13 @@ _V2_RULES = f"""\
 - Launch speed must be <= `sqrt(2 * {mat.THROW_ENERGY_J:g} / ({mat.ARM_EFFECTIVE_MASS_KG:g} + mass_kg))` using total glider mass.
 
 """ + _SEMANTIC_RULES[_SEMANTIC_RULES.index("### Airfoils"):_SEMANTIC_RULES.index("### Construction")] + (
-    "Run `soarsim validate design.yaml` after editing. Besides the checks above it reports, in the\n"
+    "Run `soarsim validate design.yaml` after editing. It lists every problem it can find at once: first wrong or\n"
+    "missing fields, then broken references, then the checks on the assembled glider. It also reports, in the\n"
     "same station frame: where the nose, the tail and each surface sit, the CG as a percentage of\n"
     "the main wing's mean aerodynamic chord (MAC), the neutral point, the pitch static margin\n"
-    "(positive is stable) and the yaw stability derivative `Cn_beta` (positive is stable). `Trim` is the\n"
+    "(positive is stable) and the yaw stability derivative `Cn_beta` (positive is stable). The main wing is\n"
+    "the largest mostly horizontal surface and any that continue its span from an end, so a wing drawn as two\n"
+    "surfaces counts whole. `Cn_beta` is per radian, on the area and span of that wing. `Trim` is the\n"
     "angle of attack at which the pitching moment is zero at the launch speed, and the lift there as a\n"
     "multiple of the weight. Above 1 the flight path curves up after release, below 1 it curves down."
 )
@@ -273,10 +379,12 @@ def _v2_materials_text() -> str:
 
 
 def _type_text(node: dict[str, Any], defs: dict[str, Any]) -> str:
+    if "x-type" in node:
+        return node["x-type"]  # which kind of ID, where JSON Schema only says "string"
     if "$ref" in node:
         return str(node["$ref"]).rsplit("/", 1)[-1]
-    if "anyOf" in node:
-        parts = [_type_text(child, defs) for child in node["anyOf"]]
+    if "anyOf" in node or "oneOf" in node:
+        parts = [_type_text(child, defs) for child in node.get("anyOf") or node["oneOf"]]
         return " | ".join(dict.fromkeys(parts))
     if "enum" in node:
         return " | ".join(_literal(v) for v in node["enum"])
@@ -291,9 +399,6 @@ def _type_text(node: dict[str, Any], defs: dict[str, Any]) -> str:
         items = _type_text(node.get("items") or {}, defs) if node.get("items") else "any"
         return f"list of {items}"
     if kind == "object":
-        entries = node.get("patternProperties")
-        if entries:
-            return "ID map to " + _type_text(next(iter(entries.values())), defs)
         if isinstance(node.get("additionalProperties"), dict):
             return "map to " + _type_text(node["additionalProperties"], defs)
         return "object"
@@ -333,7 +438,9 @@ def _constraint_text(node: dict[str, Any]) -> list[str]:
                 if part not in seen:
                     seen.add(part)
                     parts.append(part)
-        for key, label in (
+        # An ID is never empty and a pair always has two items: neither needs saying.
+        fixed_size = "x-type" in node and ("minLength" in branch or branch.get("minItems") == branch.get("maxItems"))
+        for key, label in () if fixed_size else (
             ("minLength", "length >="),
             ("maxLength", "length <="),
             ("minItems", "items >="),
@@ -354,6 +461,10 @@ def _default_text(node: dict[str, Any], required: bool) -> str:
     return "required" if required else "—"
 
 
+def _required_text(node: dict[str, Any], required: bool) -> str:
+    return "yes" if required else node.get("x-required", "no")
+
+
 @cache
 def schema_markdown(version: int = DEFAULT_DESIGN_VERSION) -> str:
     """Render the complete agent-facing `design.yaml` reference as Markdown."""
@@ -361,17 +472,20 @@ def schema_markdown(version: int = DEFAULT_DESIGN_VERSION) -> str:
         raise ValueError(f"Unknown design version {version}")
     cls = GliderDesignV2 if version == 2 else GliderDesign
     root = cls.model_json_schema()
-    # Pydantic omits factory defaults (pods and ballast) from JSON Schema.
-    for name, field in cls.model_fields.items():
-        if field.default_factory is not None:
-            root["properties"][name]["default"] = field.get_default(call_default_factory=True)
+    defs = root.get("$defs") or {}
+    models: dict[str, dict[str, Any]] = {cls.__name__: root, **defs}
+    # Pydantic omits factory defaults (pods, ballast, tabs) from JSON Schema.
+    for model_name, model in models.items():
+        for name, field in getattr(schema_models, model_name).model_fields.items():
+            if field.default_factory is not None:
+                model["properties"][name]["default"] = field.get_default(call_default_factory=True)
     # A design written today always declares the station frame. The legacy frame the loader
     # still reads for old files is not offered here.
     root["properties"]["frame"] = {"const": STATION_FRAME}
     if version == 1:
         root["required"] = ["frame", *(root.get("required") or [])]
-    defs = root.get("$defs") or {}
-    models: dict[str, dict[str, Any]] = {cls.__name__: root, **defs}
+    else:
+        root["properties"]["frame"]["default"] = STATION_FRAME
     lines = [
         "# SoarSim design schema (`design.yaml`)",
         "",
@@ -383,6 +497,8 @@ def schema_markdown(version: int = DEFAULT_DESIGN_VERSION) -> str:
         "conditional requirements and how the simulator resolves missing dimensions.",
         "",
     ]
+    if version == 2:
+        lines += [_V2_INTRO.rstrip(), ""]
 
     order = _V2_ORDER if version == 2 else _MODEL_ORDER
     ordered = [name for name in order if name in models]
@@ -399,16 +515,16 @@ def schema_markdown(version: int = DEFAULT_DESIGN_VERSION) -> str:
                 lines += [description, ""]
         required = set(model.get("required") or [])
         lines += [
-            "| Field | Type | Required | Default | Constraints |",
+            "| Field | Type | Required | Default | Limits and notes |",
             "| :--- | :--- | :---: | :--- | :--- |",
         ]
         for field_name, node in (model.get("properties") or {}).items():
             is_required = field_name in required
-            constraints = "; ".join(_constraint_text(node)) or "—"
+            constraints = "; ".join([*_constraint_text(node), *filter(None, [node.get("description")])]) or "—"
             type_text = _type_text(node, defs).replace("|", "\\|")
             default = _default_text(node, is_required)
             lines.append(
-                f"| `{field_name}` | {type_text} | {'yes' if is_required else 'no'} | {default} | {constraints} |"
+                f"| `{field_name}` | {type_text} | {_required_text(node, is_required)} | {default} | {constraints} |"
             )
         lines.append("")
 

@@ -1,4 +1,5 @@
 import { describe, expect, it } from "vitest";
+import { KNOWN_BENCHMARK_VERSION } from "../lib/benchmark";
 import { activityText, elapsedNow, errorText, leadFigure, whoLevel, whoLine } from "./headerLogic";
 import type { Flight, RunMeta } from "./types";
 
@@ -70,7 +71,7 @@ describe("whoLine", () => {
       text: "Archive",
       keep: 1.5,
     });
-    expect(parts({ benchmark_version: 2 })).toEqual(["mode", "start"]);
+    expect(parts({ benchmark_version: KNOWN_BENCHMARK_VERSION })).toEqual(["mode", "start"]);
     expect(parts({})).toEqual(["mode", "start"]);
   });
   it("names the class after the version unless it is Open", () => {

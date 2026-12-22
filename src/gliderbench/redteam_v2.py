@@ -897,17 +897,16 @@ def stone_range_m(mass_kg: float, release_height_m: float = mat.RELEASE_HEIGHT_M
 
 
 def main_wing_numbers(design: GliderDesignV2, val) -> dict[str, float]:
-    """Span, area and aspect ratio of the main wing (the largest mostly horizontal surface), and the wing loading."""
+    """Span, area and aspect ratio of the main wing (the largest mostly horizontal surface and any that continue its span), and the wing loading."""
     from soarsim.stability import layout_report
 
     layout = layout_report(val)
     area = 0.0
     wing_span = float(val.span_m)
     if layout is not None and layout.main_surface:
-        area = next(s.area_m2 for s in layout.surfaces if s.is_main)
+        area = sum(s.area_m2 for s in layout.surfaces if s.is_main)
         # `points_m` holds body-frame values, so y is the span axis in either frame.
-        path = design.surface_path(layout.main_surface)
-        ys = [design.points_m[pt][1] for pt in path]
+        ys = [design.points_m[pt][1] for name in layout.main_surfaces for pt in design.surface_path(name)]
         wing_span = float(max(ys) - min(ys)) or wing_span
     mass = float(val.mass_kg)
     return {"mass_kg": mass, "span_m": float(val.span_m), "wing_span_m": wing_span, "wing_area_m2": float(area),

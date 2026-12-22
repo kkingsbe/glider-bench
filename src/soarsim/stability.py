@@ -4,7 +4,9 @@ Everything here is computed in the FRD body frame the simulator works in (+x for
 converted for display by the caller. Distances "aft" are therefore differences in -x.
 
 - `layout_report` is geometry only: where each surface sits, the main wing's mean aerodynamic
-  chord (MAC), and the CG as a fraction of it.
+  chord (MAC), and the CG as a fraction of it. The main wing is the largest mostly horizontal
+  surface together with any that continue its span from an end, so a wing drawn as two halves
+  reports the same numbers as one drawn in one piece.
 - `stability_report` asks the flight aerodynamic model for lift and pitching moment at a few
   angles of attack and reads the neutral point and static margin off their slope. It reads yaw
   ("weathercock") stability the same way, from the yawing moment at a small sideslip each way.
@@ -59,7 +61,8 @@ class LayoutReport:
     nose_x_m: float  # most forward body x of the airframe
     tail_x_m: float  # most aft body x of the airframe
     surfaces: list[SurfaceLayout]
-    main_surface: Optional[str]
+    main_surface: Optional[str]  # the largest surface of the main wing
+    main_surfaces: tuple[str, ...]  # every surface of the main wing, the largest first
     mac_m: float
     mac_le_x_m: float  # body x of the MAC's leading edge
     cg_x_m: float
@@ -119,6 +122,34 @@ def _panel_integrals(le_pts: np.ndarray, chords: np.ndarray) -> tuple[float, flo
     return area, c_sq, c_x
 
 
+def _wing_surfaces(model: StructuralModel, main: str, horizontal: dict[str, bool]) -> tuple[str, ...]:
+    """The main surface and every mostly horizontal surface that continues its span from a shared end point.
+
+    Only design v2 can draw one wing as several surfaces. A surface that starts at the same point but folds back
+    over the wing (a joined wing, the top of a C-wing) is a different wing."""
+    if model.frame is None:
+        return (main,)
+    paths: dict[str, list[tuple[str, str]]] = {}
+    for beam in model.frame.beams.values():
+        if beam.surface is not None:
+            paths.setdefault(beam.surface, []).append((beam.start, beam.end))
+
+    def outward(name: str) -> dict[str, float]:
+        """Which way (sign of y) the surface leaves each of its two end points."""
+        y = {point: float(model.frame.points[point][1]) for edge in paths[name] for point in edge}
+        first, last = paths[name][0], paths[name][-1]
+        return {first[0]: np.sign(y[first[1]] - y[first[0]]), last[1]: np.sign(y[last[0]] - y[last[1]])}
+
+    wing = [main]
+    for name in wing:  # grows while it is walked
+        ends = outward(name)
+        for other in sorted(paths):
+            if other not in wing and horizontal.get(other) and any(
+                    ends[p] * way < 0 for p, way in outward(other).items() if p in ends):
+                wing.append(other)
+    return tuple(wing)
+
+
 def layout_report(validation: ValidationResult) -> Optional[LayoutReport]:
     """Summarize where the surfaces and the CG sit. Returns None if the design did not assemble."""
     model: Optional[StructuralModel] = validation.structural_model
@@ -143,12 +174,15 @@ def layout_report(validation: ValidationResult) -> Optional[LayoutReport]:
     # model makes for its reference area. A design with none falls back to the largest surface.
     candidates = [n for n in totals if horizontal[n]] or list(totals)
     main = max(candidates, key=lambda n: totals[n][0]) if candidates else None
+    wing: tuple[str, ...] = () if main is None else (main,)
+    if main is not None and horizontal[main]:
+        wing = _wing_surfaces(model, main, horizontal)
 
     mac = mac_le_x = 0.0
     cg_frac: Optional[float] = None
     cg_x = float(validation.cg_m[0])
     if main is not None and totals[main][0] > 1e-9:
-        area, c_sq, c_x = totals[main]
+        area, c_sq, c_x = (sum(totals[name][k] for name in wing) for k in range(3))
         mac = c_sq / area
         mac_le_x = c_x / area
         if mac > 1e-9:
@@ -165,7 +199,7 @@ def layout_report(validation: ValidationResult) -> Optional[LayoutReport]:
                 le_front_x_m=max(float(np.max(np.asarray(side.station_le_m)[:, 0])) for side in sides),
                 te_aft_x_m=min(float(np.min(np.asarray(side.station_te_m)[:, 0])) for side in sides),
                 area_m2=totals[name][0],
-                is_main=name == main,
+                is_main=name in wing,
             )
         )
 
@@ -175,6 +209,7 @@ def layout_report(validation: ValidationResult) -> Optional[LayoutReport]:
         tail_x_m=min(xs),
         surfaces=surfaces,
         main_surface=main,
+        main_surfaces=wing,
         mac_m=mac,
         mac_le_x_m=mac_le_x,
         cg_x_m=cg_x,
@@ -193,6 +228,19 @@ def reference_cruise_speed(design: Design, mass_kg: float, ref_area_m2: float) -
     )
     upper = max(float(design.launch.speed_mps), MIN_REFERENCE_SPEED_MPS)
     return min(max(speed, MIN_REFERENCE_SPEED_MPS), upper)
+
+
+def _wing_reference(aero_model, layout: Optional[LayoutReport]) -> tuple[float, float, float]:
+    """Area, span and chord the reported speed and coefficients refer to: the whole main wing, however it is drawn.
+
+    The flight model normalizes by its own single reference surface, which cancels out of every force it
+    computes but not out of a printed coefficient. A wing in one piece keeps the model's own values."""
+    if layout is None or len(layout.main_surfaces) < 2:
+        return aero_model.ref_area_m2, aero_model.ref_span_m, aero_model.ref_mac_m
+    strips = [batch for name in layout.main_surfaces for batch in aero_model._batches_by_surface[name]]
+    y = np.concatenate([batch.centers_b[:, 1] for batch in strips])
+    area = sum(float(np.sum(batch.areas)) for batch in strips)
+    return area, max(0.1, float(np.ptp(y))), sum(float(np.sum(b.chords * b.areas)) for b in strips) / area
 
 
 def trim_report(design: Design, validation: ValidationResult, aero_model: object = None) -> Optional[TrimReport]:
@@ -248,7 +296,9 @@ def stability_report(
     if layout is None:
         layout = layout_report(validation)
 
-    speed = reference_cruise_speed(design, validation.mass_kg, aero_model.ref_area_m2)
+    wing_area, wing_span, wing_chord = _wing_reference(aero_model, layout)
+    speed = reference_cruise_speed(design, validation.mass_kg, wing_area)
+    area_ratio = aero_model.ref_area_m2 / wing_area
     alphas = np.radians(np.array(STABILITY_ALPHAS_DEG, dtype=float))
     cl = np.empty_like(alphas)
     cm = np.empty_like(alphas)
@@ -271,10 +321,11 @@ def stability_report(
     cn_plus = aero_model.evaluate_uniform(speed, YAW_ALPHA_DEG, YAW_SIDESLIP_DEG).Cn
     cn_minus = aero_model.evaluate_uniform(speed, YAW_ALPHA_DEG, -YAW_SIDESLIP_DEG).Cn
     cn_beta = float((cn_plus - cn_minus) / (2.0 * math.radians(YAW_SIDESLIP_DEG)))
+    cn_beta *= area_ratio * (aero_model.ref_span_m / wing_span)
     return StabilityReport(
         airspeed_mps=speed,
-        cl_alpha_per_rad=cl_alpha,
-        cm_alpha_per_rad=cm_alpha,
+        cl_alpha_per_rad=cl_alpha * area_ratio,
+        cm_alpha_per_rad=cm_alpha * area_ratio * (aero_model.ref_mac_m / wing_chord),
         static_margin_frac_mac=np_aft_of_cg_m / mac,
         neutral_point_x_m=np_x,
         neutral_point_frac_mac=np_frac,

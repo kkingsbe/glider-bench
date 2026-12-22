@@ -17,7 +17,7 @@ import zlib
 from pathlib import Path
 from typing import Any
 
-from gliderbench.config import RunConfig
+from gliderbench.config import BENCHMARK_VERSION, RunConfig
 from gliderbench.seeds import get_eval_seeds
 from gliderbench.stats import paired_comparison
 
@@ -29,7 +29,7 @@ SEED_IDS = [s.seed_id for s in SEEDS]
 
 def conditions(mode: str = "iterative", flight_budget: int | None = None, starting_design: str = "starter",
                track: str = "standard", split: str = "val", design_version: int = 1,
-               construction_class: str = "open", benchmark_version: int = 2) -> dict[str, Any]:
+               construction_class: str = "open", benchmark_version: int = BENCHMARK_VERSION) -> dict[str, Any]:
     """Conditions of a run; version 1 is a run saved before the benchmark version existed: no key at all."""
     budget = {"iterative": 20, "sample_efficient": 5, "one_shot": 0}[mode] if flight_budget is None else flight_budget
     cond = RunConfig(
@@ -38,7 +38,7 @@ def conditions(mode: str = "iterative", flight_budget: int | None = None, starti
     ).conditions()
     if benchmark_version == 1:
         cond.pop("benchmark_version")
-    elif benchmark_version != 2:
+    elif benchmark_version != BENCHMARK_VERSION:
         cond["benchmark_version"] = benchmark_version
     return cond
 

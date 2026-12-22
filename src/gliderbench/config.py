@@ -42,7 +42,13 @@ HARNESS_PROTOCOL_VERSION = 3
 # changes so that scores from before and after cannot be compared: every run records the version it
 # was made under, and runs of an older version stay viewable as an archive. Runs that recorded none
 # are version 1. Version 2: design v2 construction classes and the corrected v2 aerodynamics.
-BENCHMARK_VERSION = 2
+# Version 3: a rewritten design reference and validator messages, which change how often an agent gets
+# a valid design at all. Scoring and flight are those of version 2.
+BENCHMARK_VERSION = 3
+
+# The first version scored by today's rules and aerodynamics. The class reference gliders were measured under
+# them, so they stay valid beside any run from this version on, archived or not.
+SCORING_SINCE_VERSION = 2
 
 
 class ConfigError(ValueError):

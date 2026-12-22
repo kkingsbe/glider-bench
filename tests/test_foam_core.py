@@ -283,7 +283,7 @@ def test_a_foam_core_spar_must_fit_inside_the_section():
     data = foam_data()
     data["stock"]["rod"]["width_m"] = 0.02
     _, val = build(data)
-    assert not val.valid and any("spar_height_m" in e or "exceeds" in e for e in val.errors)
+    assert not val.valid and any("does not fit" in e for e in val.errors)
 
 
 def test_a_foam_core_station_thinner_than_4_mm_is_refused():

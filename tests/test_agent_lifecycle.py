@@ -14,6 +14,8 @@ import pytest
 
 from stub_openai_server import StubServer, _tool_call
 
+from gliderbench.config import BENCHMARK_VERSION
+
 SECRET = "sk-test-secret-1234567890"
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -124,7 +126,7 @@ def test_blank_start_runs_without_a_design_and_scores_invalid(tmp_path: Path, st
     summary = json.loads((run_dir / "run_summary.json").read_text(encoding="utf-8"))
     assert summary["conditions"]["starting_design"] == "blank"
     assert summary["conditions"]["design_version"] == version
-    assert summary["conditions"]["benchmark_version"] == 2
+    assert summary["conditions"]["benchmark_version"] == BENCHMARK_VERSION
     assert summary["submission"]["kind"] == "none"
     assert summary["scorecard"]["valid"] is False
     assert summary["scorecard"]["primary_score_m"] == 0.0

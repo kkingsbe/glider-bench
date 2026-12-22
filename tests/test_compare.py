@@ -22,6 +22,7 @@ from compare_fixtures import (
     write_scored_run,
     write_unfinished_run,
 )
+from gliderbench.config import BENCHMARK_VERSION
 from gliderbench.mission_control.compare import build_compare
 
 N_SEEDS = 20
@@ -437,31 +438,36 @@ def test_scorecard_starter_wins_over_the_class_starter(runs):
 
 def test_benchmark_version_fields_and_separate_groups(runs):
     new, old = conditions(), conditions(benchmark_version=1)
-    assert new["benchmark_version"] == 2 and "benchmark_version" not in old
+    assert new["benchmark_version"] == BENCHMARK_VERSION and "benchmark_version" not in old
     write_scored_run(runs, "n1", model=QWEN, model_config=QWEN_A, score=20.0, cond=new)
     write_scored_run(runs, "o1", model=QWEN, model_config=QWEN_A, score=21.0, cond=old)
     write_scored_run(runs, "o2", model=QWEN, model_config=QWEN_A, score=22.0, cond=old, no_cond=True)  # saved with no conditions at all
     write_unfinished_run(runs, "un", status="stopped", model=QWEN, model_config=QWEN_A, cond=new)
     write_unfinished_run(runs, "uo", status="stopped", model=QWEN, model_config=QWEN_A, cond=old)
     data = compare(runs)
-    assert data["benchmark_version"] == 2
+    assert data["benchmark_version"] == BENCHMARK_VERSION
     versions = sorted((g["benchmark_version"], g["legacy"], sorted(r["run_id"] for r in g["runs"])) for g in data["groups"])
-    assert versions == [(1, False, ["o1"]), (1, True, ["o2"]), (2, False, ["n1"])]
+    assert versions == [(1, False, ["o1"]), (1, True, ["o2"]), (BENCHMARK_VERSION, False, ["n1"])]
     by_id = {u["run_id"]: u for u in data["unfinished"]}
-    assert by_id["un"]["benchmark_version"] == 2 and by_id["uo"]["benchmark_version"] == 1
+    assert by_id["un"]["benchmark_version"] == BENCHMARK_VERSION and by_id["uo"]["benchmark_version"] == 1
     group_ver = {g["key"]: g["benchmark_version"] for g in data["groups"]}
-    assert group_ver[by_id["un"]["group_key"]] == 2  # a new unfinished run lands in the current group
+    assert group_ver[by_id["un"]["group_key"]] == BENCHMARK_VERSION  # a new unfinished run lands in the current group
     assert group_ver[by_id["uo"]["group_key"]] == 1  # an old one never lands in it
     assert by_id["uo"]["group_key"] != by_id["un"]["group_key"]
 
 
-def test_archived_v2_group_has_no_class_reference(runs):
-    """The class references were measured under the current benchmark version: an archived group gets none."""
+def test_a_group_has_a_class_reference_only_if_todays_rules_scored_it(runs):
+    """The class references were measured under the scoring in use since version 2. A version 1 group gets none. An
+    archived version 2 group keeps its own."""
     chuck = dict(design_version=2, construction_class="chuck")
-    write_scored_run(runs, "new", model=QWEN, model_config=QWEN_A, score=20.0, cond=conditions(**chuck))
-    write_scored_run(runs, "old", model=QWEN, model_config=QWEN_A, score=21.0, cond=conditions(benchmark_version=1, **chuck))
+    for run_id, version, score in (("new", BENCHMARK_VERSION, 20.0), ("two", 2, 20.5), ("old", 1, 21.0)):
+        write_scored_run(runs, run_id, model=QWEN, model_config=QWEN_A, score=score,
+                         cond=conditions(benchmark_version=version, **chuck))
     by_version = {g["benchmark_version"]: g for g in build_compare(runs, None, now=NOW)["groups"]}
-    assert by_version[2]["reference"]["name"] == "reference_chuck_v2" and by_version[2]["starter"] is not None
+    assert set(by_version) == {1, 2, BENCHMARK_VERSION}  # still three separate groups
+    for version in (2, BENCHMARK_VERSION):
+        assert by_version[version]["reference"]["name"] == "reference_chuck_v2"
+        assert by_version[version]["starter"] is not None
     assert by_version[1]["reference"] is None and by_version[1]["starter"] is None
 
 
@@ -484,4 +490,4 @@ def test_unfinished_run_without_a_recorded_version_is_version_one(runs):
 def test_http_compare_carries_the_server_version(server):
     srv, runs_dir = server
     st, data = http_get(srv, "/api/compare")
-    assert st == 200 and data["benchmark_version"] == 2 and data["groups"] == []
+    assert st == 200 and data["benchmark_version"] == BENCHMARK_VERSION and data["groups"] == []

@@ -918,7 +918,7 @@ def paths_fingerprint(run_dir: Path) -> tuple[Any, ...]:
 def _run_reference(run_dir: Path, summary: dict[str, Any], ledger: dict[str, Any]) -> dict[str, Any] | None:
     """The reference design a run's score is read against, or None when its conditions have none.
 
-    A design v1 run has `classic_balsa`. A design v2 run of the current benchmark version has its
+    A design v1 run has `classic_balsa`. A design v2 run scored by today's rules has its
     class's hand-built reference glider (`data/class_references.json`), measured on the standard
     track's validation seeds."""
     conditions = summary.get("conditions") if isinstance(summary.get("conditions"), dict) else {}
@@ -930,10 +930,10 @@ def _run_reference(run_dir: Path, summary: dict[str, Any], ledger: dict[str, Any
                          ledger.get("design_version"), default=1)
     if version != 2:
         return dict(REFERENCE_DESIGN)
-    from gliderbench.config import BENCHMARK_VERSION
+    from gliderbench.config import SCORING_SINCE_VERSION
 
-    if _benchmark_version(conditions, live, params, ledger) != BENCHMARK_VERSION:
-        return None  # an archived design v2 run: the class references were measured under the current rules
+    if _benchmark_version(conditions, live, params, ledger) < SCORING_SINCE_VERSION:
+        return None  # scored by other rules than the class references were measured under
     track = conditions.get("track") or params.get("track") or "standard"
     split = conditions.get("split") or params.get("split") or "val"
     if track != "standard" or split != "val":

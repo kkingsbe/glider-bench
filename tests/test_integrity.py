@@ -101,7 +101,7 @@ def test_schema_reference_is_provisioned_for_both_starting_points(tmp_path: Path
             assert "structure.spar_width_m" in text
             assert "schema_version" not in text
         else:
-            assert "| `bodies` | ID map to BodySpec | no | `{}` |" in text
+            assert "| `bodies` | map from body ID to BodySpec | no | `{}` |" in text
             assert "schema_version: 2" in text
             assert "bridged_tips" not in ws.prompt_text and "starter_glider" not in ws.prompt_text
             assert "BoomSpec" not in text and "parent_station" not in text
@@ -871,9 +871,9 @@ def test_benchmark_version_is_a_condition_not_a_setting() -> None:
 
     from gliderbench.config import BENCHMARK_VERSION, condition_key, run_fingerprint
 
-    assert BENCHMARK_VERSION == 2
+    assert BENCHMARK_VERSION == 3
     rc = resolve_run_config()
-    assert rc.benchmark_version == BENCHMARK_VERSION and rc.conditions()["benchmark_version"] == 2
+    assert rc.benchmark_version == BENCHMARK_VERSION and rc.conditions()["benchmark_version"] == 3
     assert "benchmark_version" not in inspect.signature(resolve_run_config).parameters
     # a saved run's own conditions are returned as they were: an old run has no version, so it reads as 1
     old = {k: v for k, v in rc.conditions().items() if k != "benchmark_version"}
@@ -884,4 +884,4 @@ def test_benchmark_version_is_a_condition_not_a_setting() -> None:
     assert condition_label(old) == condition_label(rc.conditions())  # the label does not change
     # a sweep must not reuse a result from an older benchmark
     kw = dict(model="m", base_url="http://x", temperature=0.6, max_tokens=4096, prompt_fingerprint="p")
-    assert run_fingerprint(rc, **kw) != run_fingerprint(dataclasses.replace(rc, benchmark_version=1), **kw)
+    assert run_fingerprint(rc, **kw) != run_fingerprint(dataclasses.replace(rc, benchmark_version=2), **kw)

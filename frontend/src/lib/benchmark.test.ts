@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  KNOWN_BENCHMARK_VERSION,
   effectiveView,
   hashWithView,
   isArchived,
@@ -20,7 +21,8 @@ describe("isArchived", () => {
   });
   it("treats a run page's version as archived when lower than the known one", () => {
     expect(isArchivedRun(1)).toBe(true);
-    expect(isArchivedRun(2)).toBe(false);
+    expect(isArchivedRun(KNOWN_BENCHMARK_VERSION - 1)).toBe(true);
+    expect(isArchivedRun(KNOWN_BENCHMARK_VERSION)).toBe(false);
     expect(isArchivedRun(undefined)).toBe(false);
     expect(isArchivedRun(1, 1)).toBe(false);
   });

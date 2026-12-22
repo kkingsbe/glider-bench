@@ -37,6 +37,7 @@ from soarsim.schema import (
     BoomSpec,
     CrossSectionShape,
     Design,
+    DesignErrors,
     GliderDesignV2,
     LiftingSurfaceSpec,
     body_to_frame,
@@ -1226,22 +1227,29 @@ def _flat_plate_summary(thickness_over_chord: float) -> AirfoilGeometrySummary:
         max_thickness_frac=thickness_over_chord)
 
 
-def _check_surface(s, construction, _check_airfoil, errors, fractions=None, has_spar=True, plate_thickness_m=None):
+def _check_surface(s, construction, _check_airfoil, errors, fractions=None, has_spar=True, plate_thickness_m=None,
+                   station_labels=None, stock_id=None):
     """Shared construction and station checks for both input formats.
 
     A v2 surface without a spar skips every check on the spar member itself. A `plate` surface
-    (`plate_thickness_m` given) has no airfoil to check and no internal space for a spar to fit."""
+    (`plate_thickness_m` given) has no airfoil to check and no internal space for a spar to fit.
+    Messages use the v1 field names unless v2 gives its own `station_labels` and `stock_id`. Stations with
+    the same label are one section, so it is reported once."""
+    labels = station_labels or [f"section {idx}" for idx in range(len(s.sections))]
+    spar_width, spar_wall = (("spar_width_m", "spar_wall_thickness_m") if stock_id is None else
+                             (f"stock {stock_id!r} width_m", f"stock {stock_id!r} wall_thickness_m"))
     c_prof = get_construction_profile(construction)
     st = s.structure
     spar_h = st.spar_height_m or st.spar_width_m
     if has_spar and (st.spar_width_m < MIN_SPAR_DIM_M or spar_h < MIN_SPAR_DIM_M):
         errors.append(
-            f"Surface {s.name!r} spar dimensions ({st.spar_width_m:.4f} x {spar_h:.4f} m) "
+            f"Surface {s.name!r} spar{'' if stock_id is None else f' stock {stock_id!r}'} dimensions "
+            f"({st.spar_width_m:.4f} x {spar_h:.4f} m) "
             f"below minimum {MIN_SPAR_DIM_M} m"
         )
     if has_spar and st.spar_wall_thickness_m is not None and st.spar_wall_thickness_m < MIN_WALL_THICKNESS_M:
         errors.append(
-            f"Surface {s.name!r} spar_wall_thickness_m={st.spar_wall_thickness_m:.4f} m "
+            f"Surface {s.name!r} {spar_wall}={st.spar_wall_thickness_m:.4f} m "
             f"below minimum {MIN_WALL_THICKNESS_M} m"
         )
     min_rib_t = c_prof.min_rib_thickness_m if construction == "printed_pla" else MIN_RIB_THICKNESS_M
@@ -1274,12 +1282,16 @@ def _check_surface(s, construction, _check_airfoil, errors, fractions=None, has_
 
     # Airfoils & spar-inside-airfoil check at every station
     sec_airfoils: list[AirfoilGeometrySummary] = []
+    reported: set[str] = set()
+    all_errors = errors
     for idx, sec in enumerate(s.sections):
+        errors = all_errors if labels[idx] not in reported else []
+        reported.add(labels[idx])
         if construction == "plate":
             sec_airfoils.append(_flat_plate_summary(plate_thickness_m / sec.chord_m))
             if has_spar and st.spar_width_m > 0.4 * sec.chord_m:
                 errors.append(
-                    f"Surface {s.name!r} section {idx}: spar_width_m={st.spar_width_m:.4f} m "
+                    f"Surface {s.name!r} {labels[idx]}: {spar_width}={st.spar_width_m:.4f} m "
                     f"exceeds 40% of local chord ({sec.chord_m:.4f} m)"
                 )
             continue
@@ -1287,33 +1299,38 @@ def _check_surface(s, construction, _check_airfoil, errors, fractions=None, has_
         sec_airfoils.append(af_sum)
         if not af_sum.valid:
             for err in af_sum.errors:
-                errors.append(f"Surface {s.name!r} section {idx}: {err}")
+                errors.append(f"Surface {s.name!r} {labels[idx]}: {err}")
         fraction = st.spar_x_frac if fractions is None else fractions[idx]
         local_t = af_sum.thickness_at(fraction) * sec.chord_m
         if construction == "foamboard":
             max_t_m = af_sum.max_thickness_frac * sec.chord_m
             if max_t_m < FOAMBOARD_SHEET_THICKNESS_M - 1e-4:
                 errors.append(
-                    f"Surface {s.name!r} section {idx}: max airfoil thickness {max_t_m*1e3:.2f} mm "
+                    f"Surface {s.name!r} {labels[idx]}: max airfoil thickness {max_t_m*1e3:.2f} mm "
                     f"is thinner than 5.0 mm foamboard sheet"
                 )
         if construction == "foam_core":
             max_t_m = af_sum.max_thickness_frac * sec.chord_m
             if max_t_m < FOAM_CORE_MIN_THICKNESS_M - 1e-9:
                 errors.append(
-                    f"Surface {s.name!r} section {idx}: max airfoil thickness {max_t_m*1e3:.2f} mm "
+                    f"Surface {s.name!r} {labels[idx]}: max airfoil thickness {max_t_m*1e3:.2f} mm "
                     f"is thinner than the {FOAM_CORE_MIN_THICKNESS_M*1e3:.1f} mm minimum a hot wire can cut"
                 )
         avail_h = local_t - 2.0 * SKIN_CLEARANCE_M
         if has_spar and spar_h > avail_h:
             errors.append(
-                f"Surface {s.name!r} section {idx}: spar_height_m={spar_h*1e3:.2f} mm "
+                f"Surface {s.name!r} {labels[idx]}: stock {stock_id!r} height_m={spar_h:.4f} m does not fit: the "
+                f"internal airfoil thickness is {max(0.0, avail_h):.4f} m at `spar_x_frac` {fraction:.2f} "
+                f"({local_t:.4f} m less {2*SKIN_CLEARANCE_M:g} m clearance). Use a lower stock, a longer chord or a "
+                f"thicker airfoil"
+                if stock_id is not None else
+                f"Surface {s.name!r} {labels[idx]}: spar_height_m={spar_h*1e3:.2f} mm "
                 f"exceeds available internal airfoil thickness {max(0.0, avail_h)*1e3:.2f} mm "
                 f"at x/c={fraction:.2f} (local t={local_t*1e3:.2f} mm, clearance={2*SKIN_CLEARANCE_M*1e3:.2f} mm)"
             )
         if has_spar and st.spar_width_m > 0.4 * sec.chord_m:
             errors.append(
-                f"Surface {s.name!r} section {idx}: spar_width_m={st.spar_width_m:.4f} m "
+                f"Surface {s.name!r} {labels[idx]}: {spar_width}={st.spar_width_m:.4f} m "
                 f"exceeds 40% of local chord ({sec.chord_m:.4f} m)"
             )
 
@@ -1371,11 +1388,16 @@ def validate_design(
             ext_validator = None
 
     if isinstance(design, GliderDesignV2):
-        from .assembly import assemble
+        from .assembly import assemble, design_warnings
+        warnings = design_warnings(design)
         try:
-            return assemble(design, _airfoil_checker(ext_validator), errors, rules)
+            result = assemble(design, _airfoil_checker(ext_validator), errors, rules)
+        except DesignErrors as exc:
+            return ValidationResult(False, errors + exc.errors, warnings)
         except (ValueError, ArithmeticError, RuntimeError, np.linalg.LinAlgError) as exc:
-            return ValidationResult(False, errors + [str(exc)])
+            return ValidationResult(False, errors + [str(exc)], warnings)
+        result.warnings = warnings
+        return result
 
     # 1. Identify primary boom
     boom_map: dict[str, BoomSpec] = {b.name: b for b in design.booms}

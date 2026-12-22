@@ -114,7 +114,7 @@ def test_covering_and_grade_follow_the_surface_method():
     assert val.valid  # a balsa_rib wing on a foamboard design may be covered
     data = mixed()
     data["surfaces"]["main_wing"]["structure"]["covering"] = "tissue"
-    with pytest.raises(ValidationError, match="main_wing.*balsa_rib surface, not foamboard"):
+    with pytest.raises(ValidationError, match="main_wing.*`covering`.*balsa_rib or foam_core surface, not foamboard"):
         design_from_yaml(yaml.safe_dump(data))
 
 

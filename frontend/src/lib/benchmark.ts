@@ -5,7 +5,7 @@
  */
 
 /** The newest benchmark version this build knows; the run page falls back to it when the server's own is not at hand. */
-export const KNOWN_BENCHMARK_VERSION = 2;
+export const KNOWN_BENCHMARK_VERSION = 3;
 
 export type BenchmarkView = "current" | "archive";
 
@@ -73,4 +73,4 @@ export function hashWithView(hash: string, view: BenchmarkView): string {
 
 /** What the archive is, in one plain sentence; shown beside the switch while the archive is the view. */
 export const ARCHIVE_NOTE =
-  "The archive holds runs scored before the construction classes and the corrected aerodynamics. Their scores are not comparable with current runs.";
+  "The archive holds runs made under earlier versions of the benchmark, with other rules or other instructions. Their scores are not comparable with current runs.";

@@ -11,7 +11,7 @@ import time
 from pathlib import Path
 from typing import Any
 
-from gliderbench.config import BENCHMARK_VERSION, DEFAULT_BUDGET_BY_MODE
+from gliderbench.config import BENCHMARK_VERSION, DEFAULT_BUDGET_BY_MODE, SCORING_SINCE_VERSION
 from gliderbench.redteam_v2 import load_class_references
 from gliderbench.run_groups import (
     group_by_conditions,
@@ -258,9 +258,9 @@ def _build_group(g: dict[str, Any], unfinished: list[dict[str, Any]]) -> dict[st
     if on_standard_val and cond.get("design_version", 1) == 1:
         # The v1 reference design was measured on the validation seeds of the standard track.
         reference = {"name": REFERENCE_DESIGN["name"], "score_m": REFERENCE_DESIGN["primary_score_m"]}
-    elif on_standard_val and cond.get("design_version") == 2 and _version_of(cond.get("benchmark_version")) == BENCHMARK_VERSION:
+    elif on_standard_val and cond.get("design_version") == 2 and _version_of(cond.get("benchmark_version")) >= SCORING_SINCE_VERSION:
         # A v2 class has its own reference and starter, measured the same way (data/class_references.json)
-        # under the current benchmark version: an archived group was scored by other rules and has neither.
+        # under today's scoring: a group from before it was scored by other rules and has neither.
         known = load_class_references().get(class_id) or {}
         reference = known.get("reference")
         if starter is None and known.get("starter_score_m") is not None:
