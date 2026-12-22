@@ -7,7 +7,7 @@ import { LineMaterial } from "three/addons/lines/LineMaterial.js";
 import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { b2t, FALLBACK_SPEC, meshOrigin, p2t, type MeshOrigin } from "./frames";
-import type { PlateKit } from "./kit";
+import { PATTERN_GAIN, type PlateKit } from "./kit";
 import { materialLook } from "./materials";
 import type { Role } from "./palette";
 import { partGeometry } from "./partGeometry";
@@ -33,10 +33,16 @@ interface Fill {
   xray: number;
 }
 
-/** One component's fills and lines: what a break recolours. */
+/** A component's outline, and its width when nothing is highlighted. */
+interface Wire {
+  mat: LineMaterial;
+  width: number;
+}
+
+/** One component's fills and lines: what a break recolours and a highlight picks out. */
 export interface Comp {
   fills: Fill[];
-  wires: LineMaterial[];
+  wires: Wire[];
   /** What a skin covers. Hidden while every skin is opaque: it lies so close under the skin that its lines would show through. */
   inside?: { covers: Fill[]; objects: THREE.Object3D[] };
 }
@@ -86,6 +92,12 @@ const XRAY: Partial<Record<PartRole, number>> = {
 };
 /** A failed joint, in metres: large enough to see from the chase camera. */
 const FAILED_JOINT_RADIUS = 0.025;
+/** A joint picked in the parts list: larger than life, or it could not be found. */
+const LIT_JOINT_RADIUS = 0.008;
+/** While parts are highlighted: how much the others still cover, how strong their lines are, and how much heavier the picked ones' lines. */
+const FADED_FILL = 0.12;
+const FADED_WIRE = 0.3;
+const LIT_WIRE = 2.4;
 
 /** The airframe's parts as meshes. Parts of one component that look alike and fade alike share a mesh, and its lines are in one or two sets. */
 function addParts(
@@ -101,6 +113,7 @@ function addParts(
     xray: number;
     positions: number[];
     normals: number[];
+    uvs: number[];
     index: number[];
   }
   type Edges = Record<AirframePart["layer"], number[]>;
@@ -131,12 +144,14 @@ function addParts(
           xray,
           positions: [],
           normals: [],
+          uvs: [],
           index: [],
         }),
       );
     const base = b.positions.length / 3;
     for (const v of t.positions) b.positions.push(v);
     for (const v of t.normals) b.normals.push(v);
+    for (const v of t.uvs) b.uvs.push(v);
     for (const i of t.index) b.index.push(base + i);
     for (const v of t.edges) comp.edges[part.layer].push(v);
   }
@@ -145,13 +160,14 @@ function addParts(
     const objects: THREE.Object3D[] = [];
     const comp: Comp = { fills: [], wires: [] };
     for (const b of fills.values()) {
-      const { token: role, opacity } = materialLook(b.material);
+      const { token: role, opacity, pattern } = materialLook(b.material);
       const clear = opacity < 1;
       const mat = kit.lambertMat(
         role,
         {
           transparent: clear,
           opacity,
+          map: pattern && kit.pattern(pattern),
           depthWrite: !clear,
           side: clear ? THREE.DoubleSide : THREE.FrontSide,
           // behind its own lines, which lie on the surface
@@ -159,10 +175,11 @@ function addParts(
           polygonOffsetFactor: 1,
           polygonOffsetUnits: 1,
         },
-        PART_GAIN,
+        pattern ? PART_GAIN * PATTERN_GAIN : PART_GAIN,
       );
       const geo = positions(b.positions);
       geo.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(b.normals), 3));
+      geo.setAttribute("uv", new THREE.BufferAttribute(new Float32Array(b.uvs), 2));
       geo.setIndex(b.index);
       const mesh = new THREE.Mesh(geo, mat);
       // see-through layers are drawn from the inside out
@@ -177,10 +194,11 @@ function addParts(
       if (!edges[layer].length) continue;
       const geo = new LineSegmentsGeometry();
       geo.setPositions(edges[layer]);
-      const wire = kit.fatMat("ink", layer === "outside" ? 1 : 0.6);
+      const width = layer === "outside" ? 1 : 0.6;
+      const wire = kit.fatMat("ink", width);
       const lines = new LineSegments2(geo, wire);
       into.add(lines);
-      comp.wires.push(wire);
+      comp.wires.push({ mat: wire, width });
       if (layer === "inside") objects.push(lines);
     }
     if (covers.length && objects.length) comp.inside = { covers, objects };
@@ -312,7 +330,7 @@ export function buildGlider(
     if (!ghost)
       comps.set(key, {
         fills: [{ mat: fill, role: "ink", opacity: PANEL_OPACITY, xray: 1 }],
-        wires: [wire],
+        wires: [{ mat: wire, width: wire.linewidth }],
       });
   }
 
@@ -349,26 +367,42 @@ export interface Look {
   /** The components that have broken or come off. */
   broken: ReadonlySet<string>;
   xray: boolean;
+  /** The components picked in the parts list. */
+  lit?: ReadonlySet<string> | null;
 }
 
-/** Colour what is broken red and fade it, fade the skins under X-ray, and give everything else its own look back. */
+/** Set how much a material covers. Opaque and see-through are different shader programs. */
+function setOpacity(m: THREE.Material, opacity: number): void {
+  m.opacity = opacity;
+  const clear = opacity < 1;
+  if (m.transparent === clear) return;
+  m.transparent = clear;
+  m.depthWrite = !clear;
+  m.needsUpdate = true;
+}
+
+/** Colour what is broken red and fade it, fade the skins under X-ray and everything but the highlighted parts, and give the rest its own look back. */
 export function applyLook(
   kit: Pick<PlateKit, "setRole">,
   { comps, joints, marks }: Pick<BuiltGlider, "comps" | "joints" | "marks">,
-  { broken, xray }: Look,
+  { broken, xray, lit = null }: Look,
 ): void {
+  const picking = [...(lit ?? [])].some((c) => comps.has(c) || joints.has(c));
   for (const [name, { fills, wires, inside }] of comps) {
     const gone = isBroken(name, broken);
-    for (const wire of wires) kit.setRole(wire, gone ? "brk" : "ink");
+    const picked = picking && lit!.has(name);
+    const faded = picking && !picked;
+    for (const { mat, width } of wires) {
+      kit.setRole(mat, gone ? "brk" : "ink");
+      mat.linewidth = picked ? width * LIT_WIRE : width;
+      setOpacity(mat, faded ? FADED_WIRE : 1);
+    }
     for (const f of fills) {
       kit.setRole(f.mat, gone ? "brk" : f.role);
-      f.mat.opacity = Math.min(f.opacity, gone ? BROKEN_OPACITY : 1, xray ? f.xray : 1);
-      const clear = f.mat.opacity < 1;
-      if (f.mat.transparent !== clear) {
-        f.mat.transparent = clear;
-        f.mat.depthWrite = !clear;
-        f.mat.needsUpdate = true; // opaque and see-through are different shader programs
-      }
+      setOpacity(
+        f.mat,
+        Math.min(f.opacity, gone ? BROKEN_OPACITY : 1, xray ? f.xray : 1, faded ? FADED_FILL : 1),
+      );
     }
     if (inside) {
       const seen = inside.covers.some((f) => f.mat.opacity < 1);
@@ -377,14 +411,15 @@ export function applyLook(
   }
   for (const [name, { dot, radius }] of joints) {
     const failed = broken.has(name);
-    dot.visible = failed || xray;
-    dot.scale.setScalar(failed ? FAILED_JOINT_RADIUS : radius);
+    const picked = picking && lit!.has(name);
+    dot.visible = failed || picked || (xray && !picking);
+    dot.scale.setScalar(failed ? FAILED_JOINT_RADIUS : picked ? LIT_JOINT_RADIUS : radius);
     kit.setRole(dot.material, failed ? "brk" : "ink");
-    // a joint sits inside the members it bonds: the mark for a failed one is drawn over them
-    dot.material.depthTest = !failed;
-    dot.renderOrder = failed ? 3 : 0;
+    // a joint sits inside the members it bonds: the mark for a failed or picked one is drawn over them
+    dot.material.depthTest = !(failed || picked);
+    dot.renderOrder = failed || picked ? 3 : 0;
   }
-  if (marks) marks.visible = xray;
+  if (marks) marks.visible = xray && !picking;
 }
 
 // ---------------------------------------------------------------- ground

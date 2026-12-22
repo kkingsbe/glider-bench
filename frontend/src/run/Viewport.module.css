@@ -76,6 +76,25 @@
   position: absolute;
   inset: 0;
 }
+/* The HUD on the left and the parts list on the right. On a small stage the list goes under the HUD, so the two never overlap. */
+.over {
+  position: absolute;
+  inset: var(--s2);
+  display: flex;
+  justify-content: space-between;
+  align-items: flex-start;
+  gap: var(--s2);
+  pointer-events: none;
+}
+.over[data-compact="1"] {
+  flex-direction: column;
+  justify-content: flex-start;
+}
+.over[data-compact="1"] > :nth-child(2) {
+  flex: 0 1 auto;
+  align-self: flex-end;
+  width: min(300px, 100%);
+}
 .stageNote {
   position: absolute;
   inset: 0;
@@ -144,9 +163,7 @@
 }
 
 /* The viewport bar adapts to the right column's own width (it also depends on the 980px single-column switch).
-   Order of giving up words: Reset view, Auto-rotate, X-ray, Wind, Expand. The Chase/Orbit/Side/Top words go last: the tools scroll before that. */
-/* The viewport bar adapts to the right column's own width (it also depends on the 980px single-column switch).
-   Order of giving up words: Reset view, Auto-rotate, X-ray, Wind, Expand. The Chase/Orbit/Side/Top words go last: the tools scroll before that. */
+   Order of giving up words: Reset view, Auto-rotate, X-ray, Parts, Wind, Expand. The Chase/Orbit/Side/Top words go last: the tools scroll before that. */
 @container viz (max-width: 720px) {
   .vbar[data-view="replay"] .reset .lbl {
     display: none;
@@ -162,24 +179,40 @@
     display: none;
   }
 }
-@container viz (max-width: 690px) {
+@container viz (max-width: 770px) {
   .vbar[data-view="model"] .reset .lbl {
     display: none;
   }
 }
-@container viz (max-width: 630px) {
+@container viz (max-width: 710px) {
   .vbar[data-view="model"] .rotate .lbl {
     display: none;
   }
 }
-@container viz (max-width: 540px) {
+@container viz (max-width: 625px) {
   .vbar[data-view="model"] .xray .lbl {
     display: none;
   }
 }
-@container viz (max-width: 500px) {
+@container viz (max-width: 580px) {
+  .vbar[data-view="model"] .partsTool .lbl {
+    display: none;
+  }
+}
+@container viz (max-width: 530px) {
   .vbar[data-view="model"] .expand .lbl {
     display: none;
+  }
+}
+/* Only icons are left: closer together, they fit down to 400px. */
+@container viz (max-width: 445px) {
+  .vbar[data-view="model"] .tool {
+    width: 24px;
+    padding: 0;
+    justify-content: center;
+  }
+  .vbar[data-view="model"] .vctl {
+    gap: 2px;
   }
 }
 @container viz (max-width: 460px) {

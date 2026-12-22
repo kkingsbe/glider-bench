@@ -12,7 +12,7 @@ In order. How they are split between subagents is up to the session doing the ph
 
 ### 1. Geometry carries texture coordinates in metres
 
-- [ ] Done
+- [x] Done
 
 Every shape's geometry includes texture coordinates measured in metres: the first along the part's length (the span for lofts, the axis for bars and pods, the chord for ribs), the second around or across it. A texture is therefore the same real size on every glider and doesn't stretch on a tapered wing.
 
@@ -23,7 +23,7 @@ Every shape's geometry includes texture coordinates measured in metres: the firs
 
 ### 2. Every material has a texture
 
-- [ ] Done
+- [x] Done
 
 Textures are generated in code as greyscale patterns that lighten or darken the material's colour, so they follow the theme and the break colour without being remade. They match the Materials table in the README:
 
@@ -45,7 +45,7 @@ Foamboard, lead, film and tape have none. A pattern changes brightness by at mos
 
 ### 3. The server lists the parts with their masses
 
-- [ ] Done
+- [x] Done
 
 `describe_airframe` also returns `rows`, one for each surface, bare member, pod and point with ballast, and one for all glue joints together. A row's mass is the sum of the simulator's own `component_masses` for its components, and every component belongs to exactly one row, so the rows add up to the design's mass. A surface row includes its spar.
 
@@ -78,7 +78,7 @@ Labels come from the design's own names, with underscores turned into spaces and
 
 ### 4. The 3D view can highlight a row
 
-- [ ] Done
+- [x] Done
 
 The page can ask the view to highlight a set of components. Those parts keep their colours and get heavier edges, inside parts included, and everything else fades. If the highlighted part is hidden inside a skin, such as ballast in a pod, the skin fades enough to show it. Clearing the highlight restores the previous look, whether X-ray is on or off. Highlighting applies only to the Model view, and doesn't rebuild the glider.
 
@@ -89,7 +89,7 @@ The page can ask the view to highlight a set of components. Those parts keep the
 
 ### 5. The parts list panel
 
-- [ ] Done
+- [x] Done
 
 The Model view has a panel in its top right corner, styled like the HUD. Each row shows a swatch of its main material, the label, the detail text and the mass in grams. The last line is the total, which matches the HUD's Mass to the digit shown. Pointing at a row or focusing it highlights its parts; leaving it clears the highlight.
 
@@ -103,7 +103,7 @@ Swatches use the same colour tokens as the 3D view and are decorative: the mater
 
 ### 6. The frontend README covers textures and the parts list
 
-- [ ] Done
+- [x] Done
 
 The section explains how to add a material: its colour token, its entry in the material table, and its pattern. It also says that masses come from the simulator and are never worked out in the viewer.
 
@@ -141,4 +141,11 @@ When it passes: set this phase to `done` in the README's table and make one comm
 
 ## Deviations
 
-Nothing recorded. <!-- The executing session replaces this with one line per difference between what was planned and what was built, and why. -->
+- The balance marker is hidden while a row is highlighted. It sits where the ballast and glue joints often are, and covered them.
+- Joint and spar marks from X-ray are hidden while a row is highlighted too, and highlighted joints are drawn larger than life (8 mm) and on top, or they couldn't be found.
+- Ballast rows give the size of the ball that is drawn (*Lead, 27.6 mm across*), and pod rows give wall, length and diameter. The plan had no example for either.
+- A v1 design's film covering is named *light iron-on film*, the simulator's default. v1 has no covering choice.
+- A mass under 0.05 g is written *<0.1 g* instead of *0.0 g*.
+- When the list is opened by hand on a small stage, it goes under the HUD, so the two still don't overlap. The choice holds until the stage goes from small to normal or back.
+- On a run page about 1400 px wide, the open list covers one wing tip at the default camera. Hiding the list, Expand or turning the glider shows it.
+- The narrow toolbar's breakpoints moved again to make room for the Parts button, and below 445 px its icons sit closer together.

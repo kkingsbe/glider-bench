@@ -140,6 +140,7 @@ export class PlateController implements Plate {
   };
   private sceneL = new Set<() => void>();
   private sceneVersion = 0;
+  private lit: ReadonlySet<string> | null = null;
 
   constructor(opts: { api: Api; runId: string; mode?: PlateMode }) {
     this.api = opts.api;
@@ -308,6 +309,7 @@ export class PlateController implements Plate {
     const origin = this.S.view === "model" ? "stage" : "cg";
     const sig = `${meshSignature(spec)}|${origin}|${wantCg ? wantCg.join(",") : ""}${spec ? "" : "|glyph"}`;
     if (sig === this.gliderKey.sig) return;
+    this.lit = null; // it named parts of the glider that is going
     this.gliderKey = { spec, cg: wantCg, origin, glyph: this.S.view !== "model", sig };
     this.bump("glider");
   }
@@ -596,6 +598,16 @@ export class PlateController implements Plate {
     this.requestRender();
     this.emitState();
   };
+  highlight = (components: readonly string[] | null): void => {
+    if (!components && !this.lit) return;
+    this.lit = components && new Set(components);
+    this.pose();
+    this.requestRender();
+  };
+  /** What is highlighted now: like X-ray, only ever in the Model view. */
+  get litNow(): ReadonlySet<string> | null {
+    return this.S.view === "model" ? this.lit : null;
+  }
   /** X-ray belongs to the Model view: the setting is kept, but shows nowhere else. */
   get xrayOn(): boolean {
     return this.S.xray && this.S.view === "model";

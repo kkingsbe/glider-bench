@@ -2,7 +2,8 @@
 
 This is the only place that knows what each build method looks like. It turns a design and its
 validation result into parts, each with a material and one of a few plain shapes (loft, rib,
-bar, ellipsoid, sphere), and the browser only draws shapes. The types are in `frontend/src/plate/types.ts`.
+bar, ellipsoid, sphere), and the browser only draws shapes. It also groups the components into the
+rows of the parts list, with the masses the simulator gave them. The types are in `frontend/src/plate/types.ts`.
 
 It lives here and not in `soarsim` on purpose: `simulator_fingerprint` hashes every file of that
 package, so a drawing change there would make every finished run look out of date.
@@ -34,29 +35,44 @@ JOINT_RADIUS_M = 0.003
 
 
 def describe_airframe(design: Any, validation: ValidationResult) -> dict[str, Any]:
-    """`{"outlines": {key: outline}, "parts": [part]}` of a validated design (v1 or v2)."""
+    """`{"outlines": {key: outline}, "parts": [part], "rows": [row]}` of a validated design (v1 or v2)."""
     model = validation.structural_model
     if model is None:
-        return {"outlines": {}, "parts": []}
+        return {"outlines": {}, "parts": [], "rows": []}
     outlines = _Outlines()
     parts: list[dict[str, Any]] = []
+    rows = _Rows(validation.component_masses)
     v2 = isinstance(design, GliderDesignV2)
     for surface in _surfaces(design, model):
-        parts.extend(_surface_parts(*surface, outlines))
+        name, structure, method, stock, tabs, _ = surface
+        mine = list(_surface_parts(*surface, outlines))
+        parts.extend(mine)
+        rows.add("surface", name, _surface_detail(structure, method, stock, tabs, mine), [p["material"] for p in mine],
+                 [p["component"] for p in mine])
     sections = {f"boom:{b.name}": b for b in getattr(design, "booms", None) or []}
     for boom in model.booms.values():
         stock = design.stock[design.members[boom.component_id.split(":")[1]].stock] if v2 else sections[boom.component_id]
         parts.append(_part(boom.component_id, "member", "outside", boom.material,
                            _bar(boom.start_m, boom.end_m, boom.basis[:, 2], stock)))
+        rows.add("member", boom.component_id.split(":")[1], _section_text(stock, boom.material), [boom.material], [boom.component_id])
     for pod in model.pods:
         parts.append(_part(pod.component_id, "pod", "outside", pod.material, {
             "shape": "ellipsoid", "center": _vec(pod.centroid_m), "axis": _vec(pod.axis),
             "length_m": _num(pod.length_m), "diameter_m": _num(pod.max_diameter_m)}))
-    parts.extend(_ballast_parts(model.ballasts))
+        rows.add("pod", pod.component_id.split(":")[1],
+                 f"{_name(pod.material)} shell {_mm(pod.wall_thickness_m)} mm, {_mm(pod.length_m)} × {_mm(pod.max_diameter_m)} mm",
+                 [pod.material], [pod.component_id])
+    for group in _ballast_groups(model.ballasts):
+        radius = (3.0 * sum(b.mass_kg for b in group) / mat.BALLAST_DENSITY_KG_M3 / (4.0 * math.pi)) ** (1.0 / 3.0)
+        components = [b.component_id for b in group]
+        parts.append(_part(components[0], "ballast", "inside", "lead", _sphere(group[0].position_m, radius)))
+        rows.add("ballast", " + ".join(b.name for b in group), f"lead, {_mm(2 * radius, 1)} mm across", ["lead"], components)
     if model.frame is not None:
         parts.extend(_part(f"joint:{point}", "joint", "inside", "glue", _sphere(model.frame.points[point], JOINT_RADIUS_M))
                      for point in sorted(model.frame.joints))
-    return {"outlines": outlines.table, "parts": parts}
+        if glued := [f"joint:{point}" for point in sorted(model.frame.joints)]:
+            rows.add("joints", "glue joints", f"{len(glued)} glued point{'s' * (len(glued) > 1)}", ["glue"], glued)
+    return {"outlines": outlines.table, "parts": parts, "rows": rows.table()}
 
 
 # ---------------------------------------------------------------------------
@@ -254,15 +270,104 @@ def _surface_parts(name, structure, method, stock, tabs, sides, outlines):
                             _bar(start, end, side.normals[i], stock), key)
 
 
-def _ballast_parts(ballasts):
-    """Lead at its true volume. Masses at one point always come off together, so they are one sphere."""
+def _ballast_groups(ballasts) -> list[list[Any]]:
+    """Masses by the point they are at: those at one point always come off together, so they are one sphere and one row."""
     groups: dict[tuple, list[Any]] = {}
     for ballast in ballasts:
         groups.setdefault(tuple(_vec(ballast.position_m)), []).append(ballast)
-    for group in groups.values():
-        volume = sum(b.mass_kg for b in group) / mat.BALLAST_DENSITY_KG_M3
-        yield _part(group[0].component_id, "ballast", "inside", "lead",
-                    _sphere(group[0].position_m, (3.0 * volume / (4.0 * math.pi)) ** (1.0 / 3.0)))
+    return list(groups.values())
+
+
+# ---------------------------------------------------------------------------
+# The parts list
+# ---------------------------------------------------------------------------
+
+KINDS = ("surface", "member", "pod", "ballast", "joints")
+
+# Short names for the list. Anything missing is shown by its design file name.
+MATERIAL_NAMES = {
+    "balsa_light": "light balsa", "balsa": "medium balsa", "balsa_hard": "hard balsa", "xps": "XPS foam",
+    "pla": "PLA", "lw_pla": "LW-PLA", "mylar_12": "12 µm Mylar", "mylar_23": "23 µm Mylar",
+    "film_light": "light iron-on film", "film_standard": "standard iron-on film", "packing_tape": "packing tape",
+}
+
+
+class _Rows:
+    """The parts list. A mass is only ever a sum of the simulator's own component masses."""
+
+    def __init__(self, masses: dict[str, float]):
+        self._masses = masses
+        self._rows: dict[str, dict[str, Any]] = {}
+
+    def add(self, kind: str, name: str, detail: str, materials: list[str], components: list[str]) -> None:
+        """Add to the row of this kind and name. The detail of the first call stays."""
+        row = self._rows.setdefault(f"{kind}:{name}", {
+            "id": f"{kind}:{name}", "label": _sentence(name.replace("_", " ")), "kind": kind, "detail": _sentence(detail),
+            "materials": [], "components": []})
+        for field, values in (("materials", materials), ("components", components)):
+            row[field] = list(dict.fromkeys([*row[field], *map(str, values)]))
+
+    def table(self) -> list[dict[str, Any]]:
+        for row in self._rows.values():
+            row["mass_kg"] = round(float(sum(self._masses[c] for c in row["components"])), 9)
+        return sorted(self._rows.values(), key=lambda row: (KINDS.index(row["kind"]), -row["mass_kg"]))
+
+
+def _surface_detail(structure: Any, method: str, stock: Any, tabs: dict[int, Any], parts: list[dict[str, Any]]) -> str:
+    """What a surface is made of and the sizes that matter, main thing first."""
+    wood = _name(getattr(structure, "balsa_grade", "balsa"))
+    skin = _name(_skin_look(structure, method)[1])
+    if method == "printed_pla":
+        items = [f"{skin} shell {_mm(structure.shell_wall_thickness_m)} mm"]
+    elif method == "foamboard":
+        items = [f"{skin} sheet {_mm(mat.FOAMBOARD_SHEET_THICKNESS_M)} mm" + f", {structure.foam_layers} layers" * (structure.foam_layers > 1)]
+    elif method == "plate":
+        items = [f"{skin} sheet {_mm(structure.plate_thickness_m)} mm"]
+        if structure.plate_camber_frac:
+            items.append(f"{_trim(100 * structure.plate_camber_frac, 1)}% camber")
+    elif method == "foam_core":
+        items = [f"{_name(structure.core_material)} core"]
+        if structure.core_sheeting_thickness_m is not None:
+            items.append(f"{_mm(structure.core_sheeting_thickness_m)} mm {wood} sheeting")
+        if structure.covering:
+            items.append(skin)
+    else:
+        items = [f"{skin} over {wood}"]
+    ribs = sum(len(p["geometry"]["at"]) for p in parts if p["role"] == "rib")
+    if ribs:
+        items.append(f"{ribs} rib{'s' * (ribs > 1)}")
+    if getattr(structure, "dbox_sheet_thickness_m", None) is not None:
+        items.append(f"{_mm(structure.dbox_sheet_thickness_m)} mm D-box")
+    if stock is not None:
+        items.append(_section_text(stock, stock.material, " spar"))
+    for tab in {id(tab): tab for tab in tabs.values()}.values():
+        items.append(f"trim tab {_trim(tab.deflection_deg, 1)}°")
+    return ", ".join(items)
+
+
+def _section_text(stock: Any, material: str, what: str = "") -> str:
+    """"carbon tube 3 mm, 0.4 mm wall", "spruce spar 4 × 6 mm"."""
+    hollow, circle = stock.shape.startswith("hollow"), stock.shape.endswith("circle")
+    form = " tube" if hollow else " rod" if circle else "" if what else " stick"
+    size = _mm(stock.width_m) if circle else f"{_mm(stock.width_m)} × {_mm(stock.height_m or stock.width_m)}"
+    wall = f", {_mm(stock.wall_thickness_m)} mm wall" if hollow and stock.wall_thickness_m else ""
+    return f"{_name(material)}{form}{what} {size} mm{wall}"
+
+
+def _name(material: str) -> str:
+    return MATERIAL_NAMES.get(str(material), str(material).replace("_", " "))
+
+
+def _sentence(text: str) -> str:
+    return text[:1].upper() + text[1:]
+
+
+def _trim(value: float, digits: int) -> str:
+    return f"{float(value):.{digits}f}".rstrip("0").rstrip(".")
+
+
+def _mm(metres: float, digits: int = 2) -> str:
+    return _trim(1000.0 * metres, digits)
 
 
 # ---------------------------------------------------------------------------

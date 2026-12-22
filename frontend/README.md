@@ -20,18 +20,27 @@ react-three-fiber and everything under `plate/` are a separate chunk that neithe
   `build.ts` merges the parts by component and material.
 - **Material colours** are the `--mat-*` tokens in `styles/tokens.css`; `materials.ts` maps every stock, shell and covering name to a token
   and an opacity. They stay clear of `--live`, `--break` and `--ok` (tested), so red on a glider always means broken.
+- **Textures** are made in code by `textures.ts`: brightness patterns (at most 15% either way, averaging no change) that tint the material's
+  colour, so they follow the theme and the break colour. `partGeometry.ts` gives texture coordinates in metres, first along the part and then
+  across it, so grain and print lines are the same real size on every glider. The kit makes each pattern once, on first use.
+- **To add a material:** add its `--mat-*` token for both themes in `styles/tokens.css` and its role in `palette.ts`, then its entry in
+  `materials.ts` (token, opacity, and a pattern from `textures.ts` or null). A name for the parts list goes in `MATERIAL_NAMES` in
+  `airframe.py`; without one the list shows the design file's name. An unknown material still draws, in the fallback colour.
 - **Structure:** parts with `layer: "inside"` are ribs, edge strips, spars, D-boxes, cores, sheeting, ballast and joints. The server places them by the
   simulator's own rules (rib counts included), and `tests/test_airframe.py` checks them against the simulator's model. They show wherever the skin
   over them is see-through: film, X-ray, or a broken segment. Under an opaque skin they are not drawn. `inset_m` keeps layers apart, so they don't flicker.
 - **X-ray** (Model view only) fades skins and pods to a shell and cores and sheets to half-clear, and shows joints, spar lines and upper-face
   arrows. `applyLook` in `build.ts` sets this and the break colours together, without a rebuild. In Replay a failed joint is a large red dot.
+- **The parts list** (`run/PartsList.tsx`, Model view only) shows `mesh.rows`. Labels, details and masses are made on the server; a mass is a
+  sum of the simulator's own component masses and is never worked out in the viewer. The total is the design's `mass_kg`, as in the HUD. A row
+  names its components, and `plate.highlight(components)` picks them out in 3D through `applyLook`, without a rebuild.
 - **Who draws parts:** the Model view, Replay, and the glider in Long exposure. Strobes, the home panel, and any mesh without parts use the older
   `booms`, `pods` and `panels`, which also set the view's centre.
 - **Per-frame work stays out of React**: the playback clock, camera easing (`rig.ts`), glider pose, ribbon progress and label projection
   (`labelSet.ts`) run in one `useFrame` driver and write three objects and DOM directly. The canvas uses `frameloop="demand"` and the
   driver asks for another frame only while something moves, so an idle page draws nothing.
 - **Pure maths** is in plain modules with tests (`plateMath.test.ts`): `frames` (body FRD, Earth Z-up, three Y-up; the replay quaternion is
-  applied as `set(qx, qz, -qy, qw)`), `cameras`, `orbit`, `playback`, `labels`, `trailData`, `palette`, `visibility`; `partGeometry`, `materials` and the break colours have their own test files.
+  applied as `set(qx, qz, -qy, qw)`), `cameras`, `orbit`, `playback`, `labels`, `trailData`, `palette`, `visibility`; `partGeometry`, `materials`, `textures` and the looks (breaks, X-ray, highlight) have their own test files.
 - **Disposal**: mounted objects are removed and disposed by their components (`useMounted`); the kit disposes the rest; the canvas frees
   the renderer and its WebGL context on unmount.
 - `three` is pinned at 0.160.0 (an upgrade would change rendering); the fat lines come from `three/addons/lines`.

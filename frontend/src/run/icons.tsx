@@ -80,6 +80,12 @@ export const XrayIcon = () => (
     <path d="M5 6.7v4.4M8.5 7v4.2" />
   </Icon>
 );
+export const PartsIcon = () => (
+  <Icon>
+    <path d="M7 4h7M7 8h7M7 12h7" />
+    <path d="M2.5 3h2v2h-2zM2.5 7h2v2h-2zM2.5 11h2v2h-2z" />
+  </Icon>
+);
 export const ChevronIcon = () => (
   <Icon size={12}>
     <path d="M6 3.5 10.5 8 6 12.5" />

@@ -108,6 +108,18 @@ export type PartRole =
   | "ballast"
   | "joint";
 
+/** A line of the parts list. Its mass is the simulator's own, summed over its components. */
+export interface PartRow {
+  id: string;
+  label: string;
+  kind: "surface" | "member" | "pod" | "ballast" | "joints";
+  detail: string;
+  /** Main material first. */
+  materials: string[];
+  mass_kg: number;
+  components: string[];
+}
+
 export interface AirframePart {
   id: string;
   /** The simulator's component id, as break events name it. */
@@ -131,6 +143,8 @@ export interface MeshSpec {
   /** The true shapes. Missing from an older server: the booms, pods and panels above are drawn instead. */
   parts?: AirframePart[];
   outlines?: Record<string, Outline>;
+  /** Every component is in exactly one row. */
+  rows?: PartRow[];
 }
 
 export interface BreakEvent {
@@ -227,6 +241,8 @@ export interface Plate {
   setCamera: (name: CameraName) => void;
   setAutoRotate: (on: boolean) => void;
   setXray: (on: boolean) => void;
+  /** Pick out these simulator components in the Model view and fade the rest; null ends it. */
+  highlight: (components: readonly string[] | null) => void;
   resetView: () => void;
   setWind: (on: boolean) => void;
   play: () => void;

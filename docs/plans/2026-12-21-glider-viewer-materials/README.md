@@ -135,7 +135,7 @@ Masses are the simulator's own per-component masses, added up per row. A surface
 | --- | --- | --- | --- | --- |
 | 1 | [Real shapes and colours](phase-1-real-shapes-and-colours.md) | Everything visible from outside (skins with real airfoils, plates, booms, pods, tabs) has its true shape and a flat material colour in Model and Replay, and breaks show on all of it | Targeted Python tests, frontend type-check, lint, format, tests and build; one glider per class checked by eye in both themes | done |
 | 2 | [Inside structure and X-ray](phase-2-structure-and-xray.md) | Ribs, spars, edge strips, D-boxes, cores, ballast and joints are drawn; film is see-through; the X-ray button works | As phase 1, plus X-ray on and off for one glider per build method | done |
-| 3 | [Textures and parts list](phase-3-textures-and-parts-list.md) | Each material has its texture, and the parts list shows materials, sizes and masses and highlights parts | As phase 1, plus a check that the list's masses add up to the HUD mass for every example design | not started |
+| 3 | [Textures and parts list](phase-3-textures-and-parts-list.md) | Each material has its texture, and the parts list shows materials, sizes and masses and highlights parts | As phase 1, plus a check that the list's masses add up to the HUD mass for every example design | done |
 
 ## Working this plan
 

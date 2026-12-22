@@ -1,4 +1,4 @@
-import { useRef, type KeyboardEvent, type ReactNode } from "react";
+import { useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from "react";
 import type { Api } from "../lib/api";
 import { useBox } from "../lib/useBox";
 import { cx } from "./classes";
@@ -6,7 +6,17 @@ import { Tablist, type TabItem } from "./common";
 import { FlightStrip } from "./FlightStrip";
 import { Hud } from "./Hud";
 import { hudCompact } from "./hudRows";
-import { CollapseIcon, ExpandIcon, ResetIcon, RotateIcon, WindIcon, XrayIcon } from "./icons";
+import {
+  CollapseIcon,
+  ExpandIcon,
+  PartsIcon,
+  ResetIcon,
+  RotateIcon,
+  WindIcon,
+  XrayIcon,
+} from "./icons";
+import { PartsList } from "./PartsList";
+import { partsRows } from "./partsRows";
 import { PlateHost } from "./PlateHost";
 import { PlayBar } from "./PlayBar";
 import { usePlateError, usePlateSnap, type PlateStore } from "./plateStore";
@@ -90,6 +100,10 @@ export function Viewport(p: Props) {
   const stage = useRef<HTMLDivElement>(null);
   const box = useBox(stage);
   const compact = hudCompact(box.w, box.h);
+  const parts = useMemo(() => partsRows(design), [design]);
+  // Open on a normal stage, closed on a small one. A choice made by hand holds until the stage goes from one to the other.
+  const [chosen, setChosen] = useState<{ compact: boolean; open: boolean } | null>(null);
+  const partsOpen = chosen && chosen.compact === compact ? chosen.open : !compact;
 
   let note = "";
   if (p.failed) note = "The 3D view failed to start.";
@@ -157,6 +171,16 @@ export function Viewport(p: Props) {
                   pressed={st.xray}
                   onClick={() => plate?.setXray(!plate.getState().xray)}
                 />
+                {parts && (
+                  <Tool
+                    cls={s.partsTool ?? ""}
+                    text="Parts"
+                    icon={<PartsIcon />}
+                    k="parts"
+                    pressed={partsOpen}
+                    onClick={() => setChosen({ compact, open: !partsOpen })}
+                  />
+                )}
                 {reset}
               </>
             ) : view === "replay" ? (
@@ -224,18 +248,21 @@ export function Viewport(p: Props) {
           onReady={p.onPlateReady}
           onFail={p.onPlateFail}
         />
-        <Hud
-          store={store}
-          compact={compact}
-          input={{
-            view,
-            flights,
-            design,
-            reference: p.reference,
-            replay: st.replay,
-            flightIndex: st.flightIndex,
-          }}
-        />
+        <div className={s.over} data-compact={compact ? "1" : ""}>
+          <Hud
+            store={store}
+            compact={compact}
+            input={{
+              view,
+              flights,
+              design,
+              reference: p.reference,
+              replay: st.replay,
+              flightIndex: st.flightIndex,
+            }}
+          />
+          {view === "model" && parts && partsOpen && <PartsList plate={plate} parts={parts} />}
+        </div>
         <div className={s.stageNote} hidden={!note}>
           {note}
         </div>

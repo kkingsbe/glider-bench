@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 import yaml
 
-from gliderbench.mission_control.airframe import MAX_MITRE, describe_airframe
+from gliderbench.mission_control.airframe import KINDS, MAX_MITRE, describe_airframe
 from soarsim.materials import BALLAST_DENSITY_KG_M3, COVERINGS, STOCK_MATERIALS
 from soarsim.schema import load_design
 from soarsim.structure import validate_design
@@ -155,6 +155,48 @@ def test_foam_core_shows_its_outermost_layer(tmp_path, fields, expected):
     assert looks == {expected}
 
 
+@pytest.mark.parametrize("path", DESIGNS, ids=lambda p: p.stem if p.parent.name == "examples" else "box_wing")
+def test_rows_add_up_to_the_design(path):
+    _, validation, airframe = _describe(path)
+    rows = airframe["rows"]
+    assert sum(r["mass_kg"] for r in rows) == pytest.approx(validation.mass_kg, abs=1e-6)
+    components = [c for r in rows for c in r["components"]]
+    assert sorted(components) == sorted(validation.component_masses)
+    order = [(KINDS.index(r["kind"]), -r["mass_kg"]) for r in rows]
+    assert order == sorted(order)
+    assert len({r["id"] for r in rows}) == len(rows)
+    drawn = {p["component"] for p in airframe["parts"]}
+    for row in rows:
+        assert row["materials"] and drawn & set(row["components"])
+        assert row["label"][0].isupper() and "_" not in row["label"] + row["detail"]
+
+
+def _rows(airframe):
+    return {r["label"]: r for r in airframe["rows"]}
+
+
+@pytest.mark.parametrize("name, label, detail", [
+    ("reference_printed_v2.yaml", "Main wing", "LW-PLA shell 0.4 mm, 9 ribs, LW-PLA tube spar 8 mm, 0.8 mm wall"),
+    ("reference_built_up_v2.yaml", "Main wing", "12 µm Mylar over medium balsa, 17 ribs, 1 mm D-box, spruce spar 4 × 6 mm"),
+    ("reference_chuck_v2.yaml", "Main wing", "Light balsa sheet 2.5 mm, 3% camber"),
+    ("reference_foamie_v2.yaml", "Main wing", "XPS foam sheet 3 mm, 2% camber, carbon tube spar 3 mm, 0.4 mm wall"),
+    ("foam_core_v2.yaml", "Main wing", "XPS foam core, packing tape, carbon rod spar 3 mm"),
+    ("foamboard_glider.yaml", "Main wing", "Foamboard sheet 5 mm, carbon spar 3 × 4 mm"),
+    ("classic_balsa.yaml", "Fuselage", "Carbon tube 10 mm, 1 mm wall"),
+    ("classic_balsa.yaml", "Nose trim", "Lead, 17.2 mm across"),
+    ("printed_lwpla_glider.yaml", "Nose pod", "LW-PLA shell 1 mm, 280 × 38 mm"),
+    ("reference_built_up_v2.yaml", "Glue joints", "2 glued points"),
+])
+def test_row_details(name, label, detail):
+    assert _rows(_describe(ROOT / "examples" / name)[2])[label]["detail"] == detail
+
+
+def test_a_wing_row_covers_every_segment_and_its_spar():
+    row = _rows(_describe(ROOT / "examples/reference_built_up_v2.yaml")[2])["Main wing"]
+    assert row["components"] == ["segment:wing:0", "segment:wing:1"]
+    assert row["materials"][0] == "mylar_12" and "spruce" in row["materials"]
+
+
 def _foam_core(tmp_path, **fields):
     def edit(raw):
         structure = raw["surfaces"]["main_wing"]["structure"]
@@ -217,6 +259,8 @@ def test_two_masses_at_one_point_are_one_sphere(tmp_path):
     balls = [p["geometry"]["radius_m"] for p in airframe["parts"] if p["role"] == "ballast"]
     assert len(balls) == 2
     together = design.masses["nose_weight"].mass_kg + 0.004
+    row = _rows(airframe)["More + nose weight"]
+    assert row["mass_kg"] == pytest.approx(together) and len(row["components"]) == 2
     assert max(balls) == pytest.approx((3 * together / BALLAST_DENSITY_KG_M3 / 4 / math.pi) ** (1 / 3), abs=1e-5)
 
 

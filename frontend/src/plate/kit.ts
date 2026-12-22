@@ -3,7 +3,11 @@
 
 import * as THREE from "three";
 import { LineMaterial } from "three/addons/lines/LineMaterial.js";
+import { MAX_CONTRAST, patternTile, type Pattern } from "./textures";
 import { isLightPlate, readPalette, type Palette, type Role } from "./palette";
+
+/** A texture cannot brighten, so patterns are stored this much darker, and the material's gain makes up for it. */
+export const PATTERN_GAIN = 1 + MAX_CONTRAST;
 
 type RoleMaterial = THREE.Material & { color: THREE.Color };
 
@@ -16,6 +20,7 @@ export class PlateKit {
   readonly size = { w: 1, h: 1 };
   private readonly roleMats = new Set<RoleMaterial>();
   private readonly fatMats = new Set<LineMaterial>();
+  private readonly patterns = new Map<Pattern, THREE.DataTexture>();
   private readonly arrowSets = new Set<THREE.ArrowHelper[]>();
   private ghost: {
     fill: THREE.MeshLambertMaterial;
@@ -90,6 +95,29 @@ export class PlateKit {
     return this.reg(m, role);
   }
 
+  /** A pattern as a texture over metres, made on first use and kept for the life of the kit. */
+  pattern(name: Pattern): THREE.DataTexture {
+    const had = this.patterns.get(name);
+    if (had) return had;
+    const { width, height, tile, factors } = patternTile(name);
+    const data = new Uint8Array(width * height * 4);
+    factors.forEach((f, i) => {
+      data.fill(Math.round((255 * f) / PATTERN_GAIN), 4 * i, 4 * i + 3);
+      data[4 * i + 3] = 255;
+    });
+    const t = new THREE.DataTexture(data, width, height, THREE.RGBAFormat);
+    t.wrapS = t.wrapT = THREE.RepeatWrapping;
+    t.repeat.set(1 / tile[0], 1 / tile[1]);
+    // from far away it blurs into its average, the plain colour
+    t.magFilter = THREE.LinearFilter;
+    t.minFilter = THREE.LinearMipmapLinearFilter;
+    t.generateMipmaps = true;
+    t.anisotropy = 8;
+    t.needsUpdate = true;
+    this.patterns.set(name, t);
+    return t;
+  }
+
   /** The materials every strobe shares. They live as long as the kit. */
   ghostMats() {
     if (!this.ghost) {
@@ -141,6 +169,8 @@ export class PlateKit {
   dispose(): void {
     for (const m of [...this.roleMats]) m.dispose();
     this.roleMats.clear();
+    for (const t of this.patterns.values()) t.dispose();
+    this.patterns.clear();
     this.fatMats.clear();
     this.arrowSets.clear();
     this.ghost = null;

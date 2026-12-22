@@ -8,6 +8,8 @@ export interface PartTriangles {
   positions: Float32Array;
   normals: Float32Array;
   index: Uint32Array;
+  /** Texture coordinates in metres: along the part (the span of a panel, the axis of a bar or pod, the chord of a rib), then around or across it. */
+  uvs: Float32Array;
   /** Pairs of points: the lines drawn over the part. */
   edges: Float32Array;
 }
@@ -37,12 +39,14 @@ const BLUNT = 1e-5;
 class Builder {
   private readonly pos: number[] = [];
   private readonly nor: number[] = [];
+  private readonly tex: number[] = [];
   private readonly idx: number[] = [];
   private readonly lines: number[] = [];
 
-  private vertex(p: Vec3, n: Vec3): number {
+  private vertex(p: Vec3, n: Vec3, uv: P2): number {
     this.pos.push(...p);
     this.nor.push(...n);
+    this.tex.push(...uv);
     return this.pos.length / 3 - 1;
   }
   /** One triangle, wound to face the way its normals point; degenerate ones are left out. */
@@ -59,30 +63,46 @@ class Builder {
     if (toward >= 0) this.idx.push(a, b, c);
     else this.idx.push(a, c, b);
   }
-  /** A band between two rows of points that pair up, with a normal per point. */
-  band(a: readonly Vec3[], b: readonly Vec3[], na: readonly Vec3[], nb: readonly Vec3[]): void {
-    const ia = a.map((p, i) => this.vertex(p, na[i]!));
-    const ib = b.map((p, i) => this.vertex(p, nb[i]!));
+  /** A band between two rows of points that pair up, with a normal and a texture coordinate per point. */
+  band(
+    a: readonly Vec3[],
+    b: readonly Vec3[],
+    na: readonly Vec3[],
+    nb: readonly Vec3[],
+    ta: readonly P2[],
+    tb: readonly P2[],
+  ): void {
+    // prettier-ignore
+    const ia = a.map((p, i) => this.vertex(p, na[i]!, ta[i]!));
+    const ib = b.map((p, i) => this.vertex(p, nb[i]!, tb[i]!));
     for (let i = 0; i + 1 < a.length; i++) {
       this.tri(ia[i]!, ib[i]!, ib[i + 1]!);
       this.tri(ia[i]!, ib[i + 1]!, ia[i + 1]!);
     }
   }
   /** A flat band facing `n`. */
-  flat(a: readonly Vec3[], b: readonly Vec3[], n: Vec3): void {
+  flat(
+    a: readonly Vec3[],
+    b: readonly Vec3[],
+    n: Vec3,
+    ta: readonly P2[],
+    tb: readonly P2[],
+  ): void {
+    // prettier-ignore
     const same = a.map(() => n);
-    this.band(a, b, same, same);
+    this.band(a, b, same, same, ta, tb);
   }
   line(pts: readonly Vec3[]): void {
     for (let i = 0; i + 1 < pts.length; i++)
       if (norm(sub(pts[i]!, pts[i + 1]!)) > EPS) this.lines.push(...pts[i]!, ...pts[i + 1]!);
   }
   done(): PartTriangles {
-    const ok = this.pos.every(Number.isFinite) && this.nor.every(Number.isFinite);
+    const ok = [this.pos, this.nor, this.tex].every((v) => v.every(Number.isFinite));
     return ok && this.idx.length
       ? {
           positions: new Float32Array(this.pos),
           normals: new Float32Array(this.nor),
+          uvs: new Float32Array(this.tex),
           index: new Uint32Array(this.idx),
           edges: new Float32Array(this.lines),
         }
@@ -93,9 +113,16 @@ class Builder {
 const EMPTY: PartTriangles = {
   positions: new Float32Array(0),
   normals: new Float32Array(0),
+  uvs: new Float32Array(0),
   index: new Uint32Array(0),
   edges: new Float32Array(0),
 };
+
+/** How far each point of a run is from its first, along the run. */
+function lengths(pts: readonly (readonly number[])[]): number[] {
+  let d = 0;
+  return pts.map((p, i) => (d += i ? Math.hypot(...p.map((v, k) => v - pts[i - 1]![k]!)) : 0));
+}
 
 // ---------------------------------------------------------------- lofts
 
@@ -241,14 +268,33 @@ function ringAt(a: Ring, b: Ring, t: number): Ring {
 const middle = (r: Ring): Vec3 => add(r.upper[MIDDLE]!, sub(r.lower[MIDDLE]!, r.upper[MIDDLE]!), 0.5); // prettier-ignore
 const outline = (r: Ring): Vec3[] => [...[...r.upper].reverse(), ...r.lower, r.upper[LAST]!];
 
-/** The skin between two rings, the flat faces where its section is blunt, and the end faces asked for. */
+/** The place of a point in the plane of a ring: along its chord, and up from it. */
+function inPlane(r: Ring): (p: Vec3) => P2 {
+  const o = r.upper[0]!;
+  const along = unit(sub(r.upper[LAST]!, o));
+  const up = unit(sub(r.upper[MIDDLE]!, r.lower[MIDDLE]!));
+  return (p) => [dot(sub(p, o), along), dot(sub(p, o), up)];
+}
+
+/**
+ * The skin between two rings, the flat faces where its section is blunt, and the end faces asked for. `span` is where the rings are along
+ * the panel, in metres. A `rib`'s texture runs along its chord; any other's runs along the span, and across it from the leading edge.
+ */
 function solid(
   out: Builder,
   a: Ring,
   b: Ring,
   blunt: readonly [boolean, boolean],
   close: readonly [boolean, boolean],
+  span: readonly [number, number],
+  rib = false,
 ): void {
+  const [planeA, planeB] = [inPlane(a), inPlane(b)];
+  const skin = (pts: readonly Vec3[], nose: number, s: number, plane: (p: Vec3) => P2): P2[] => {
+    if (rib) return pts.map((p) => [plane(p)[0], s]);
+    const d = lengths(pts);
+    return d.map((v) => [s, v - d[nose]!]);
+  };
   a.runs.forEach((ra, k) => {
     const rb = b.runs[k]!;
     // square to the line across the panel at each point, so a tapered or twisted skin is lit right
@@ -257,7 +303,8 @@ function solid(
         const across = unit(sub(rb.pts[i]!, ra.pts[i]!));
         return unit(add(n, across, -dot(n, across)));
       });
-    out.band(ra.pts, rb.pts, square(ra.ns), square(rb.ns));
+    const nose = k ? 0 : LAST; // the first run ends at the leading edge or passes it there, the second starts there
+    out.band(ra.pts, rb.pts, square(ra.ns), square(rb.ns), skin(ra.pts, nose, span[0], planeA), skin(rb.pts, nose, span[1], planeB)); // prettier-ignore
   });
   [0, LAST].forEach((i, k) => {
     if (!blunt[k]) return;
@@ -265,7 +312,7 @@ function solid(
     let n = unit(cross(sub(la, ua), sub(ub, ua)));
     if (!norm(n)) n = unit(cross(sub(lb, ub), sub(ub, ua)));
     if (dot(n, sub(ua, middle(a))) < 0) n = [-n[0], -n[1], -n[2]];
-    out.flat([ua, la], [ub, lb], n);
+    out.flat([ua, la], [ub, lb], n, skin([ua, la], 0, span[0], planeA), skin([ub, lb], 0, span[1], planeB)); // prettier-ignore
   });
   const ends: [Ring, Ring][] = [
     [a, b],
@@ -275,7 +322,8 @@ function solid(
     if (!close[k]) return;
     let n = unit(cross(sub(r.upper[LAST]!, r.upper[0]!), sub(r.upper[MIDDLE]!, r.lower[MIDDLE]!)));
     if (dot(n, sub(middle(r), middle(other))) < 0) n = [-n[0], -n[1], -n[2]];
-    if (norm(n)) out.flat(r.upper, r.lower, n);
+    const plane = k ? planeB : planeA;
+    if (norm(n)) out.flat(r.upper, r.lower, n, r.upper.map(plane), r.lower.map(plane));
   });
 }
 
@@ -294,7 +342,8 @@ function loft(
   if (!p) return;
   const [ga, gb] = endGaps(g, p.a, p.b);
   const [a, b] = [ringAt(p.a, p.b, ga), ringAt(p.a, p.b, 1 - gb)];
-  solid(out, a, b, p.blunt, [!g.a.joined, !g.b.joined]);
+  const span = norm(sub(middle(p.b), middle(p.a)));
+  solid(out, a, b, p.blunt, [!g.a.joined, !g.b.joined], [ga * span, (1 - gb) * span]);
   // the lines: both sections, and the edges that run along the panel
   out.line(outline(a));
   out.line(outline(b));
@@ -318,7 +367,7 @@ function ribs(
   const half = Math.min((1 - ga - gb) / 2, g.thickness_m / 2 / span);
   for (const at of g.at) {
     const t = Math.max(ga + half, Math.min(1 - gb - half, at));
-    solid(out, ringAt(p.a, p.b, t - half), ringAt(p.a, p.b, t + half), p.blunt, [true, true]);
+    solid(out, ringAt(p.a, p.b, t - half), ringAt(p.a, p.b, t + half), p.blunt, [true, true], [0, g.thickness_m], true); // prettier-ignore
     out.line(outline(ringAt(p.a, p.b, t)));
   }
 }
@@ -366,17 +415,22 @@ function bar(out: Builder, g: Extract<PartGeometry, { shape: "bar" }>): void {
   const hollow = wall > 0 && wall < Math.min(g.width_m, g.height_m) / 2;
   const outer = runs(0);
   const inner = runs(hollow ? wall : Math.min(g.width_m, g.height_m) / 2);
+  const length = norm(sub(end, start));
+  let around = 0; // the faces of a square section follow each other round it
   outer.forEach(({ pts, ns }, i) => {
+    const d = lengths(pts);
+    const [ta, tb] = [0, length].map((u) => d.map((v): P2 => [u, around + v])) as [P2[], P2[]];
+    around += d.at(-1)!;
     const [pa, pb] = [pts.map((p) => at(start, p)), pts.map((p) => at(end, p))];
     const n = ns.map(dir);
-    out.band(pa, pb, n, n);
+    out.band(pa, pb, n, n, ta, tb);
     const bore = inner[i]!.pts;
     if (hollow) {
       const into = n.map((v): Vec3 => [-v[0], -v[1], -v[2]]);
-      out.band(bore.map((p) => at(start, p)), bore.map((p) => at(end, p)), into, into); // prettier-ignore
+      out.band(bore.map((p) => at(start, p)), bore.map((p) => at(end, p)), into, into, ta, tb); // prettier-ignore
     }
-    out.flat(pa, bore.map((p) => at(start, p)), [-axis[0], -axis[1], -axis[2]]); // prettier-ignore
-    out.flat(pb, bore.map((p) => at(end, p)), axis); // prettier-ignore
+    out.flat(pa, bore.map((p) => at(start, p)), [-axis[0], -axis[1], -axis[2]], pts, bore); // prettier-ignore
+    out.flat(pb, bore.map((p) => at(end, p)), axis, pts, bore); // prettier-ignore
     if (g.section === "rect") {
       out.line(pa);
       out.line(pb);
@@ -404,9 +458,13 @@ function ellipsoid(out: Builder, centre: Vec3, axis: Vec3, a: number, r: number)
     }
     return { pts, ns };
   };
+  const all = Array.from({ length: rings + 1 }, (_, i) => ring(i));
+  const along = lengths(all.map((q) => q.pts[0]!));
+  const tex = (i: number) =>
+    all[i]!.pts.map((_, j): P2 => [along[i]!, (2 * Math.PI * r * j) / sides]);
   for (let i = 0; i < rings; i++) {
-    const [p, q] = [ring(i), ring(i + 1)];
-    out.band(p.pts, q.pts, p.ns, q.ns);
+    const [p, q] = [all[i]!, all[i + 1]!];
+    out.band(p.pts, q.pts, p.ns, q.ns, tex(i), tex(i + 1));
   }
 }
 

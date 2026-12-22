@@ -17,13 +17,14 @@ export function Glider({ visible }: { visible: boolean }) {
   const built = useRef<BuiltGlider | null>(null);
   const lookSig = useRef("");
 
-  const setLook = (broken: Set<string>, xray: boolean) => {
+  const setLook = (broken: Set<string>) => {
     const b = built.current;
     if (!b) return;
-    const sig = `${xray}|${[...broken].sort().join("|")}`;
+    const [xray, lit] = [ctl.xrayOn, ctl.litNow];
+    const sig = [xray, [...broken].sort().join("|"), [...(lit ?? [])].join("|")].join("/");
     if (sig === lookSig.current) return;
     lookSig.current = sig;
-    applyLook(kit, b, { broken, xray });
+    applyLook(kit, b, { broken, xray, lit });
   };
 
   const pose = (p: Pose | null) => {
@@ -34,8 +35,9 @@ export function Glider({ visible }: { visible: boolean }) {
       slotG.position.set(0, 0, 0);
       slotG.quaternion.identity();
       slotG.scale.setScalar(1);
-      if (b.cgMarker) b.cgMarker.visible = true;
-      setLook(new Set(), ctl.xrayOn);
+      // the marker sits where ballast and glue joints often are, so it makes way for what is picked in the parts list
+      if (b.cgMarker) b.cgMarker.visible = !ctl.litNow;
+      setLook(new Set());
       return;
     }
     if (!p) return;
@@ -46,7 +48,7 @@ export function Glider({ visible }: { visible: boolean }) {
     else slotG.position.set(...p2t(f.x, f.y, f.z));
     slotG.quaternion.set(...replayQuat(f));
     if (b.cgMarker) b.cgMarker.visible = false;
-    setLook(brokenAt(ctl.breaks, f.t), ctl.xrayOn);
+    setLook(brokenAt(ctl.breaks, f.t));
   };
 
   useMounted(

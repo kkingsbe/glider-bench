@@ -17,7 +17,7 @@ const comp = (role: Role, opacity: number, xray = 1): Comp => {
   mat.userData.role = role;
   const wire = new THREE.Material() as LineMaterial;
   wire.userData.role = "ink";
-  return { fills: [{ mat, role, opacity, xray }], wires: [wire] };
+  return { fills: [{ mat, role, opacity, xray }], wires: [{ mat: wire, width: 1 }] };
 };
 const joint = (): JointDot => ({
   dot: new THREE.Mesh(new THREE.SphereGeometry(1), new THREE.MeshBasicMaterial()),
@@ -39,7 +39,7 @@ const glider = () => ({
 });
 const look = (c: Comp) => {
   const { mat } = c.fills[0]!;
-  return [mat.userData.role, mat.opacity, mat.transparent, mat.depthWrite, c.wires[0]!.userData.role]; // prettier-ignore
+  return [mat.userData.role, mat.opacity, mat.transparent, mat.depthWrite, c.wires[0]!.mat.userData.role]; // prettier-ignore
 };
 
 describe("breaks", () => {
@@ -131,5 +131,51 @@ describe("X-ray", () => {
     expect([ctl.xrayOn, ctl.getState().xray]).toEqual([false, true]);
     ctl.setView("model");
     expect(ctl.xrayOn).toBe(true);
+  });
+});
+
+describe("highlighting", () => {
+  const all = (g: ReturnType<typeof glider>) =>
+    [...g.comps.values()].map((c) => [...look(c), c.wires[0]!.mat.linewidth, c.wires[0]!.mat.opacity]); // prettier-ignore
+
+  it.each([false, true])("fades the rest and is undone (X-ray %s)", (xray) => {
+    const g = glider();
+    applyLook(kit, g, { broken: new Set(), xray });
+    const before = all(g);
+    applyLook(kit, g, { broken: new Set(), xray, lit: new Set(["mass:nose"]) });
+    expect(look(g.comps.get("mass:nose")!)[1]).toBe(1);
+    expect(g.comps.get("mass:nose")!.wires[0]!.mat.linewidth).toBeGreaterThan(2);
+    for (const hides of ["boom:fuselage", "pod:nose:0", "segment:wing:0"])
+      expect(look(g.comps.get(hides)!)[1]).toBeLessThan(0.2);
+    applyLook(kit, g, { broken: new Set(), xray, lit: null });
+    expect(all(g)).toEqual(before);
+  });
+  it("shows the joints it names", () => {
+    const g = glider();
+    applyLook(kit, g, { broken: new Set(), xray: true, lit: new Set(["joint:rear"]) });
+    expect([...g.joints.values()].map((j) => j.dot.visible)).toEqual([true, false]);
+  });
+  it("ignores a component it does not know", () => {
+    const g = glider();
+    applyLook(kit, g, { broken: new Set(), xray: false });
+    const before = all(g);
+    applyLook(kit, g, { broken: new Set(), xray: false, lit: new Set(["boom:other"]) });
+    expect(all(g)).toEqual(before);
+  });
+  it("belongs to the Model view and ends when the glider is rebuilt", () => {
+    const ctl = new PlateController({ api: {} as Api, runId: "x" });
+    ctl.activate();
+    const design = (y: number) => ({
+      exists: true,
+      mesh: { booms: [{ start: [0, 0, 0], end: [-1, y, 0] }], pods: [], panels: [] },
+    });
+    ctl.update({ design: design(0) });
+    ctl.highlight(["boom:a"]);
+    expect([...ctl.litNow!]).toEqual(["boom:a"]);
+    ctl.update({ design: design(0.1) });
+    expect(ctl.litNow).toBeNull();
+    ctl.highlight(["boom:a"]);
+    ctl.setView("exposure");
+    expect(ctl.litNow).toBeNull();
   });
 });

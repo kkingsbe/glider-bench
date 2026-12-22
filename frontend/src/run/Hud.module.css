@@ -1,10 +1,8 @@
 /* HUD: as narrow as its content, 16px rows. On a small stage (data-compact, set from the stage's own size) only the .core rows stay. */
 .hud {
-  position: absolute;
-  left: var(--s2);
-  top: var(--s2);
+  flex: none;
   width: max-content;
-  max-width: min(300px, calc(100% - 16px));
+  max-width: min(300px, 100%);
   padding: 5px var(--s2);
   pointer-events: none;
   background: var(--plate);

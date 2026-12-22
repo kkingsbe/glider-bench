@@ -111,6 +111,68 @@ describe("lofts", () => {
   });
 });
 
+describe("texture coordinates", () => {
+  const uv = (t: PartTriangles, k: 0 | 1) => {
+    const v = [...t.uvs].filter((_, i) => i % 2 === k);
+    return [Math.min(...v), Math.max(...v)] as const;
+  };
+  const outlineLength = (o: Outline, chord: number) =>
+    [o.upper, o.lower].reduce(
+      (s, y) =>
+        s + o.x.slice(1).reduce((d, x, i) => d + Math.hypot(x - o.x[i]!, y[i + 1]! - y[i]!), 0),
+      0,
+    ) * chord;
+
+  it("are metres along the span and around the section of a loft", () => {
+    const open = { joined: true };
+    const t = partGeometry(loft(at(0, 0.1, open), at(0.5, 0.1, open)), outlines);
+    expect(uv(t, 0)[0]).toBeCloseTo(0, 6);
+    expect(uv(t, 0)[1]).toBeCloseTo(0.5, 6);
+    const [lo, hi] = uv(t, 1);
+    expect(hi - lo).toBeCloseTo(outlineLength(foil, 0.1), 5);
+    expect(lo + hi).toBeCloseTo(0, 5); // measured from the leading edge both ways
+  });
+  it("do not stretch on a tapered panel", () => {
+    const open = { joined: true };
+    const t = partGeometry(loft(at(0, 0.2, open), at(0.5, 0.1, open)), outlines);
+    const [start, end] = uv(t, 0);
+    const across = (u: number) =>
+      Array.from({ length: t.uvs.length / 2 }, (_, i) => i)
+        .filter((i) => Math.abs(t.uvs[2 * i]! - u) < 1e-6)
+        .map((i) => t.uvs[2 * i + 1]!);
+    for (const [u, chord] of [[start, 0.2], [end, 0.1]] as const) // prettier-ignore
+      expect(Math.max(...across(u)) - Math.min(...across(u))).toBeCloseTo(outlineLength(foil, chord), 5); // prettier-ignore
+  });
+  it("run along the chord of a rib and the axis of a bar", () => {
+    const rib = partGeometry(
+      { shape: "rib", a: at(0), b: at(0.5), at: [0.5], thickness_m: 0.002 },
+      outlines,
+    );
+    expect(uv(rib, 0)[1] - uv(rib, 0)[0]).toBeCloseTo(0.1, 5);
+    const bar = partGeometry(
+      { shape: "bar", start: [0, 0, 0], end: [-1, 0, 0], up: [0, 0, -1], section: "rect", width_m: 0.01, height_m: 0.02, wall_thickness_m: null }, // prettier-ignore
+      outlines,
+    );
+    expect(uv(bar, 0)[1]).toBeCloseTo(1, 6);
+    expect(uv(bar, 1)[1]).toBeCloseTo(0.06, 6);
+  });
+  it("are there and finite for every shape", () => {
+    const round = { shape: "bar", start: [0, 0, 0], end: [-1, 0, 0], up: [0, 0, -1], section: "round", width_m: 0.01, height_m: 0.01, wall_thickness_m: 0.001 } as const; // prettier-ignore
+    const shapes: PartGeometry[] = [
+      loft({ ...at(0), outline: "sheet" }, { ...at(0.5), outline: "sheet" }),
+      { ...round, start: [...round.start], end: [...round.end], up: [...round.up] },
+      { shape: "sphere", center: [0, 0, 0], radius_m: 0.01 },
+      { shape: "ellipsoid", center: [0, 0, 0], axis: [1, 0, 0], length_m: 0.2, diameter_m: 0.04 },
+    ];
+    for (const g of shapes) {
+      const t = partGeometry(g, outlines);
+      expect(t.uvs.length).toBe((t.positions.length / 3) * 2);
+      expect(t.uvs.length).toBeGreaterThan(0);
+      expect(t.uvs.every(Number.isFinite)).toBe(true);
+    }
+  });
+});
+
 describe("insets", () => {
   it("lie inside the original everywhere", () => {
     const [a, b] = [at(0, 0.2), at(0.5, 0.1)];
