@@ -538,14 +538,16 @@ All four must hold:
    correction. Open: review of the references, the proposed class sizes, the Chuck dart rule,
    and how far to take the searches.
 3. **Mission Control.** Built only in the new React frontend: a class picker in the
-   new-run dialog and per-class panels on the Compare page. Done 2026-12-21:
+   new-run dialog and the classes on the Compare page. Done 2026-12-21:
    - The new-run dialog has a row per class under Design format, each with its own mode and
      starting-design toggles, so one submission queues a whole grid. The intent and rules of
      the class last ticked are beneath the rows. Run again starts from the source run's class.
    - A run's class is named on the home table, the queue, the live panel and the run page
      wherever it is not Open.
-   - Compare leads each panel with its class, orders the panels by class and draws the class's
-     reference glider as the reference line. Nothing is pooled across classes.
+   - Compare is one table: a row per model and settings, a column per class, and the class's
+     reference glider as its own row. It is sorted by one class at a time, and two charts below
+     cover that class. Nothing is pooled across classes. Redesigned 2026-12-22
+     (`docs/plans/2026-12-22-compare-redesign`).
    - The run page reads a v2 run's score against its class's reference glider.
    - The server gained `GET /api/classes`. The reference and starter scores it serves are in
      `src/gliderbench/data/class_references.json`, which `gliderbench calibrate-v2` rewrites.
@@ -566,8 +568,9 @@ viewable as a v1 archive. Class leaderboards start empty. Done 2026-12-21:
 
 - `BENCHMARK_VERSION = 2` in `src/gliderbench/config.py`. Every new run records it in its
   conditions. A run that recorded none is version 1, so nothing on disk was moved or rewritten.
-- Mission Control shows current runs by default. The home and Compare pages have a
-  Current / Archive switch once an archived run exists, and an archived run says so on its page.
+- Mission Control shows current runs by default. The home page has a Current / Archive switch
+  once an archived run exists, and an archived run says so on its page. Compare picks the
+  benchmark version instead, and shows one version at a time.
 - An archived run is never grouped with a current one, and a sweep never reuses its result.
 - The class reference gliders are shown only against runs scored by the current rules, which
   is every run since version 2. They were measured under those rules.

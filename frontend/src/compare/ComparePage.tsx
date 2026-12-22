@@ -1,67 +1,89 @@
-import { useMemo, useState, type FocusEvent, type PointerEvent } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { useSearchParams } from "react-router";
-import { useCompare, useFlights } from "./api";
+import { useCompare, useFlights, useGliders } from "./api";
 import { ClassList } from "./ClassList";
 import { CompareTable } from "./CompareTable";
-import { HighlightContext, highlightFromTarget, NO_HIGHLIGHT } from "./highlight";
-import { flownRuns } from "./plate";
+import { CostChart } from "./CostChart";
+import { useLitSetup } from "./highlight";
+import { ImprovementChart } from "./ImprovementChart";
+import { flownRuns, shownGliders } from "./plate";
 import { tableModel, waitingText } from "./table";
 import type { CompareResponse } from "./types";
 import { useMedia } from "./useMedia";
-import { editionOf, readView, writeView, type View } from "./view";
+import { columnsOf, editionOf, measuresOf, readView, writeView, type View } from "./view";
 import { ViewControls } from "./ViewControls";
+import c from "./Charts.module.css";
 import s from "./ComparePage.module.css";
+
+/** Kept while the app is open, so rows are still open on the way back from a run. */
+let lastOpen: ReadonlySet<string> = new Set();
 
 function Body({ data }: { data: CompareResponse }) {
   const [params, setParams] = useSearchParams();
   const view = useMemo(() => readView(params, data), [params, data]);
   const model = useMemo(() => tableModel(data, view), [data, view]);
-  const [hl, setHl] = useState(NO_HIGHLIGHT);
+  const lit = useLitSetup();
+  const [open, setOpen] = useState(lastOpen);
+  useEffect(() => {
+    lastOpen = open;
+  }, [open]);
   const narrow = useMedia("(max-width: 760px)");
   const edition = editionOf(data, view.edition);
-  const sorted = model.columns.findIndex((c) => c.classId === view.classId);
-  const runs = useMemo(() => flownRuns(model.rows, sorted), [model, sorted]);
-  const flights = useFlights(runs);
+  const sorted = model.columns.findIndex((col) => col.classId === view.classId);
+  const flights = useFlights(useMemo(() => flownRuns(model.rows, sorted), [model, sorted]));
+  const gliders = useGliders(
+    useMemo(() => shownGliders(model.rows, sorted, open, !narrow), [model, sorted, open, narrow]),
+  );
 
   const change = (patch: Partial<View>) => {
     const next = writeView({ ...view, ...patch }, data);
     if (next.toString() !== writeView(view, data).toString()) setParams(next);
   };
-  const point = (e: PointerEvent | FocusEvent) => {
-    const next = highlightFromTarget(e.target, () => null);
-    setHl((was) => (was.mg === next.mg && was.run === next.run ? was : next));
-  };
+  const toggle = (setup: string) =>
+    setOpen((was) => {
+      const next = new Set(was);
+      if (!next.delete(setup)) next.add(setup);
+      return next;
+    });
   const waiting = waitingText(edition.waiting);
   const Board = narrow ? ClassList : CompareTable;
+  const column = model.columns[sorted];
+  const chart = column && { rows: model.rows, sorted, column, maxM: model.maxM, lit };
   return (
-    <HighlightContext value={hl}>
-      <div
-        className={s.page}
-        onPointerOver={point}
-        onPointerLeave={() => setHl(NO_HIGHLIGHT)}
-        onFocus={point}
-        onBlur={() => setHl(NO_HIGHLIGHT)}
-      >
-        <ViewControls editions={data.editions} edition={edition} view={view} onChange={change} />
-        {model.columns.length > 0 ? (
-          <>
-            <Board
-              model={model}
-              sorted={sorted}
-              flights={flights}
-              scene={[view.edition, view.mode, view.start, view.settings, view.classId].join("|")}
-              lit={hl.mg}
-              onSort={(classId) => change({ classId })}
-            />
-            {waiting && <p className={s.waiting}>{waiting}</p>}
-          </>
-        ) : (
-          <p className={s.waiting}>
-            No scored runs in benchmark {edition.label} yet.{waiting && ` ${waiting}.`}
-          </p>
-        )}
-      </div>
-    </HighlightContext>
+    <div className={s.page}>
+      <ViewControls editions={data.editions} edition={edition} view={view} onChange={change} />
+      {model.columns.length > 0 ? (
+        <>
+          <Board
+            model={model}
+            sorted={sorted}
+            flights={flights}
+            gliders={gliders}
+            scene={[view.edition, view.mode, view.start, view.settings, view.classId].join("|")}
+            lit={lit}
+            onSort={(classId) => change({ classId })}
+            open={open}
+            onToggle={toggle}
+          />
+          {waiting && <p className={s.waiting}>{waiting}</p>}
+        </>
+      ) : (
+        <p className={s.waiting}>
+          No scored runs in benchmark {edition.label} yet.{waiting && ` ${waiting}.`}
+        </p>
+      )}
+      {chart && model.rows.some((r) => r.cells[sorted]) && (
+        <div className={c.charts}>
+          {view.mode !== "one_shot" && <ImprovementChart {...chart} />}
+          <CostChart
+            {...chart}
+            measure={view.x}
+            measures={measuresOf(columnsOf(edition, view))}
+            onMeasure={(x) => change({ x })}
+          />
+        </div>
+      )}
+    </div>
   );
 }
 

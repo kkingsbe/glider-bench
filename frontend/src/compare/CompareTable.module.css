@@ -70,20 +70,22 @@
   border-bottom: 1px solid var(--line);
   transition: background 120ms;
 }
-.board .row > th {
-  font-weight: 600;
-  font-size: var(--fs-m);
-  line-height: 20px;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
-}
 .pin > * {
   height: 38px;
   padding: 0 var(--s2) 0 0;
   color: var(--ink-2);
 }
+/* In line with the models' names, which stand behind their arrows. */
+.board .pin > th {
+  padding-left: 20px;
+}
 .lastPin > * {
   border-bottom: 1px solid var(--line-strong);
+}
+.open > td {
+  padding: 0;
+  background: var(--plate);
+  border-bottom: 1px solid var(--line);
 }
 .row[data-on] > :not(.plate) {
   background: var(--raised);

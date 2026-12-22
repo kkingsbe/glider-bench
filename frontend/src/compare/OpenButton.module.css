@@ -1,0 +1,41 @@
+.name {
+  all: unset;
+  display: flex;
+  flex: 1;
+  gap: var(--s2);
+  min-width: 0;
+  cursor: pointer;
+  font-weight: 600;
+  font-size: var(--fs-m);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.name > span {
+  min-width: 0;
+}
+.name:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.name svg {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  margin: 5px 0 0 2px;
+  fill: none;
+  stroke: var(--ink-3);
+  stroke-width: 1.6;
+  transition: transform 160ms cubic-bezier(0.16, 1, 0.3, 1);
+}
+.name:hover svg {
+  stroke: var(--ink);
+}
+.name[aria-expanded="true"] svg {
+  transform: rotate(90deg);
+}
+@media (max-width: 760px) {
+  .name {
+    min-height: 36px;
+  }
+}

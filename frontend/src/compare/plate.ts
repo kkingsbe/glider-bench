@@ -1,4 +1,5 @@
 import type { FlightPath } from "../home/types";
+import { bestRun } from "./outline";
 import { noDesign, type TableRow } from "./table";
 import type { Cell } from "./types";
 
@@ -60,4 +61,19 @@ export function landing(cell: Cell, x: (m: number) => number, width: number): La
 export function flownRuns(rows: readonly TableRow[], column: number): string[] {
   const runs = rows.flatMap((r) => r.cells[column]?.runs ?? []);
   return [...new Set(runs.filter((r) => r.flight_budget).map((r) => r.run_id))];
+}
+
+/** The runs whose gliders are on the page: the best of each row in the sorted class, and all of an opened row. */
+export function shownGliders(
+  rows: readonly TableRow[],
+  column: number,
+  open: ReadonlySet<string>,
+  allClasses: boolean,
+): string[] {
+  const best = rows.map((r) => bestRun(r.cells[column]));
+  const inOpenRows = rows
+    .filter((r) => open.has(r.setup))
+    .flatMap((r) => (allClasses ? r.cells : [r.cells[column]]))
+    .flatMap((cell) => cell?.runs.map((r) => r.run_id) ?? []);
+  return [...new Set([...best, ...inOpenRows])].filter((id) => id !== null);
 }

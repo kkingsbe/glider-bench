@@ -159,6 +159,7 @@
 }
 @media (max-width: 760px) {
   .appbar {
+    position: relative; /* three lines are too tall to keep in view */
     flex-wrap: wrap;
     height: auto;
     min-height: var(--bar-h);

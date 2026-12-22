@@ -404,24 +404,6 @@
       "port": 5175
     },
     {
-      "name": "frontend-compare-mockup",
-      "runtimeExecutable": "npm",
-      "runtimeArgs": [
-        "--prefix",
-        "frontend",
-        "run",
-        "dev",
-        "--",
-        "--port",
-        "5176",
-        "--strictPort"
-      ],
-      "env": {
-        "MC_API_URL": "http://127.0.0.1:8770"
-      },
-      "port": 5176
-    },
-    {
       "name": "mission-control-compare",
       "runtimeExecutable": ".venv/Scripts/python.exe",
       "runtimeArgs": [

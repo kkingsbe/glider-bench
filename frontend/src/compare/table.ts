@@ -1,3 +1,4 @@
+import { modelConfigLines } from "../lib/format";
 import { setupNames } from "./names";
 import type { Cell, Column, CompareResponse, Edition } from "./types";
 import { classesOf, columnsOf, editionOf, type View } from "./view";
@@ -12,6 +13,10 @@ export interface TableColumn {
 export interface TableRow {
   setup: string;
   name: string;
+  /** The full model id. */
+  model: string;
+  /** Its settings, one line each. */
+  settings: string[];
   /** One per column, null where the setup has no scored run. */
   cells: (Cell | null)[];
 }
@@ -53,9 +58,11 @@ export function tableModel(data: CompareResponse, view: View): TableModel {
   const by = columns.findIndex((c) => c.classId === view.classId);
   const rank = (r: TableRow) => (r.cells[by] ? 0 : r.cells.some(Boolean) ? 1 : 2);
   const rows = ed.setups
-    .map(({ id }): TableRow => ({
+    .map(({ id, model, model_config }): TableRow => ({
       setup: id,
       name: names.get(id)!,
+      model,
+      settings: modelConfigLines(model_config),
       cells: columns.map((c) => shown.get(c.classId)?.cells.find((x) => x.setup === id) ?? null),
     }))
     .sort(
@@ -89,3 +96,7 @@ export function waitingText({ queued, running }: Edition["waiting"]): string {
   if (!queued) return running ? `${runs(running)} running` : "";
   return `${runs(queued)} queued${running ? `, ${running} running` : ""}`;
 }
+
+/** The setup that leads the sorted class: the first row, unless it scored nothing. */
+export const leaderOf = (rows: readonly TableRow[], column: number): string | null =>
+  rows[0]?.cells[column]?.mean_m ? rows[0].setup : null;

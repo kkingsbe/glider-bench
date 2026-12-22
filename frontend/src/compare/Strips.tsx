@@ -9,6 +9,7 @@ import {
   trailPath,
   type Flight,
 } from "./plate";
+import { craft, type Drawing } from "./outline";
 import type { TableColumn } from "./table";
 import type { Cell } from "./types";
 import s from "./Strips.module.css";
@@ -103,6 +104,9 @@ interface RowStripProps extends Size {
   column: TableColumn;
   cell: Cell | null;
   flights: Record<string, Flight[]>;
+  /** The glider of the setup's best run, and the class's scale, px per metre. */
+  glider: Drawing | null;
+  px: number;
   /** What the plate shows; when it changes the flights are drawn again. */
   scene: string;
 }
@@ -111,6 +115,8 @@ export const RowStrip = memo(function RowStrip({
   column,
   cell,
   flights,
+  glider,
+  px,
   scene,
   ...size
 }: RowStripProps) {
@@ -118,7 +124,7 @@ export const RowStrip = memo(function RowStrip({
   return (
     <Sheet width={width} height={height}>
       <Lines {...size} column={column} />
-      {cell && <Trails key={scene} cell={cell} flights={flights} {...{ maxM, width, height }} />}
+      {cell && <Trails key={scene} {...{ cell, flights, glider, px, maxM, width, height }} />}
     </Sheet>
   );
 });
@@ -126,10 +132,12 @@ export const RowStrip = memo(function RowStrip({
 function Trails({
   cell,
   flights,
+  glider,
+  px,
   maxM,
   width,
   height,
-}: Size & { cell: Cell; flights: Record<string, Flight[]> }) {
+}: Size & Pick<RowStripProps, "flights" | "glider" | "px"> & { cell: Cell }) {
   const x = metreScale(maxM, width);
   const ground = height - GROUND;
   const flown = cell.runs
@@ -163,6 +171,15 @@ function Trails({
             />
           )}
           <line className={s.land} x1={end.at} x2={end.at} y1={ground - 6} y2={ground + 5} />
+          {glider && (
+            <g transform={`translate(${end.at} ${Math.min(ground - 26, height / 2 - 4)})`}>
+              <g className={s.craft} style={{ "--from": `${-end.at}px` } as React.CSSProperties}>
+                {craft(glider, px).map((p, i) => (
+                  <path key={i} d={p.d} />
+                ))}
+              </g>
+            </g>
+          )}
         </>
       )}
     </>

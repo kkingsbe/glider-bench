@@ -60,7 +60,19 @@
   stroke: var(--break);
   stroke-width: 2;
 }
-/* A flight goes out from the launch, then the score's mark settles where it ended. */
+.craft {
+  fill: var(--ink);
+  stroke: var(--ink);
+  stroke-width: 0.8;
+  stroke-linejoin: round;
+  animation: glide 760ms cubic-bezier(0.16, 1, 0.3, 1) backwards;
+}
+/* A flight goes out from the launch, the glider flies to its score and the mark settles under it. */
+@keyframes glide {
+  from {
+    transform: translateX(var(--from));
+  }
+}
 @keyframes draw {
   from {
     stroke-dasharray: 1;

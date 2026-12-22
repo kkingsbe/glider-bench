@@ -103,7 +103,10 @@
 html,
 body {
   margin: 0;
-  height: 100%;
+}
+/* Not `height`: a body one window high ends the sticky header there on a longer page. */
+body {
+  min-height: 100vh;
 }
 body {
   background: var(--ground);

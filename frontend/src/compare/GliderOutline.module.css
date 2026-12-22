@@ -1,0 +1,27 @@
+/* Every drawing of a row stands on the same line; `--tall` is the longest one's height. */
+.fig {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  min-height: calc(var(--tall) + 24px);
+  margin: 0 0 var(--s2);
+}
+.fig svg {
+  display: block;
+  overflow: visible;
+  fill: var(--ink);
+  stroke: var(--ink);
+  stroke-width: 1.2;
+  stroke-linejoin: round;
+}
+.fig .skin {
+  fill: var(--raised);
+}
+.fig figcaption {
+  margin-top: 6px;
+  color: var(--ink-3);
+}
+.missing {
+  margin: 0;
+  color: var(--ink-2);
+}

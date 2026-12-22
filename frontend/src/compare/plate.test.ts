@@ -5,6 +5,7 @@ import {
   landing,
   metreScale,
   rulerTicks,
+  shownGliders,
   toFlights,
   trailOpacity,
   trailPath,
@@ -82,5 +83,22 @@ describe("the landing mark", () => {
   it("is a cross when no design was valid", () => {
     expect(landing(cell("a", [null, null]), x, 1024)).toEqual({ kind: "cross" });
     expect(landing(cell("a", [4, null]), x, 1024).kind).toBe("mark");
+  });
+});
+
+describe("the gliders to fetch", () => {
+  const { rows } = tableModel(
+    sampleResponse,
+    readView(new URLSearchParams("version=3"), sampleResponse),
+  );
+  it("are the best of each row, and every run of an opened one", () => {
+    expect(shownGliders(rows, 0, new Set(), true)).toEqual(["bee_1", "ant_1"]);
+    const all = shownGliders(rows, 0, new Set(["ant"]), true);
+    expect(all).toHaveLength(new Set(all).size);
+    expect(all).toEqual(["bee_1", "ant_1", "ant_2", "ant_3"]);
+  });
+  it("are of the shown class only on a phone", () => {
+    expect(shownGliders(rows, 0, new Set(["cat"]), false)).toEqual(["bee_1", "ant_1"]);
+    expect(shownGliders(rows, 0, new Set(["cat"]), true)).toContain("cat_1");
   });
 });

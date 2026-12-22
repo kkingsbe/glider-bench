@@ -20,6 +20,7 @@ from gliderbench.config import BENCHMARK_VERSION
 from .classes import build_classes
 from .compare import build_compare
 from .endpoints import ApiError, EndpointStore, list_models
+from .gliders import build_gliders
 from .held_out import HeldOutReplayError, load_held_out_replay
 from .launcher import CommandFactory, RunLauncher
 from .presets import PresetStore, model_settings_catalog
@@ -404,6 +405,13 @@ def _make_handler(
                 return
             if path == "/api/compare":
                 self._send_json(build_compare(runs_dir))
+                return
+            if path == "/api/compare/gliders":
+                ids = ",".join(urllib.parse.parse_qs(parsed.query).get("runs") or [])
+                try:
+                    self._send_json(build_gliders(runs_dir, ids.split(",")))
+                except ApiError as exc:
+                    self._error(exc.status, exc.message)
                 return
             if path == "/api/classes":
                 self._send_json(build_classes())

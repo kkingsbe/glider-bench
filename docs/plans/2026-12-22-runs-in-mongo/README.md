@@ -95,13 +95,13 @@ A run is archived if it was archived by hand, or if it is from an older benchmar
 
 *Archive* and *Move to current* join Delete in the bar that appears when runs are ticked, for finished runs. The Archive tab's note says today that it holds runs with an older scoring, which will no longer be the whole truth, so it changes.
 
-Compare follows the same split. Today it hides whole groups by benchmark version. With single runs archived, the server has to leave them out before it works out the averages. Runs picked by hand for Compare are always included.
+Compare leaves out runs that were archived by hand, and nothing else. Older benchmark versions are not hidden there: its version picker shows one version at a time. The server has to leave the archived runs out before it works out the averages.
 
 ### Search and filters
 
 A search box over run names and models, and a filter each for model, class, mode, starting design and status, above the runs table. They work on the tab that is open, and offer only values that occur in it. They are kept in the address, so a filtered list can be bookmarked and survives a reload.
 
-Ticks survive a change of filter, so runs from two searches can be compared. Archive and Delete act only on ticked runs that are in view, and their labels give that number.
+Ticks survive a change of filter, so runs from two searches can be archived or deleted together. Ticked runs are not compared: Compare has no picking of runs. Archive and Delete act only on ticked runs that are in view, and their labels give that number.
 
 ## Decisions
 

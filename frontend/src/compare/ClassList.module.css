@@ -33,6 +33,13 @@
   padding: 8px 0 4px;
   color: var(--ink-2);
 }
+.pin > span {
+  padding-left: 20px;
+}
+.open {
+  background: var(--plate);
+  border-top: 1px solid var(--line);
+}
 .models {
   margin: 0;
   padding: 0;
@@ -46,15 +53,6 @@
 }
 .models li[data-on] .line {
   background: var(--raised);
-}
-.name {
-  flex: 1;
-  min-width: 0;
-  font-weight: 600;
-  font-size: var(--fs-m);
-  line-height: 20px;
-  overflow-wrap: anywhere;
-  text-wrap: balance;
 }
 .numbers {
   text-align: right;

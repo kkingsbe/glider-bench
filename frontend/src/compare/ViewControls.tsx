@@ -1,34 +1,17 @@
 import { modeLabel } from "../lib/format";
+import { Switch } from "./Switch";
 import type { Edition } from "./types";
 import { modesOf, settingsOf, STARTS, type View } from "./view";
 import s from "./ViewControls.module.css";
 
-interface SwitchProps<T extends string> {
+interface MenuProps {
   label: string;
-  options: readonly { value: T; label: string }[];
-  value: T;
-  onChange: (value: T) => void;
+  options: readonly { value: string; label: string }[];
+  value: string;
+  onChange: (value: string) => void;
 }
 
-function Switch<T extends string>({ label, options, value, onChange }: SwitchProps<T>) {
-  return (
-    <div className={s.switch} role="group" aria-label={label}>
-      {options.map((o) => (
-        <button
-          key={o.value}
-          type="button"
-          className="btn"
-          aria-pressed={o.value === value}
-          onClick={() => onChange(o.value)}
-        >
-          {o.label}
-        </button>
-      ))}
-    </div>
-  );
-}
-
-function Menu({ label, options, value, onChange }: SwitchProps<string>) {
+function Menu({ label, options, value, onChange }: MenuProps) {
   return (
     <label className={s.menu}>
       {label}

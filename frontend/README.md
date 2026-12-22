@@ -48,6 +48,21 @@ react-three-fiber and everything under `plate/` are a separate chunk that neithe
   the renderer and its WebGL context on unmount.
 - `three` is pinned at 0.160.0 (an upgrade would change rendering); the fat lines come from `three/addons/lines`.
 
+## Compare (`src/compare/`)
+
+One response, `GET /api/compare`, holds every benchmark version with its models and, per class, mode and starting design, their averages. The
+rules are on the server (`mission_control/compare.py`: which runs belong together, what counts as invalid, the averages and the curves). The
+browser only chooses and arranges.
+
+- **The address is the view** (`view.ts`): version, mode, start, settings, class and the chart's `x`, with defaults left out.
+- **`table.ts` turns the response into rows and columns** for that view, sorted by one class. The table, the phone list (`ClassList`), the
+  flights beside them (`Strips`, `plate.ts`) and both charts (`chartData.ts`) all read those rows, so they can't disagree.
+- **Glider drawings** come from `GET /api/compare/gliders?runs=`, made by `mission_control/gliders.py` from the design that was scored.
+  `api.ts` joins the ids asked for together into one request and keeps the answers, because a finished run's design never changes.
+- **Charts are plain SVG in React.** `frame.ts` has their shared scales, and `labels.ts` places names clear of points and of each other.
+- **One highlight** (`highlight.ts`): anything with `data-mg` set to a setup marks it everywhere. The leader is bright and the rest are grey;
+  no setup has a colour of its own.
+
 Requires Node 22+ (`.nvmrc` pins 24).
 
 ```sh

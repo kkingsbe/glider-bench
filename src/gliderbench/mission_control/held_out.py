@@ -53,7 +53,7 @@ class HeldOutReplayError(Exception):
         self.status = status
 
 
-def _scorecard(run_dir: Path) -> dict[str, Any]:
+def read_scorecard(run_dir: Path) -> dict[str, Any]:
     summary = _read_json_safe(run_dir / "run_summary.json")
     card = summary.get("scorecard") if isinstance(summary, dict) else None
     card = card or _read_json_safe(run_dir / "eval" / "scorecard.json")
@@ -169,13 +169,14 @@ def _load_saved(run_dir: Path, seed_id: int, entry: dict[str, Any], index: dict[
     return _payload(seed_id, entry, seed, root / "design.yaml", frames, events, "saved")
 
 
-def _scored_design(run_dir: Path, digest: Any) -> Path | None:
+def scored_design(run_dir: Path, digest: str | None) -> Path | None:
     """The design file that was scored: the frozen submission, or the workspace's if that is the same file."""
     ledger = _find_ledger_path(run_dir)
     found = sorted(ledger.parent.glob("*_submission/*.yaml")) if ledger else []
     for p in [*found, run_dir / "workspace" / "design.yaml"]:
         try:
-            if digest is None or design_digest(p.read_bytes()) == digest:
+            data = p.read_bytes()
+            if digest is None or design_digest(data) == digest:
                 return p
         except OSError:
             continue
@@ -189,7 +190,7 @@ def _refly(run_dir: Path, seed_id: int, row: dict[str, Any], card: dict[str, Any
     seed = _find_seed(card.get("track"), card.get("split"), seed_id, row)
     if seed is None:
         raise HeldOutReplayError(409, f"{what} wasn't saved, and its wind isn't available here to fly it again.")
-    design_path = _scored_design(run_dir, card.get("design_sha256"))
+    design_path = scored_design(run_dir, card.get("design_sha256"))
     if design_path is None:
         raise HeldOutReplayError(409, f"{what} wasn't saved, and neither was the design that was scored.")
     try:
@@ -218,7 +219,7 @@ def _refly(run_dir: Path, seed_id: int, row: dict[str, Any], card: dict[str, Any
 
 def load_held_out_replay(run_dir: Path, seed_id: int) -> dict[str, Any]:
     """The replay of one held-out flight, saved or flown again. Raises `HeldOutReplayError` when it can't be shown."""
-    card = _scorecard(run_dir)
+    card = read_scorecard(run_dir)
     index = _saved_index(run_dir)
     kept = _saved_flights(index).get(seed_id)
     row = dict(_scored_rows(card)).get(seed_id)

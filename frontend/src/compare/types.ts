@@ -1,4 +1,4 @@
-/** The wire types of GET /api/compare. */
+/** The wire types of GET /api/compare and GET /api/compare/gliders. */
 
 export type Mode = "iterative" | "one_shot" | "sample_efficient";
 export type Start = "starter" | "blank";
@@ -69,3 +69,13 @@ export interface CellRun {
   flights_used: number | null;
   flight_budget: number | null;
 }
+
+/** A finished run's glider from above, or why there is no drawing, in words for the page. */
+export type Glider =
+  | {
+      span_m: number;
+      length_m: number;
+      /** Metres: x to the glider's right, y toward its nose. */
+      shapes: { kind: "surface" | "member" | "pod"; points: [number, number][] }[];
+    }
+  | { missing: string };

@@ -239,7 +239,7 @@ The outline comes from the airframe parts the 3D view already uses (`mission_con
 | --- | --- | --- | --- | --- |
 | 1 | [Mockup](phase-1-mockup.md) | Kyle has approved how the page looks and behaves, on real runs, in dark and light and on a phone | Kyle's approval, recorded in the phase doc | done |
 | 2 | [The table](phase-2-table.md) | The new table replaces the old page: switches, version picker, sorting, names, gaps and the phone list | `tests/test_compare.py`, the frontend checks, and the page compared with the mockup | done |
-| 3 | [Charts and open rows](phase-3-evidence.md) | The two charts, and rows that open to show each run's glider. The mockup is deleted and the other docs match | The same, with `tests/test_gliders.py`, `tests/test_held_out_replays.py` and `tests/test_airframe.py` | not started |
+| 3 | [Charts and open rows](phase-3-evidence.md) | The two charts, and rows that open to show each run's glider. The mockup is deleted and the other docs match | The same, with `tests/test_gliders.py`, `tests/test_held_out_replays.py` and `tests/test_airframe.py` | done |
 
 <!-- Status is one of: not started, in progress, done. -->
 

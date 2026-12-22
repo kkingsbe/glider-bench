@@ -1,0 +1,73 @@
+/* An opened row: every glider of the setup, side by side on one scale. */
+.sheet {
+  display: grid;
+  grid-template-columns: 230px minmax(0, 1fr);
+  gap: var(--s5) 20px;
+  padding: var(--s5) var(--s4) var(--s5) 20px;
+}
+.about {
+  font-size: var(--fs-xs);
+  line-height: 18px;
+  color: var(--ink-2);
+  overflow-wrap: anywhere;
+}
+.about b {
+  display: block;
+  margin-bottom: var(--s2);
+  font: 400 var(--fs-xs) / 17px var(--font-mono);
+  color: var(--ink);
+}
+.groups {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s6) 48px;
+  color: var(--ink-2);
+}
+.group {
+  min-width: 0;
+}
+.group h2 {
+  margin-bottom: var(--s3);
+  font-weight: 500;
+  color: var(--ink-2);
+}
+.runs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s5);
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.run {
+  width: min-content;
+  min-width: 122px;
+  font-size: var(--fs-xs);
+  line-height: 17px;
+}
+.run b {
+  display: block;
+  font-size: var(--fs-m);
+  line-height: 22px;
+  color: var(--ink);
+}
+.run .bad {
+  color: var(--break-text);
+}
+.run span {
+  display: block;
+}
+@media (max-width: 1000px) {
+  .sheet {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+@media (max-width: 760px) {
+  .sheet {
+    padding: var(--s4) var(--s3);
+  }
+  /* The class is already chosen above. */
+  .group h2 {
+    display: none;
+  }
+}

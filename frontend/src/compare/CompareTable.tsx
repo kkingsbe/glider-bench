@@ -1,6 +1,9 @@
-import { useRef } from "react";
+import { Fragment, useRef } from "react";
 import { useBox } from "../lib/useBox";
 import { pinsOf, type BoardProps } from "./board";
+import { OpenButton } from "./OpenButton";
+import { OpenRow } from "./OpenRow";
+import { bestRun, isDrawn, plateScale } from "./outline";
 import { PinStrip, RowStrip, Ruler } from "./Strips";
 import { metres } from "./table";
 import { useSlide } from "./useSlide";
@@ -10,7 +13,8 @@ import s from "./CompareTable.module.css";
 const cx = (...c: (string | false | undefined)[]) => c.filter(Boolean).join(" ");
 
 /** Every model against every class, and right of the numbers the plate for the sorted class. */
-export function CompareTable({ model, sorted, flights, scene, lit, onSort }: BoardProps) {
+export function CompareTable(props: BoardProps) {
+  const { model, sorted, flights, gliders, scene, lit, onSort, open, onToggle } = props;
   const { columns, rows, maxM } = model;
   const table = useRef<HTMLTableElement>(null);
   const plate = useRef<HTMLDivElement>(null);
@@ -18,6 +22,7 @@ export function CompareTable({ model, sorted, flights, scene, lit, onSort }: Boa
   useSlide(table, scene);
   const column = columns[sorted]!;
   const pins = pinsOf(columns);
+  const px = plateScale(rows, sorted, gliders);
   return (
     <table
       ref={table}
@@ -74,32 +79,53 @@ export function CompareTable({ model, sorted, flights, scene, lit, onSort }: Boa
             </td>
           </tr>
         ))}
-        {rows.map((r) => (
-          <tr
-            key={r.setup}
-            className={s.row}
-            data-mg={r.setup}
-            data-on={r.setup === lit ? "" : undefined}
-          >
-            <th scope="row">{r.name}</th>
-            {r.cells.map((cell, i) => (
-              <td key={columns[i]!.classId}>
-                <Value cell={cell} sorted={i === sorted} />
-              </td>
-            ))}
-            <td className={s.plate} aria-hidden="true">
-              <RowStrip
-                column={column}
-                cell={r.cells[sorted] ?? null}
-                flights={flights}
-                scene={scene}
-                maxM={maxM}
-                width={width}
-                height={67}
-              />
-            </td>
-          </tr>
-        ))}
+        {rows.map((r) => {
+          const on = r.setup === lit ? "" : undefined;
+          const glider = gliders[bestRun(r.cells[sorted]) ?? ""];
+          return (
+            <Fragment key={r.setup}>
+              <tr className={s.row} data-mg={r.setup} data-on={on}>
+                <th scope="row">
+                  <OpenButton
+                    name={r.name}
+                    open={open.has(r.setup)}
+                    onToggle={() => onToggle(r.setup)}
+                  />
+                </th>
+                {r.cells.map((cell, i) => (
+                  <td key={columns[i]!.classId}>
+                    <Value cell={cell} sorted={i === sorted} />
+                  </td>
+                ))}
+                <td className={s.plate} aria-hidden="true">
+                  <RowStrip
+                    column={column}
+                    cell={r.cells[sorted] ?? null}
+                    flights={flights}
+                    glider={isDrawn(glider) ? glider : null}
+                    px={px}
+                    scene={scene}
+                    maxM={maxM}
+                    width={width}
+                    height={67}
+                  />
+                </td>
+              </tr>
+              {open.has(r.setup) && (
+                <tr className={s.open} data-mg={r.setup} data-part="open">
+                  <td colSpan={columns.length + 2}>
+                    <OpenRow
+                      row={r}
+                      columns={columns}
+                      show={columns.map((_, i) => i)}
+                      gliders={gliders}
+                    />
+                  </td>
+                </tr>
+              )}
+            </Fragment>
+          );
+        })}
       </tbody>
     </table>
   );

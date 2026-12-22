@@ -14,6 +14,10 @@ sometimes required even locally) or a hosted API. The benchmark's author is the 
 user. They are technical, comfortable with a CLI, and usually running on one machine with
 one GPU.
 
+The Compare page has a second reader: a visitor who wants to know which model designs the
+best glider and has never run the benchmark. It has to make sense without knowing how runs
+are made or stored.
+
 ## Product Purpose
 
 GliderBench has an LLM agent design a hand-launched glider in a sandboxed `soarsim`
@@ -25,8 +29,8 @@ Mission Control is GliderBench's local web UI. It serves three jobs:
 1. **Operating sweeps:** launch and queue runs across models, leave them unattended, check in.
 2. **Watching a run live:** follow the agent's reasoning, tool calls, design edits and test
    flights as they happen.
-3. **Comparing models:** read scores across runs and models for the leaderboard and the
-   eventual public report.
+3. **Comparing models:** see which model is best in each design class, and why, for the
+   person who ran them and for visitors.
 
 Success: a user can start a sweep, walk away, and come back to results they can trust and
 trace.

@@ -1,0 +1,29 @@
+.switch {
+  display: inline-flex;
+}
+.switch button {
+  margin-left: -1px;
+  border-radius: 0;
+  color: var(--ink-2);
+}
+.switch button:first-child {
+  margin-left: 0;
+  border-radius: var(--r) 0 0 var(--r);
+}
+.switch button:last-child {
+  border-radius: 0 var(--r) var(--r) 0;
+}
+.switch button[aria-pressed="true"] {
+  position: relative;
+  z-index: 1;
+  color: var(--ink);
+}
+.switch button:focus-visible {
+  z-index: 2;
+}
+@media (max-width: 760px) {
+  .switch.switch button /* over .btn.small */ {
+    height: 36px;
+    padding: 0 var(--s3);
+  }
+}
