@@ -28,6 +28,17 @@ export function noScoreWords(status: string): string {
     : "The 20 held-out wind seeds are flown when the run submits or finishes. The scorecard appears here by itself.";
 }
 
+/** The 3D view's wording when there are no held-out flights to show. */
+export function noHeldOutWords(status: string, sc: Scorecard | null): string {
+  if (sc && !sc.valid) return "The final design was not valid, so no held-out flights were flown.";
+  return status === "failed" ||
+    status === "stopped" ||
+    status === "interrupted" ||
+    status === "completed"
+    ? "This run ended before its held-out flights were flown."
+    : "The held-out flights are flown when the run submits or finishes. Each one appears here as it lands.";
+}
+
 /** What the page announces when the score arrives. */
 export const scoreWords = (sc: Scorecard | null | undefined, fmt: (n: number) => string): string =>
   sc && sc.valid && sc.primary_score_m != null ? `Primary score ${fmt(sc.primary_score_m)} m.` : "";

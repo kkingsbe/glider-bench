@@ -1006,7 +1006,7 @@ def test_state_route_has_new_meta_fields(env):
     meta = state["meta"]
     assert meta["status"] == "queued" and meta["can_stop"] is True and meta["source"] == "ui"
     assert meta["endpoint"] == "local" and meta["params"]["mode"] == "iterative" and meta["error"] is None
-    assert set(state) == {"meta", "design", "messages", "flights", "scorecard", "eval_replays"}
+    assert set(state) == {"meta", "design", "messages", "flights", "scorecard", "eval_replays", "held_out"}
     assert meta["construction_class"] == "open"
     assert env.get("/api/run/zzz/state")[0] == 404
 

@@ -16,6 +16,9 @@ const KNOWN_WINDS: Record<string, WindShape> = {
   light_breeze: "diamond",
   crosswind: "square",
   gusty: "triangle",
+  // the held-out seeds' regimes, by the test wind each is closest to
+  mild_axial: "diamond",
+  gusty_turbulence: "triangle",
 };
 const shapeCache = new Map<string, WindShape>();
 

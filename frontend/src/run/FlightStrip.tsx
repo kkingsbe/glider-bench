@@ -3,14 +3,24 @@ import { BreakMark, WindMark } from "./charts/marks";
 import { cx, sr } from "./classes";
 import { edges, isDense, makeCueNeed, placeChip, type CueNeed, type StripMetrics } from "./strip";
 import { flightsSignature } from "./useRunData";
-import type { Flight } from "./types";
+import { SET_LABEL } from "./hudRows";
+import type { Flight, FlightSet, HeldOutFlight } from "./types";
 import s from "./FlightStrip.module.css";
 
 interface Props {
-  flights: readonly Flight[];
+  set: FlightSet;
+  onSet: (set: FlightSet) => void;
+  tests: readonly Flight[];
+  heldOut: readonly HeldOutFlight[];
   selected: number | null;
   onSelect: (index: number) => void;
 }
+
+/** The two sets: what their buttons say, and the words that go when the strip is narrow. */
+const SETS: [FlightSet, string, string][] = [
+  ["test", "Test", " flights"],
+  ["held_out", "Held-out", ""],
+];
 
 const wordsOf = (wind: string) => String(wind).replace(/_/g, " ");
 
@@ -47,11 +57,20 @@ interface Cues {
 }
 const NO_CUES: Cues = { L: 0, wl: 0, R: 0, wr: 0 };
 
+/** What a chip's tooltip says: which flight, where it landed, and what a click does. */
+function chipTitle(f: Flight | HeldOutFlight): string {
+  const brk = f.structural_failure;
+  const landed = `landed ${f.x_land_m.toFixed(2)} m${brk ? `, break${f.break_component ? " at " + f.break_component : ""}` : ""}`;
+  if (!("saved" in f)) return `Test flight ${f.index}, ${wordsOf(f.wind)}, ${landed}. Replay it.`;
+  return `Held-out flight ${f.index}, ${wordsOf(f.wind)}, ${landed}. ${f.saved ? "Replay it." : "Fly it again and replay it."}`;
+}
+
 /**
- * The test flights as chips in one scrolling row. The label is pinned; chips scrolled out of view are replaced at that edge by a cue cell
+ * The test flights or the held-out flights as chips in one scrolling row. The switch between the two is pinned; chips scrolled out of view are replaced at that edge by a cue cell
  * with the number of hidden flights (see strip.ts for the geometry). Chips go dense, hiding the wind word, when they would not all fit.
  */
-export function FlightStrip({ flights, selected, onSelect }: Props) {
+export function FlightStrip({ set, onSet, tests, heldOut, selected, onSelect }: Props) {
+  const flights: readonly (Flight | HeldOutFlight)[] = set === "test" ? tests : heldOut;
   const listRef = useRef<HTMLDivElement>(null);
   const probe1 = useRef<HTMLSpanElement>(null);
   const probe2 = useRef<HTMLSpanElement>(null);
@@ -151,6 +170,10 @@ export function FlightStrip({ flights, selected, onSelect }: Props) {
     [placeAt],
   );
 
+  // the other set's chips start from their beginning
+  useLayoutEffect(() => {
+    if (listRef.current) listRef.current.scrollLeft = 0;
+  }, [set]);
   // chips added or changed: measure them at full size, decide dense, then settle the selected chip and the cues
   useLayoutEffect(() => {
     metricsCache.current = null;
@@ -216,16 +239,41 @@ export function FlightStrip({ flights, selected, onSelect }: Props) {
   useEffect(() => () => cancelAnimationFrame(edgeRaf.current), []);
 
   return (
-    <div className={s.fstrip} role="group" aria-label="Test flights">
+    <div className={s.fstrip} role="group" aria-label={SET_LABEL[set]}>
       <span className={s.fsLabel}>
-        {flights.length ? `Test flights ${flights.length}` : "Test flights"}
+        <span className={s.fsSets} role="group" aria-label="Flights shown">
+          {SETS.map(([id, text, more]) => {
+            const n = (id === "test" ? tests : heldOut).length;
+            return (
+              <button
+                key={id}
+                type="button"
+                className="btn small"
+                aria-pressed={set === id}
+                title={
+                  id === "test"
+                    ? "The flights the agent flew to test its design"
+                    : "The flights the score comes from, in winds the agent never saw"
+                }
+                onClick={() => onSet(id)}
+              >
+                <span>
+                  {text}
+                  {more && <span className={s.fsMore}>{more}</span>}
+                </span>
+                {n > 0 && <span className="num">{n}</span>}
+              </button>
+            );
+          })}
+        </span>
         {nb > 0 && (
           <>
             <span className={sr}>, </span>
             <span className={s.fsBrk}>
               <BreakMark />
               <span>
-                <span className="num">{nb}</span> break{nb === 1 ? "" : "s"}
+                <span className="num">{nb}</span>
+                <span className={s.fsMore}> break{nb === 1 ? "" : "s"}</span>
               </span>
             </span>
           </>
@@ -249,7 +297,11 @@ export function FlightStrip({ flights, selected, onSelect }: Props) {
           }}
         >
           {!flights.length ? (
-            <span className="dim">None yet. Each one appears here when it lands.</span>
+            <span className="dim">
+              {set === "test"
+                ? "None yet. Each one appears here when it lands."
+                : "None. They are flown to score the final design."}
+            </span>
           ) : (
             flights.map((f) => {
               const brk = !!f.structural_failure;
@@ -260,10 +312,10 @@ export function FlightStrip({ flights, selected, onSelect }: Props) {
                   className={cx("rd-chip", s.chip, brk && "brk")}
                   data-index={f.index}
                   aria-pressed={f.index === selected}
-                  title={`Test flight ${f.index}, ${wordsOf(f.wind)}, landed ${f.x_land_m.toFixed(2)} m${brk ? `, break${f.break_component ? " at " + f.break_component : ""}` : ""}. Replay it.`}
+                  title={chipTitle(f)}
                   onClick={() => onSelect(f.index)}
                 >
-                  <WindMark wind={f.wind} />
+                  <WindMark wind={"saved" in f ? f.regime : f.wind} />
                   <span className="num">{f.index}</span>
                   <span className={cx("dim", dense && sr)}>{wordsOf(f.wind)}</span>
                   <b className="num">{f.x_land_m.toFixed(1)}</b>

@@ -12,6 +12,9 @@ react-three-fiber and everything under `plate/` are a separate chunk that neithe
 
 - **Controller** (`controller.ts`): a plain class that owns the state (view, camera, playback, flights, trails, orbits), fetches flights
   and notifies. Components read it through version topics (`useTopic`); `run/plateStore.ts` bridges it into React for the page.
+- **Two sets of flights** (`FlightSet`): the test flights and the held-out ones the score comes from. The plate shows one set at a time, and
+  a flight is named by its set and its index (for a held-out flight, the seed's id). Runs from before held-out flights were saved have no
+  paths for them: the server flies one again when it is opened, which takes seconds, so nothing may fetch them without a click.
 - **Scene** (`Scene.tsx`, `Ground`, `Trails`, `Strobes`, `Glider`, `Replay`): React components that mount three.js objects built by
   `build.ts` and the `PlateKit` (`kit.ts`: role-coloured, tracked materials and the palette read from CSS variables).
 - **The airframe is a list of parts.** The server (`mission_control/airframe.py`) decides what each build method looks like and sends

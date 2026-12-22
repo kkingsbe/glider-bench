@@ -71,6 +71,7 @@ export async function recordRequests(
     ["paths", () => api.paths("r/2")],
     ["flight", () => api.flight("r", 3)],
     ["flight-zero", () => api.flight("r", 0)],
+    ["heldOut", () => api.heldOut("r", 16)],
     ["createRuns", () => api.createRuns({ model: "m", n: 2, nested: { a: [1, null] } })],
     ["stopRun", () => api.stopRun(weird)],
     ["deleteRuns", () => api.deleteRuns(["a", "b"])],

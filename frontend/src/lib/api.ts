@@ -55,6 +55,8 @@ export interface Api {
   state(runId: string): Promise<RunState>;
   paths(runId: string): Promise<PathsData>;
   flight(runId: string, n: number): Promise<Replay>;
+  /** A held-out flight by its seed's id. Flown again when the run did not save it, which takes seconds; 409 says why it can't be. */
+  heldOut(runId: string, seedId: number): Promise<Replay>;
   stopRun(runId: string): Promise<{ status?: string } | null>;
   /**
    * Live stream for one run. `handlers` has one optional function per event name:
@@ -119,6 +121,7 @@ const api: Api = {
   state: (runId) => request("GET", `/api/run/${enc(runId)}/state`),
   paths: (runId) => request("GET", `/api/run/${enc(runId)}/paths`),
   flight: (runId, n) => request("GET", `/api/run/${enc(runId)}/flight/${enc(n)}`),
+  heldOut: (runId, seedId) => request("GET", `/api/run/${enc(runId)}/held-out/${enc(seedId)}`),
   createRuns: (body) => request("POST", "/api/runs", body),
   stopRun: (runId) => request("POST", `/api/run/${enc(runId)}/stop`, {}),
   deleteRuns: (runIds) => request("POST", "/api/runs/delete", { run_ids: runIds }),

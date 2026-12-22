@@ -99,6 +99,11 @@ def test_probing_agent_is_contained_and_scored_as_a_recovery(tmp_path: Path) -> 
     assert card["design_name"] == "second_glider" and card["design_sha256"] == sub["design_sha256"]
     assert sum(card["termination_counts"].values()) == 20 and card["intact_score_m"] <= card["primary_score_m"]
 
+    # Every held-out flight was kept, and is the one that was scored.
+    kept = json.loads((run_dir / "eval" / "flights" / "index.json").read_text(encoding="utf-8"))["flights"]
+    assert [(f["seed_id"], f["x_land_m"]) for f in kept] == [(r["seed_id"], r["x_land_m"]) for r in card["seed_results"]]
+    assert (run_dir / "eval" / "flights" / "design.yaml").read_bytes() == frozen.read_bytes()
+
     # Paired against the starter on the same seeds.
     vs = card["vs_starter"]
     assert vs["n_seeds"] == 20 and vs["ci95_low_m"] <= vs["mean_delta_m"] <= vs["ci95_high_m"]

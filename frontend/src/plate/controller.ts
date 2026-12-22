@@ -3,7 +3,7 @@
 // its topics; per-frame work (the clock, the pose) reaches three objects through plain callbacks, never through React state.
 
 import type { Api } from "../lib/api";
-import type { Replay, ReplayFrame, PlateView } from "../run/types";
+import type { FlightSet, Replay, ReplayFrame, PlateView } from "../run/types";
 import { advanceClock, clampFrame } from "./playback";
 import { meshSignature } from "./frames";
 import {
@@ -76,10 +76,12 @@ interface Mutable {
   playing: boolean;
   speed: number;
   replay: PlateReplay | null;
+  flightSet: FlightSet;
   flightIndex: number | null;
   frameIdx: number;
   simTime: number;
   loading: boolean;
+  loadingIndex: number | null;
   design: PlateDesign | null;
   paths: Paths | null;
   flights: readonly FlightIn[];
@@ -96,7 +98,7 @@ export class PlateController implements Plate {
   readonly S: Mutable;
   readonly orbit = newOrbits();
   geo: Geo = { xMin: 0, xMax: 35, maxAlt: 5, ref: null };
-  trails: TrailFlight[] = [];
+  private readonly trailSets: Record<FlightSet, TrailFlight[]> = { test: [], held_out: [] };
   /** The frames' break events of the loaded flight. */
   breaks: BreakEvent[] = [];
   /** Home: the latest flight in full, for the strobes. */
@@ -118,8 +120,8 @@ export class PlateController implements Plate {
   private strobeIdx = -1;
   private trailSig = "";
   private groundSig = "";
-  private lastSig = { paths: "", design: "", flights: "" };
-  private readonly flightCache = new Map<number, Promise<PlateReplay>>();
+  private lastSig = { paths: "", design: "", flights: "", heldOut: "[]" };
+  private readonly flightCache = new Map<string, Promise<PlateReplay>>();
   private readonly listeners = {
     state: new Set<(s: PlateState) => void>(),
     view: new Set<(v: PlateView) => void>(),
@@ -158,10 +160,12 @@ export class PlateController implements Plate {
       playing: true,
       speed: 1,
       replay: null,
+      flightSet: "test",
       flightIndex: null,
       frameIdx: 0,
       simTime: 0,
       loading: false,
+      loadingIndex: null,
       design: null,
       paths: null,
       flights: [],
@@ -276,12 +280,20 @@ export class PlateController implements Plate {
     speed: this.S.speed,
     frameIdx: this.S.frameIdx,
     frameCount: this.S.replay?.frames ? this.S.replay.frames.length : 0,
+    flightSet: this.S.flightSet,
     flightIndex: this.S.flightIndex,
     loading: this.S.loading,
+    loadingIndex: this.S.loadingIndex,
+    drawn: this.trails.filter((t) => t.points.length > 1).length,
     replay: this.S.replay,
   });
   private emitState(): void {
     this.fire(this.listeners.state, this.getState());
+  }
+
+  /** The trails of the set on screen. */
+  get trails(): TrailFlight[] {
+    return this.trailSets[this.S.flightSet];
   }
 
   /** Home plate with no flights yet shows a note. */
@@ -316,23 +328,29 @@ export class PlateController implements Plate {
 
   // ---------------------------------------------------------------- flights
 
-  private getFlight(index: number): Promise<PlateReplay> {
-    let p = this.flightCache.get(index);
+  private getFlight(index: number, set: FlightSet = "test"): Promise<PlateReplay> {
+    const key = `${set}:${index}`;
+    let p = this.flightCache.get(key);
     if (!p) {
-      p = Promise.resolve(this.api.flight(this.runId, index) as Promise<unknown>)
+      const asked =
+        set === "test" ? this.api.flight(this.runId, index) : this.api.heldOut(this.runId, index);
+      p = Promise.resolve(asked as Promise<unknown>)
         .then((r) => r as PlateReplay)
         .catch((e: unknown) => {
-          this.flightCache.delete(index);
+          this.flightCache.delete(key);
           throw e;
         });
-      this.flightCache.set(index, p);
+      this.flightCache.set(key, p);
     }
     return p;
   }
 
-  /** Fetch full telemetry only where the paths summary is not enough: no paths at all, or a break. */
+  /**
+   * Fetch full telemetry only where the paths summary is not enough: no paths at all, or a break. Test flights only: a held-out flight
+   * that was not saved would have to be flown again, which waits until the reader opens it.
+   */
   private ensureDetails(): void {
-    for (const t of this.trails) {
+    for (const t of this.trailSets.test) {
       if (!needsDetails(t, !!this.S.paths) || t.fetching || this.fetchQueue >= MAX_PARALLEL_FETCHES)
         continue;
       t.fetching = true;
@@ -340,10 +358,7 @@ export class PlateController implements Plate {
       this.getFlight(t.index)
         .then((payload) => {
           if (this.disposed) return;
-          const done = trailFromPayload(t, payload);
-          const slot = this.trails.findIndex((q) => q.index === t.index);
-          if (slot >= 0) this.trails[slot] = { ...done, fromFetch: true };
-          this.refresh(true);
+          this.fillTrail("test", t.index, payload);
         })
         .catch(() => {
           t.fetching = false;
@@ -354,6 +369,15 @@ export class PlateController implements Plate {
           if (!this.disposed) this.ensureDetails();
         });
     }
+  }
+
+  /** Give a flight the path of its full telemetry. */
+  private fillTrail(set: FlightSet, index: number, payload: PlateReplay): void {
+    const trails = this.trailSets[set];
+    const slot = trails.findIndex((t) => t.index === index);
+    if (slot < 0) return;
+    trails[slot] = { ...trailFromPayload(trails[slot]!, payload), fromFetch: true };
+    if (set === this.S.flightSet) this.refresh(true);
   }
 
   private ensureStrobes(): void {
@@ -412,7 +436,7 @@ export class PlateController implements Plate {
     this.requestRender();
   }
 
-  update = ({ paths, design, flights }: PlateUpdate = {}): void => {
+  update = ({ paths, design, flights, heldOut }: PlateUpdate = {}): void => {
     if (this.disposed) return;
     let changed = false;
     if (design !== undefined) {
@@ -458,8 +482,25 @@ export class PlateController implements Plate {
         changed = true;
       }
     }
+    if (heldOut !== undefined) {
+      const hs = JSON.stringify(
+        heldOut.map((f) => [f.index, f.x_land_m, f.structural_failure, f.points?.length]),
+      );
+      if (hs !== this.lastSig.heldOut) {
+        this.lastSig.heldOut = hs;
+        this.trailSets.held_out = normaliseTrails(
+          { flights: heldOut } as unknown as Paths,
+          [],
+          this.trailSets.held_out,
+        );
+        if (this.S.flightSet === "held_out") {
+          this.refresh(true);
+          this.emitState();
+        }
+      }
+    }
     if (changed) {
-      this.trails = normaliseTrails(this.S.paths, this.S.flights, this.trails);
+      this.trailSets.test = normaliseTrails(this.S.paths, this.S.flights, this.trailSets.test);
       this.refresh(true);
       this.ensureDetails();
       this.ensureStrobes();
@@ -471,23 +512,60 @@ export class PlateController implements Plate {
     }
   };
 
+  setFlightSet = (set: FlightSet): void => {
+    const S = this.S;
+    if (!this.detail || this.disposed || set === S.flightSet) return;
+    this.loadToken++; // a flight of the other set that is still loading is not wanted any more
+    S.flightSet = set;
+    S.loading = false;
+    S.loadingIndex = null;
+    S.replay = null;
+    S.flightIndex = null;
+    S.frameIdx = 0;
+    this.breaks = [];
+    if (S.view === "replay") this.awaitReplay();
+    this.syncGlider();
+    this.bump("ribbons");
+    this.bump("strobes");
+    this.bump("selection");
+    this.bump("view");
+    this.pose();
+    this.refresh(true);
+    this.emitState();
+  };
+
+  /** Replay was asked for and no flight is loaded: the long exposure stands in until there is one. */
+  private awaitReplay(): void {
+    this.pendingView = "replay";
+    this.S.view = "exposure";
+    this.camSnap = true;
+  }
+
   showFlight = async (index: number, opts: ShowFlightOptions = {}): Promise<Replay | null> => {
     if (!this.detail || this.disposed) return null;
+    const set = opts.set ?? this.S.flightSet;
+    this.setFlightSet(set);
     const token = ++this.loadToken;
     this.S.loading = true;
+    this.S.loadingIndex = index;
     this.emitState();
     let payload: PlateReplay;
     try {
-      payload = await this.getFlight(index);
+      payload = await this.getFlight(index, set);
     } catch (e) {
+      if (this.disposed || token !== this.loadToken) return null;
       this.S.loading = false;
+      this.S.loadingIndex = null;
+      this.pendingView = null;
       this.fire(this.listeners.error, e);
+      this.fire(this.listeners.view, this.S.view); // the page may have moved its tab to Replay already
       this.emitState();
       return null;
     }
     if (this.disposed || token !== this.loadToken) return null;
     const S = this.S;
     S.loading = false;
+    S.loadingIndex = null;
     S.replay = payload;
     S.flightIndex = index;
     S.frameIdx = 0;
@@ -498,9 +576,11 @@ export class PlateController implements Plate {
     this.bump("strobes");
     this.bump("selection");
     if (opts.view) S.view = opts.view;
-    else if (!opts.keepView && (S.view === "model" || this.pendingView === "replay"))
+    else if (this.pendingView === "replay" || (!opts.keepView && S.view === "model"))
       S.view = "replay";
     this.pendingView = null;
+    if (set === "held_out" && !(this.trails.find((t) => t.index === index)?.points.length ?? 1))
+      this.fillTrail(set, index, payload);
     this.syncGlider();
     this.bump("view");
     this.applyFrame(0, false);
@@ -563,10 +643,15 @@ export class PlateController implements Plate {
     if (!this.detail) return;
     if (!VIEWS.includes(v)) return;
     if (v === "replay" && !this.S.replay) {
-      this.pendingView = "replay";
+      this.awaitReplay();
+      this.syncGlider();
+      this.bump("view");
+      this.pose();
+      this.requestRender();
       this.emitState();
       return;
     }
+    this.pendingView = null;
     this.S.view = v;
     this.syncGlider();
     this.bump("view");

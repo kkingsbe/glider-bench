@@ -17,13 +17,48 @@
   font-weight: 600;
   white-space: nowrap;
 }
-/* The break count after the label: the chips' mark and the count in the break colour; plain text, only present when something broke. */
+/* Test flights or held-out ones: two joined buttons, the pressed one filled. */
+.fsSets {
+  display: inline-flex;
+}
+.fsSets :global(.btn):global(.small) {
+  height: 24px;
+  gap: 5px;
+  border-radius: var(--r) 0 0 var(--r);
+  border-color: var(--line);
+  color: var(--ink-2);
+}
+.fsSets :global(.btn):last-child {
+  margin-left: -1px;
+  border-radius: 0 var(--r) var(--r) 0;
+}
+.fsSets :global(.btn):hover {
+  color: var(--ink);
+}
+.fsSets :global(.btn)[aria-pressed="true"] {
+  position: relative;
+  z-index: 1;
+  color: var(--ink);
+  border-color: var(--ink);
+  font-weight: 600;
+}
+/* The break count after the switch: the chips' mark and the count in the break colour; plain text, only present when something broke. */
 .fsBrk {
   display: inline-flex;
   align-items: center;
   gap: 4px;
   color: var(--break-text);
   font-weight: 500;
+}
+/* On a phone the words go (still read out), so the chips keep most of the row. */
+@media (max-width: 480px) {
+  .fsMore {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+  }
 }
 /* The label is pinned; the chips scroll in their own list. Padding-left is 0 so a chip's offsetLeft is its scroll position (see restStrip).
    Chips scrolled out of view are replaced at that edge by a cue cell (see paintEdges): an opaque, non-interactive cell over the edge with a chevron

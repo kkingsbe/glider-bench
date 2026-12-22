@@ -21,7 +21,16 @@ import { PlateHost } from "./PlateHost";
 import { PlayBar } from "./PlayBar";
 import { usePlateError, usePlateSnap, type PlateStore } from "./plateStore";
 import type { PlateFeed } from "./useRunData";
-import type { Design, Flight, PlateView, Reference } from "./types";
+import { noHeldOutWords } from "./scorecardLogic";
+import type {
+  Design,
+  Flight,
+  FlightSet,
+  HeldOutFlight,
+  PlateView,
+  Reference,
+  Scorecard,
+} from "./types";
 import type { CameraName, Plate } from "../plate/types";
 import s from "./Viewport.module.css";
 
@@ -79,7 +88,13 @@ interface Props {
   store: PlateStore;
   view: PlateView;
   onView: (id: PlateView) => void;
-  flights: readonly Flight[];
+  /** Which flights the strip and the 3D view show. */
+  set: FlightSet;
+  onSet: (set: FlightSet) => void;
+  tests: readonly Flight[];
+  heldOut: readonly HeldOutFlight[];
+  scorecard: Scorecard | null;
+  status: string;
   design: Design;
   reference: Reference | null;
   feed: PlateFeed | null;
@@ -91,9 +106,10 @@ interface Props {
   onPlateFail: () => void;
 }
 
-/** The 3D view with its bar (Model / Replay / Long exposure and the tools), HUD, notes, play bar and the strip of test flights. */
+/** The 3D view with its bar (Model / Replay / Long exposure and the tools), HUD, notes, play bar and the strip of flights. */
 export function Viewport(p: Props) {
-  const { store, view, flights, design } = p;
+  const { store, view, set, heldOut, design } = p;
+  const flights = set === "test" ? p.tests : heldOut;
   const st = usePlateSnap(store);
   const flightFailed = usePlateError(store);
   const plate = store.plate;
@@ -108,14 +124,23 @@ export function Viewport(p: Props) {
   let note = "";
   if (p.failed) note = "The 3D view failed to start.";
   else if (view !== "model" && !flights.length)
-    note = "No test flights yet. Replay and Long exposure fill in as the run flies them.";
+    note =
+      set === "test"
+        ? "No test flights yet. Replay and Long exposure fill in as the run flies them."
+        : noHeldOutWords(p.status, p.scorecard);
   else if (view === "model" && !(design && design.exists && design.mesh))
     note =
       design && design.exists
         ? "design.yaml does not describe a glider yet."
         : "No design.yaml yet.";
-  else if (plate && st.loading) note = "Loading flight…";
-  else if (flightFailed) note = "Could not load that flight.";
+  else if (plate && st.loading)
+    note =
+      set === "held_out" && !heldOut.find((f) => f.index === st.loadingIndex)?.saved
+        ? "Flying this seed again. It takes a few seconds."
+        : "Loading flight…";
+  else if (flightFailed) note = flightFailed;
+  else if (plate && view !== "model" && set === "held_out" && !st.replay && !st.drawn)
+    note = "This run did not keep its held-out flights. Pick one to fly it again.";
 
   // space toggles playback while the viewport has focus
   const onStageKey = (e: KeyboardEvent<HTMLDivElement>) => {
@@ -245,6 +270,7 @@ export function Viewport(p: Props) {
           store={store}
           design={design}
           feed={p.feed}
+          heldOut={heldOut}
           onReady={p.onPlateReady}
           onFail={p.onPlateFail}
         />
@@ -254,7 +280,9 @@ export function Viewport(p: Props) {
             compact={compact}
             input={{
               view,
+              set,
               flights,
+              drawn: st.drawn,
               design,
               reference: p.reference,
               replay: st.replay,
@@ -263,12 +291,19 @@ export function Viewport(p: Props) {
           />
           {view === "model" && parts && partsOpen && <PartsList plate={plate} parts={parts} />}
         </div>
-        <div className={s.stageNote} hidden={!note}>
-          {note}
+        <div className={s.stageNote} role="status" hidden={!note}>
+          <span>{note}</span>
         </div>
       </div>
       <PlayBar store={store} view={view} />
-      <FlightStrip flights={flights} selected={st.flightIndex} onSelect={p.onSelectFlight} />
+      <FlightStrip
+        set={set}
+        onSet={p.onSet}
+        tests={p.tests}
+        heldOut={heldOut}
+        selected={st.flightSet === set ? st.flightIndex : null}
+        onSelect={p.onSelectFlight}
+      />
     </div>
   );
 }

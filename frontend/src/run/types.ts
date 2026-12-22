@@ -46,7 +46,21 @@ export interface Flight {
   out_dir?: string | null;
 }
 
+/** Which of a run's flights: the ones the agent flew to test its design, or the held-out ones its score comes from. */
+export type FlightSet = "test" | "held_out";
+
+/** A held-out flight in the shape of a test flight: `index` is the seed's id and `wind` its name. */
+export interface HeldOutFlight extends Flight {
+  regime: string;
+  /** The run kept the flight. Otherwise it is flown again when it is opened. */
+  saved: boolean;
+  /** Its path as x and altitude; empty when it was not saved. */
+  points: [number, number][];
+  break_index?: number | null;
+}
+
 export interface SeedResult {
+  seed_id?: number;
   name: string;
   regime: string;
   x_land_m: number;
@@ -116,6 +130,7 @@ export interface RunState {
   flights?: Flight[];
   scorecard?: Scorecard | null;
   eval_replays?: EvalReplay[];
+  held_out?: HeldOutFlight[];
   messages?: Message[];
 }
 
@@ -124,6 +139,7 @@ export interface FlightsPart {
   flights?: Flight[];
   scorecard?: Scorecard | null;
   eval_replays?: EvalReplay[];
+  held_out?: HeldOutFlight[];
 }
 
 /** One `messages` stream event. */
@@ -154,6 +170,10 @@ export interface Replay {
   frames: ReplayFrame[];
   airframe_source?: string;
   termination?: string | null;
+  /** Set for a held-out flight; missing for a test flight. */
+  kind?: "held_out";
+  /** Held-out only: kept by the run, or simulated again when it was opened. */
+  source?: "saved" | "reflown";
 }
 
 export type PlateView = "model" | "replay" | "exposure";

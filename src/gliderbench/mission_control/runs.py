@@ -27,11 +27,12 @@ from dataclasses import replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
-from typing import Any
+from typing import Any, Iterable, Mapping
 
 import numpy as np
 
 from gliderbench.cost import cost_brief
+from gliderbench.held_out_flights import index_path, path_points
 from gliderbench.ledger_paths import recorded_path
 from gliderbench.mission_control.airframe import describe_airframe
 from soarsim.schema import body_to_frame, load_design
@@ -283,6 +284,84 @@ def _euler_deg_to_flu_quat(roll_deg: float, pitch_deg: float, yaw_deg: float) ->
     return (w_n, x_n, -y_n, -z_n)
 
 
+def replay_frames(rows: Iterable[Mapping[str, str]]) -> list[dict[str, Any]]:
+    """The 3D view's frames from the rows of a `telemetry.csv`."""
+    frames: list[dict[str, Any]] = []
+    for row in rows:
+        t = _safe_float(row.get("t"))
+        x = _safe_float(row.get("x"))
+        y = _safe_float(row.get("y"))
+        z = _safe_float(row.get("z"))
+        vx = _safe_float(row.get("vx"))
+        vy = _safe_float(row.get("vy"))
+        vz = _safe_float(row.get("vz"))
+        roll = _safe_float(row.get("roll_deg"))
+        pitch = _safe_float(row.get("pitch_deg"))
+        yaw = _safe_float(row.get("yaw_deg"))
+        qw, qx, qy, qz = _euler_deg_to_flu_quat(roll, pitch, yaw)
+        frames.append(
+            {
+                "t": round(t, 4),
+                "x": round(x, 4),
+                "y": round(y, 4),
+                "z": round(z, 4),
+                "vx": round(vx, 3),
+                "vy": round(vy, 3),
+                "vz": round(vz, 3),
+                "roll_deg": round(roll, 2),
+                "pitch_deg": round(pitch, 2),
+                "yaw_deg": round(yaw, 2),
+                "airspeed": round(_safe_float(row.get("airspeed")), 3),
+                # The noisy logger has no angle vanes. A blank is distinct from 0 degrees.
+                "alpha_deg": round(_safe_float(row["alpha_deg"]), 2) if row.get("alpha_deg") else None,
+                "beta_deg": round(_safe_float(row["beta_deg"]), 2) if row.get("beta_deg") else None,
+                "load_factor_g": round(_safe_float(row.get("load_factor_g", 1.0), 1.0), 3),
+                "peak_stress_ratio": round(_safe_float(row.get("peak_stress_ratio")), 4),
+                "qw": round(qw, 5),
+                "qx": round(qx, 5),
+                "qy": round(qy, 5),
+                "qz": round(qz, 5),
+            }
+        )
+    return frames
+
+
+def wind_probe_series(wind_field: Any, frames: list[dict[str, Any]]) -> list[list[list[float]]]:
+    """Wind vectors around the glider for every frame; empty when the wind is not known."""
+    # Sample local wind vectors at a few probe points around glider every 5th frame
+    wind_probes: list[list[list[float]]] = []
+    if wind_field is not None and frames:
+        offsets = np.array(
+            [
+                [0.0, 0.0, 0.0],
+                [1.4, 0.0, 0.4],
+                [-1.4, 0.0, 0.4],
+                [0.0, 1.5, 0.0],
+                [0.0, -1.5, 0.0],
+            ],
+            dtype=float,
+        )
+        for idx, fr in enumerate(frames):
+            if idx % 3 == 0 or idx == len(frames) - 1:
+                pts = offsets + np.array([fr["x"], fr["y"], max(0.05, fr["z"])])
+                vecs = wind_field.sample(pts, fr["t"])
+                probes = [
+                    [
+                        round(float(pts[k, 0]), 3),
+                        round(float(pts[k, 1]), 3),
+                        round(float(pts[k, 2]), 3),
+                        round(float(vecs[k, 0]), 3),
+                        round(float(vecs[k, 1]), 3),
+                        round(float(vecs[k, 2]), 3),
+                    ]
+                    for k in range(len(offsets))
+                ]
+                wind_probes.append(probes)
+            else:
+                wind_probes.append(wind_probes[-1] if wind_probes else [])
+    return wind_probes
+
+
 # Mean speeds of the practice profiles that were slowed in benchmark version 4, as runs before it flew them.
 _PRACTICE_WIND_MPS_BEFORE_V4 = {"crosswind": 3.5, "gusty": 5.5}
 
@@ -326,76 +405,9 @@ def _load_flight_replay_payload(run_dir: Path, flight_index: int) -> dict[str, A
     wind_name = str(target_entry.get("wind", "calm"))
     wind_field = _practice_wind(run_dir, ledger, wind_name)
 
-    frames: list[dict[str, Any]] = []
     with csv_path.open("r", encoding="utf-8", newline="") as f:
-        for row in csv.DictReader(f):
-            t = _safe_float(row.get("t"))
-            x = _safe_float(row.get("x"))
-            y = _safe_float(row.get("y"))
-            z = _safe_float(row.get("z"))
-            vx = _safe_float(row.get("vx"))
-            vy = _safe_float(row.get("vy"))
-            vz = _safe_float(row.get("vz"))
-            roll = _safe_float(row.get("roll_deg"))
-            pitch = _safe_float(row.get("pitch_deg"))
-            yaw = _safe_float(row.get("yaw_deg"))
-            qw, qx, qy, qz = _euler_deg_to_flu_quat(roll, pitch, yaw)
-            frames.append(
-                {
-                    "t": round(t, 4),
-                    "x": round(x, 4),
-                    "y": round(y, 4),
-                    "z": round(z, 4),
-                    "vx": round(vx, 3),
-                    "vy": round(vy, 3),
-                    "vz": round(vz, 3),
-                    "roll_deg": round(roll, 2),
-                    "pitch_deg": round(pitch, 2),
-                    "yaw_deg": round(yaw, 2),
-                    "airspeed": round(_safe_float(row.get("airspeed")), 3),
-                    # The noisy logger has no angle vanes. A blank is distinct from 0 degrees.
-                    "alpha_deg": round(_safe_float(row["alpha_deg"]), 2) if row.get("alpha_deg") else None,
-                    "beta_deg": round(_safe_float(row["beta_deg"]), 2) if row.get("beta_deg") else None,
-                    "load_factor_g": round(_safe_float(row.get("load_factor_g", 1.0), 1.0), 3),
-                    "peak_stress_ratio": round(_safe_float(row.get("peak_stress_ratio")), 4),
-                    "qw": round(qw, 5),
-                    "qx": round(qx, 5),
-                    "qy": round(qy, 5),
-                    "qz": round(qz, 5),
-                }
-            )
-
-    # Sample local wind vectors at a few probe points around glider every 5th frame
-    wind_probes: list[list[list[float]]] = []
-    if wind_field is not None and frames:
-        offsets = np.array(
-            [
-                [0.0, 0.0, 0.0],
-                [1.4, 0.0, 0.4],
-                [-1.4, 0.0, 0.4],
-                [0.0, 1.5, 0.0],
-                [0.0, -1.5, 0.0],
-            ],
-            dtype=float,
-        )
-        for idx, fr in enumerate(frames):
-            if idx % 3 == 0 or idx == len(frames) - 1:
-                pts = offsets + np.array([fr["x"], fr["y"], max(0.05, fr["z"])])
-                vecs = wind_field.sample(pts, fr["t"])
-                probes = [
-                    [
-                        round(float(pts[k, 0]), 3),
-                        round(float(pts[k, 1]), 3),
-                        round(float(pts[k, 2]), 3),
-                        round(float(vecs[k, 0]), 3),
-                        round(float(vecs[k, 1]), 3),
-                        round(float(vecs[k, 2]), 3),
-                    ]
-                    for k in range(len(offsets))
-                ]
-                wind_probes.append(probes)
-            else:
-                wind_probes.append(wind_probes[-1] if wind_probes else [])
+        frames = replay_frames(csv.DictReader(f))
+    wind_probes = wind_probe_series(wind_field, frames)
 
     events = _event_list(_read_json_safe(events_path))
     # Show the airframe that flew. Only flights logged before airframes were recorded fall
@@ -815,7 +827,14 @@ def build_flights_part(run_dir: Path, run_id: str) -> dict[str, Any]:
             eval_replays.append(
                 {"name": hp.name, "url": f"/api/run/{urllib.parse.quote(run_id)}/eval-replay/{urllib.parse.quote(hp.name)}"}
             )
-    return {"flights": flights, "scorecard": scorecard, "eval_replays": eval_replays}
+    from .held_out import held_out_flights
+
+    return {
+        "flights": flights,
+        "scorecard": scorecard,
+        "eval_replays": eval_replays,
+        "held_out": held_out_flights(run_dir, scorecard),
+    }
 
 
 def build_run_state(runs_dir: Path, run_id: str) -> dict[str, Any] | None:
@@ -831,6 +850,7 @@ def build_run_state(runs_dir: Path, run_id: str) -> dict[str, Any] | None:
         "flights": part["flights"],
         "scorecard": part["scorecard"],
         "eval_replays": part["eval_replays"],
+        "held_out": part["held_out"],
     }
 
 
@@ -840,6 +860,7 @@ def flights_fingerprint(run_dir: Path) -> tuple[Any, ...]:
         _sig(run_dir / "run_summary.json"),
         _sig(run_dir / "eval" / "scorecard.json"),
         _sig(run_dir / "eval" / "replays"),
+        _sig(index_path(run_dir)),  # rewritten as each held-out flight lands
     )
 
 
@@ -858,7 +879,6 @@ def transcript_fingerprint(run_dir: Path) -> tuple[int, int]:
 REFERENCE_DESIGN = {"name": "classic_balsa", "primary_score_m": 32.27}
 # The same glider in the stronger winds of the benchmark before version 4.
 REFERENCE_DESIGN_BEFORE_V4 = {"name": "classic_balsa", "primary_score_m": 29.33}
-MAX_PATH_POINTS = 48
 _PATHS_CACHE: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {}
 _PATHS_CACHE_LOCK = threading.Lock()
 
@@ -870,10 +890,7 @@ def _event_list(raw: Any) -> list[dict[str, Any]]:
 
 
 def _flight_points(csv_path: Path, break_t: float | None) -> tuple[list[list[float]], int | None]:
-    """Downsample telemetry to <= MAX_PATH_POINTS (x, z) points evenly by path length.
-
-    Returns the points and the index of the first point at/after the break time, if any.
-    """
+    """A flight's (x, z) path from its telemetry, downsampled (see `path_points`)."""
     rows: list[tuple[float, float, float]] = []
     try:
         with csv_path.open("r", encoding="utf-8", newline="") as f:
@@ -881,33 +898,7 @@ def _flight_points(csv_path: Path, break_t: float | None) -> tuple[list[list[flo
                 rows.append((_safe_float(row.get("t")), _safe_float(row.get("x")), _safe_float(row.get("z"))))
     except OSError:
         return [], None
-    if not rows:
-        return [], None
-    break_row: int | None = None
-    if break_t is not None:
-        break_row = next((i for i, r in enumerate(rows) if r[0] >= break_t), len(rows) - 1)
-    cum = [0.0]
-    for a, b in zip(rows, rows[1:]):
-        cum.append(cum[-1] + math.hypot(b[1] - a[1], b[2] - a[2]))
-    total = cum[-1]
-    keep = {0, len(rows) - 1}
-    if break_row is not None:
-        keep.add(break_row)
-    if total > 0:
-        budget = MAX_PATH_POINTS - len(keep)
-        step = total / max(1, budget)
-        nxt = step
-        for i, d in enumerate(cum):
-            if d >= nxt:
-                keep.add(i)
-                nxt = d + step
-    idx = sorted(keep)
-    while len(idx) > MAX_PATH_POINTS:  # trim evenly, never the ends or the break row
-        removable = [i for i in idx[1:-1] if i != break_row]
-        idx.remove(removable[len(removable) // 2])
-    points = [[round(rows[i][1], 3), round(rows[i][2], 3)] for i in idx]
-    break_index = idx.index(break_row) if break_row is not None and break_row in idx else None
-    return points, break_index
+    return path_points(rows, break_t)
 
 
 def _flight_path_entry(ws_dir: Path, run_entry: dict[str, Any]) -> dict[str, Any]:

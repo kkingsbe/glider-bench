@@ -15,6 +15,7 @@ interface Props {
   tab: DockTab;
   onTab: (tab: DockTab) => void;
   onSelectFlight: (index: number) => void;
+  onSelectHeldOut: (seedId: number) => void;
 }
 
 /** Landing distance of every test flight (Observable Plot; see charts/Progression). */
@@ -91,7 +92,7 @@ function YamlPanel({ text }: { text: string }) {
 }
 
 /** The charts and the scorecard under the 3D view, one tab at a time. */
-export function Dock({ data, store, tab, onTab, onSelectFlight }: Props) {
+export function Dock({ data, store, tab, onTab, onSelectFlight, onSelectHeldOut }: Props) {
   const st = usePlateSnap(store);
   // If the four tabs ever outgrow the bar they scroll; the chosen one is kept in view.
   useEffect(() => {
@@ -120,7 +121,7 @@ export function Dock({ data, store, tab, onTab, onSelectFlight }: Props) {
       <ProgressionPanel
         data={data}
         active={tab === "progression"}
-        selected={st.flightIndex}
+        selected={st.flightSet === "test" ? st.flightIndex : null}
         onSelect={onSelectFlight}
       />
       <TelemetryPanel store={store} active={tab === "telemetry"} />
@@ -136,6 +137,8 @@ export function Dock({ data, store, tab, onTab, onSelectFlight }: Props) {
           evalReplays={data.evalReplays}
           reference={reference}
           status={data.meta.status}
+          selected={st.flightSet === "held_out" ? st.flightIndex : null}
+          onReplay={onSelectHeldOut}
         />
       </div>
       <div

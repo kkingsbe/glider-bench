@@ -2,6 +2,7 @@ import { describe, expect, it } from "vitest";
 import {
   breakName,
   clampFrac,
+  noHeldOutWords,
   noScoreWords,
   parseFrac,
   replayLink,
@@ -45,6 +46,14 @@ describe("noScoreWords", () => {
   });
   it("promises one to a run that is still going", () => {
     expect(noScoreWords("running")).toMatch(/appears here by itself/);
+  });
+});
+
+describe("noHeldOutWords", () => {
+  it("says why there are none", () => {
+    expect(noHeldOutWords("running", null)).toMatch(/appears here as it lands/);
+    expect(noHeldOutWords("stopped", null)).toMatch(/ended before/);
+    expect(noHeldOutWords("completed", { valid: false })).toMatch(/not valid/);
   });
 });
 

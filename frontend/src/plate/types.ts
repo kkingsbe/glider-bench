@@ -1,7 +1,7 @@
 // Types of the 3D view: its public API (what the run page and the home panel call), its state, and the wire shapes it reads.
 
 import type { LiveDesign } from "../home/types";
-import type { Paths, PlateView, Replay, ReplayFrame } from "../run/types";
+import type { FlightSet, Paths, PlateView, Replay, ReplayFrame } from "../run/types";
 
 export type PlateMode = "detail" | "home";
 export type CameraName = "chase" | "orbit" | "side" | "top";
@@ -168,10 +168,12 @@ export interface BreakAt {
   component?: string | null;
 }
 
-/** One test flight as a trail: x and altitude points plus where it broke. */
+/** One flight as a trail: x and altitude points plus where it broke. */
 export interface TrailFlight {
   index: number;
   wind: string;
+  /** Held-out flights only. */
+  regime?: string;
   x_land_m: number;
   structural_failure?: boolean;
   break_component?: string | null;
@@ -187,6 +189,7 @@ export interface TrailFlight {
 export interface FlightIn {
   index: number;
   wind: string;
+  regime?: string;
   x_land_m: number;
   structural_failure?: boolean;
   break_component?: string | null;
@@ -203,6 +206,7 @@ export interface PlateUpdate {
   paths?: Paths;
   design?: PlateDesign | LiveDesign | null;
   flights?: readonly FlightIn[];
+  heldOut?: readonly FlightIn[];
 }
 
 export interface PlateState {
@@ -217,12 +221,20 @@ export interface PlateState {
   speed: number;
   frameIdx: number;
   frameCount: number;
+  /** The set the trails and `flightIndex` belong to. */
+  flightSet: FlightSet;
   flightIndex: number | null;
   loading: boolean;
+  /** The flight being loaded. */
+  loadingIndex: number | null;
+  /** How many of the set's flights have a path to draw. */
+  drawn: number;
   replay: Replay | null;
 }
 
 export interface ShowFlightOptions {
+  /** Default: the set on screen. */
+  set?: FlightSet;
   view?: PlateView;
   keepView?: boolean;
 }
@@ -231,6 +243,8 @@ export interface ShowFlightOptions {
 export interface Plate {
   update: (u: PlateUpdate) => void;
   showFlight: (index: number, opts?: ShowFlightOptions) => Promise<Replay | null>;
+  /** Show the other set's trails, with none of its flights loaded yet. */
+  setFlightSet: (set: FlightSet) => void;
   setView: (view: PlateView) => void;
   getState: () => PlateState;
   on(ev: "state", cb: (s: PlateState) => void): () => void;

@@ -10,8 +10,10 @@ import { sr } from "./classes";
 import { flightsSignature, useRunData } from "./useRunData";
 import type { Plate } from "../plate/types";
 import type { DockTab } from "./scorecardLogic";
-import type { PlateView, RunState } from "./types";
+import type { FlightSet, HeldOutFlight, PlateView, RunState } from "./types";
 import s from "./RunPage.module.css";
+
+const newestSaved = (flights: readonly HeldOutFlight[]) => flights.filter((f) => f.saved).at(-1);
 
 /** The page once the run's state is in: header, agent trace, 3D view, dock, and the words the polite live region says. */
 export function RunView({ runId, initial }: { runId: string; initial: RunState }) {
@@ -34,13 +36,21 @@ export function RunView({ runId, initial }: { runId: string; initial: RunState }
   const [dockTab, setDockTab] = useState<DockTab>("progression");
   const [expanded, setExpanded] = useState(false);
   const [plateFailed, setPlateFailed] = useState(false);
-  const userPicked = useRef(false);
+  // which flights the strip and the 3D view show; a one-shot run may only have its held-out ones
+  const [set, setSet] = useState<FlightSet>(() =>
+    !data.flights.length && data.heldOut.length ? "held_out" : "test",
+  );
+  // the reader's own choices: the set, and per set the flight they opened (a live run then stops moving on to the newest)
+  const setPicked = useRef(false);
+  const picked = useRef<Record<FlightSet, number | null>>({ test: null, held_out: null });
   const alive = useRef(true);
-  const flightsRef = useRef(data.flights);
+  const latest = useRef({ flights: data.flights, heldOut: data.heldOut, sc: data.scorecard, set });
   const sig = flightsSignature(data.flights);
   const lastSig = useRef(sig);
+  const landed = newestSaved(data.heldOut)?.index ?? 0;
+  const lastLanded = useRef(landed);
   useEffect(() => {
-    flightsRef.current = data.flights;
+    latest.current = { flights: data.flights, heldOut: data.heldOut, sc: data.scorecard, set };
   });
   useEffect(() => {
     alive.current = true;
@@ -53,16 +63,22 @@ export function RunView({ runId, initial }: { runId: string; initial: RunState }
 
   /* ---- what the viewport shows, and which flight ---- */
   const selectFlight = useCallback(
-    (index: number, fromUser = true) => {
-      if (fromUser) userPicked.current = true;
+    (index: number, which: FlightSet, fromUser = true) => {
+      if (fromUser) picked.current[which] = index;
+      setSet(which);
       const plate = store.plate;
       if (!plate) return;
       store.clearError();
       const opts = fromUser
         ? view === "model"
-          ? { view: "replay" as const }
-          : { view }
-        : { keepView: true };
+          ? { set: which, view: "replay" as const }
+          : { set: which, view }
+        : { set: which, keepView: true };
+      // flying a held-out flight again takes seconds: leave the Model view now, not when it lands
+      if (fromUser && which === "held_out" && view === "model") {
+        plate.setFlightSet(which);
+        plate.setView("replay");
+      }
       void plate.showFlight(index, opts).then((replay) => {
         if (replay && alive.current && fromUser && view === "model") setView("replay");
       });
@@ -71,43 +87,87 @@ export function RunView({ runId, initial }: { runId: string; initial: RunState }
     [store, view],
   );
 
+  const selectTest = useCallback((index: number) => selectFlight(index, "test"), [selectFlight]);
+  const selectHeldOut = useCallback(
+    (seedId: number) => selectFlight(seedId, "held_out"),
+    [selectFlight],
+  );
+
+  /** The flight a set opens on: the reader's last pick, or a saved one. A held-out flight they never opened is not flown again. */
+  const openingFlight = useCallback((which: FlightSet): number | undefined => {
+    const { flights, heldOut, sc } = latest.current;
+    const own = picked.current[which];
+    if (own !== null) return own;
+    if (which === "test") return flights.at(-1)?.index;
+    return (sc ? heldOut.find((f) => f.saved) : newestSaved(heldOut))?.index;
+  }, []);
+
+  const chooseSet = useCallback(
+    (which: FlightSet) => {
+      setPicked.current = true;
+      setSet(which);
+      store.clearError();
+      const open = openingFlight(which);
+      if (open !== undefined) selectFlight(open, which, false);
+      else store.plate?.setFlightSet(which);
+    },
+    [store, openingFlight, selectFlight],
+  );
+
   const chooseView = useCallback(
     (id: PlateView) => {
       setView(id);
       const plate = store.plate;
-      const last = flightsRef.current[flightsRef.current.length - 1];
       if (!plate) return;
-      if (id !== "model" && !plate.getState().replay && last) {
-        void plate.showFlight(last.index, { view: id });
-        userPicked.current = false;
+      store.clearError();
+      const which = latest.current.set;
+      const open = openingFlight(which);
+      const st = plate.getState();
+      if (id !== "model" && !st.replay && !st.loading && open !== undefined) {
+        void plate.showFlight(open, { set: which, view: id });
         return;
       }
       plate.setView(id);
     },
-    [store],
+    [store, openingFlight],
   );
 
   // the 3D view arrives when three.js has loaded; open on the signature view when there is something to show
   const onPlateReady = useCallback(
     (plate: Plate) => {
-      const last = flightsRef.current[flightsRef.current.length - 1];
-      if (!last) return;
+      const which = latest.current.set;
+      const open = openingFlight(which);
+      if (open === undefined) {
+        plate.setFlightSet(which);
+        return;
+      }
       setView("exposure");
       plate.setView("exposure");
-      selectFlight(last.index, false);
+      selectFlight(open, which, false);
     },
-    [selectFlight],
+    [openingFlight, selectFlight],
   );
 
   // while the run is live, the newest flight plays unless the reader picked one
   useEffect(() => {
     if (sig === lastSig.current) return;
     lastSig.current = sig;
-    const plate = store.plate;
-    const last = flightsRef.current[flightsRef.current.length - 1];
-    if (plate && last && !userPicked.current && plate.getState().flightIndex !== last.index)
-      selectFlight(last.index, false);
+    const st = store.plate?.getState();
+    const last = latest.current.flights.at(-1);
+    if (!st || !last || latest.current.set !== "test" || picked.current.test !== null) return;
+    if (st.flightSet !== "test" || st.flightIndex !== last.index)
+      selectFlight(last.index, "test", false);
   }, [sig, store, selectFlight]);
+  // and once it is being scored, the newest held-out flight, unless the reader chose to stay with the test flights
+  useEffect(() => {
+    if (landed === lastLanded.current) return;
+    lastLanded.current = landed;
+    const stay =
+      latest.current.set === "held_out"
+        ? picked.current.held_out !== null
+        : setPicked.current || picked.current.test !== null;
+    if (landed && !stay) selectFlight(landed, "held_out", false);
+  }, [landed, selectFlight]);
 
   /* ---- Expand: the whole page to the 3D view (F), Escape to restore ---- */
   const expandedRef = useRef(false);
@@ -150,7 +210,7 @@ export function RunView({ runId, initial }: { runId: string; initial: RunState }
   };
 
   const reference = data.paths && data.paths.reference ? data.paths.reference : null;
-  const selected = snap.flightIndex;
+  const selected = snap.flightSet === "test" ? snap.flightIndex : null;
 
   return (
     <>
@@ -182,7 +242,7 @@ export function RunView({ runId, initial }: { runId: string; initial: RunState }
             selectedFlight={selected}
             meta={data.meta}
             connLost={connLost}
-            onReplay={selectFlight}
+            onReplay={selectTest}
           />
         }
         viewport={
@@ -192,14 +252,19 @@ export function RunView({ runId, initial }: { runId: string; initial: RunState }
             store={store}
             view={view}
             onView={chooseView}
-            flights={data.flights}
+            set={set}
+            onSet={chooseSet}
+            tests={data.flights}
+            heldOut={data.heldOut}
+            scorecard={data.scorecard}
+            status={data.meta.status}
             design={data.design}
             reference={reference}
             feed={plateFeed}
             failed={plateFailed}
             expanded={expanded}
             onToggleExpand={() => toggleExpand()}
-            onSelectFlight={selectFlight}
+            onSelectFlight={(index) => selectFlight(index, set)}
             onPlateReady={onPlateReady}
             onPlateFail={() => setPlateFailed(true)}
           />
@@ -210,7 +275,8 @@ export function RunView({ runId, initial }: { runId: string; initial: RunState }
             store={store}
             tab={dockTab}
             onTab={setDockTab}
-            onSelectFlight={selectFlight}
+            onSelectFlight={selectTest}
+            onSelectHeldOut={selectHeldOut}
           />
         }
       />

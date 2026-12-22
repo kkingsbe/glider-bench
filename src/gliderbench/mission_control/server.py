@@ -20,6 +20,7 @@ from gliderbench.config import BENCHMARK_VERSION
 from .classes import build_classes
 from .compare import build_compare
 from .endpoints import ApiError, EndpointStore, list_models
+from .held_out import HeldOutReplayError, load_held_out_replay
 from .launcher import CommandFactory, RunLauncher
 from .presets import PresetStore, model_settings_catalog
 from .runs import (
@@ -447,6 +448,20 @@ def _make_handler(
                         self._send_json({"error": f"Flight #{fidx} not found"}, status=404)
                         return
                     self._send_json(payload)
+                    return
+
+                if action == "held-out" and len(parts) == 5:
+                    run_dir = resolve_run_dir(runs_dir, run_id)
+                    if run_dir is None:
+                        self._send_json({"error": f"Run '{run_id}' not found"}, status=404)
+                        return
+                    if not parts[4].isdecimal():
+                        self._send_json({"error": "Invalid seed id"}, status=400)
+                        return
+                    try:
+                        self._send_json(load_held_out_replay(run_dir, int(parts[4])))
+                    except HeldOutReplayError as exc:
+                        self._send_json({"error": str(exc)}, status=exc.status)
                     return
 
                 if action == "eval-replay" and len(parts) == 5:

@@ -68,6 +68,27 @@ describe("replayRows", () => {
   });
 });
 
+describe("held-out flights", () => {
+  const held: Replay = { ...replay, kind: "held_out", airframe_source: "scored_design" };
+  it("are named as such, with the airframe that was scored", () => {
+    const r = replayRows({ ...held, source: "saved" }, frame);
+    expect(r[0]).toMatchObject({ k: "Held-out", v: "#4 light breeze", core: true });
+    expect(r.find((x) => x.k === "Airframe")?.v).toBe("as scored");
+    expect(r.some((x) => x.k === "Replay")).toBe(false);
+  });
+  it("say when the flight was flown again", () => {
+    const r = replayRows({ ...held, source: "reflown" }, frame);
+    expect(r.find((x) => x.k === "Replay")?.v).toMatch(/^flown again/);
+  });
+  it("say how many of them are drawn when that is not all", () => {
+    expect(exposureRows(flights, null, null, "held_out", 1)[0]).toMatchObject({
+      k: "Held-out flights",
+      v: "2, 1 drawn",
+    });
+    expect(exposureRows(flights, null, null, "held_out", 2)[0]?.v).toBe("2");
+  });
+});
+
 describe("exposureRows", () => {
   it("lists best, reference and the playing flight", () => {
     const r = exposureRows(flights, flights[1]!, { name: "ref", primary_score_m: 12.345 });

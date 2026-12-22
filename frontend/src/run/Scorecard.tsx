@@ -3,11 +3,14 @@ import { useBox } from "../lib/useBox";
 import { fmtMetres, fmtPercent } from "../lib/format";
 import { BreakMark } from "./charts/marks";
 import { LandingRule } from "./charts/LandingRule";
-import { cx } from "./classes";
-import { LinkIcon } from "./icons";
+import { cx, sr } from "./classes";
+import { LinkIcon, PlayIcon } from "./icons";
 import { breakName, noScoreWords, replayLink, ruleHeight } from "./scorecardLogic";
-import type { EvalReplay, Reference, Scorecard as ScorecardData } from "./types";
+import type { EvalReplay, Reference, Scorecard as ScorecardData, SeedResult } from "./types";
 import s from "./Scorecard.module.css";
+
+/** Scorecards from before seeds had ids list them in id order. */
+const seedId = (r: SeedResult, i: number): number => r.seed_id ?? i + 1;
 
 /** The 20 held-out landings on one metre rule, at the width the box has. */
 function RuleBox({
@@ -41,13 +44,17 @@ interface Props {
   evalReplays: readonly EvalReplay[];
   reference: Reference | null;
   status: string;
+  /** The held-out flight on the 3D view, by its seed's id. */
+  selected: number | null;
+  onReplay: (seedId: number) => void;
 }
 
 /**
  * The scorecard: the table of 20 seeds is the subject, the summary is its caption. Wide panel: summary column left, table right.
  * Narrow panel: summary on top, table below (the panel scrolls). The switch is a container query on the dock panel.
  */
-export function Scorecard({ scorecard: sc, evalReplays, reference, status }: Props) {
+export function Scorecard({ status, ...rest }: Props) {
+  const sc = rest.scorecard;
   if (!sc) {
     return (
       <div className={s.empty}>
@@ -67,22 +74,20 @@ export function Scorecard({ scorecard: sc, evalReplays, reference, status }: Pro
       </div>
     );
   }
-  return <ScorecardBody sc={sc} evalReplays={evalReplays} reference={reference} />;
+  return <ScorecardBody {...rest} sc={sc} />;
 }
 
 function ScorecardBody({
   sc,
   evalReplays,
   reference,
-}: {
-  sc: ScorecardData;
-  evalReplays: readonly EvalReplay[];
-  reference: Reference | null;
-}) {
+  selected,
+  onReplay,
+}: Omit<Props, "scorecard" | "status"> & { sc: ScorecardData }) {
   const root = useRef<HTMLDivElement>(null);
   const panel = useBox(root);
   const links = evalReplays.map(replayLink);
-  const caption = "Replays of the best, median and worst seeds";
+  const caption = "Best, median and worst as separate pages";
   return (
     <div className={s.sc} ref={root}>
       <div className={s.scSum}>
@@ -123,11 +128,11 @@ function ScorecardBody({
           </div>
         </div>
         <RuleBox sc={sc} reference={reference} panelWidth={panel.w} />
-        <div className={s.scLinks}>
-          <small>{caption}</small>
-          <div role="group" aria-label={caption}>
-            {links.length ? (
-              links.map((l) => (
+        {links.length > 0 && (
+          <div className={s.scLinks}>
+            <small>{caption}</small>
+            <div role="group" aria-label={caption}>
+              {links.map((l) => (
                 <a
                   key={l.url}
                   className={s.link}
@@ -153,12 +158,10 @@ function ScorecardBody({
                     )}
                   </span>
                 </a>
-              ))
-            ) : (
-              <span className="dim">None saved</span>
-            )}
+              ))}
+            </div>
           </div>
-        </div>
+        )}
       </div>
       <div className={s.scTw}>
         <table className={cx("data", s.scTable)}>
@@ -176,9 +179,26 @@ function ScorecardBody({
           </thead>
           <tbody>
             {(sc.seed_results || []).map((r, i) => (
-              <tr key={i} className={r.structural_failure ? "brk" : undefined}>
+              // The button is the row's control; its click bubbles, so the whole row works for a mouse.
+              <tr
+                key={i}
+                className={cx(s.seed, r.structural_failure && "brk")}
+                data-selected={seedId(r, i) === selected ? "1" : undefined}
+                onClick={() => onReplay(seedId(r, i))}
+              >
                 <td className="n">{i + 1}</td>
-                <td className="mono">{r.name}</td>
+                <td className="mono">
+                  <button
+                    type="button"
+                    className={s.seedBtn}
+                    aria-pressed={seedId(r, i) === selected}
+                    title="Replay this flight in the 3D view"
+                  >
+                    <PlayIcon />
+                    <span className={sr}>Replay </span>
+                    {r.name}
+                  </button>
+                </td>
                 <td>{String(r.regime).replace(/_/g, " ")}</td>
                 <td className="n">{fmtMetres(r.x_land_m)}</td>
                 <td className={cx("n", s.cDrift)}>{fmtMetres(r.y_land_m)}</td>

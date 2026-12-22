@@ -1,4 +1,4 @@
-// The test-flight trails: one line per flight (dashed after a break), red crosses where wings failed, and the landing labels.
+// The flights' trails: one line per flight (dashed after a break), red crosses where wings failed, and the landing labels.
 // On the run page they show in the long-exposure view; on the home plate they are the whole picture, drawn as a long exposure.
 
 import { useEffect, useRef } from "react";
@@ -22,10 +22,15 @@ interface Obj {
   post: Line2 | null;
 }
 
+/** A held-out flight goes by its number alone: its name is long, and would run across the paths. */
+const nameOf = (t: TrailFlight) => (t.regime ? `#${t.index}` : `#${t.index} ${t.wind}`);
+
 function buildTrails(env: PlateEnv) {
   const { ctl, kit, labels } = env;
   const detail = ctl.detail;
-  const trails = ctl.trails;
+  // Held-out flights are one set flown at once: there is no latest one, and those without a path are not on the plate.
+  const heldOut = ctl.S.flightSet === "held_out";
+  const trails = heldOut ? ctl.trails.filter((t) => t.points.length > 1) : ctl.trails;
   const root = new THREE.Group();
   const objs: Obj[] = [];
   labels.clear("world-trails");
@@ -77,7 +82,7 @@ function buildTrails(env: PlateEnv) {
           .replace(/_/g, " ");
         labels.add(
           "world-trails",
-          `#${t.index} ${t.wind} · break${comp ? ", " + comp : ""} · ${t.x_land_m.toFixed(1)} m`,
+          `${nameOf(t)} · break${comp ? ", " + comp : ""} · ${t.x_land_m.toFixed(1)} m`,
           [x, z + 0.9, 0],
           { anchor: "l", dy: -8, cls: "brk", prio: 3, declutter: true },
         );
@@ -86,7 +91,7 @@ function buildTrails(env: PlateEnv) {
     objs.push(obj);
   }
   // landing labels: latest and best in full, every other flight as a small "#n" that declutters first
-  const lat = trails[trails.length - 1]!;
+  const lat = heldOut ? null : trails[trails.length - 1]!;
   const at = (t: TrailFlight): [number, number, number] => [t.x_land_m, 0, detail ? 0.5 : 0];
   for (const t of trails) {
     if (t === lat || t === best || !(t.points && t.points.length > 1)) continue;
@@ -100,27 +105,28 @@ function buildTrails(env: PlateEnv) {
   }
   if (best && best !== lat && best.x_land_m > 0) {
     // second row when it sits close to the latest label, so "best" always survives
-    const near = Math.abs(best.x_land_m - lat.x_land_m) < 14;
+    const near = !!lat && Math.abs(best.x_land_m - lat.x_land_m) < 14;
+    labels.add("world-trails", `${nameOf(best)} · best ${best.x_land_m.toFixed(1)} m`, at(best), {
+      anchor: "c",
+      dy: detail ? (near ? 38 : 22) : near ? 47 : 26,
+      cls: "",
+      prio: 3.5,
+      declutter: true,
+    });
+  }
+  if (lat)
     labels.add(
       "world-trails",
-      `#${best.index} ${best.wind} · best ${best.x_land_m.toFixed(1)} m`,
-      at(best),
+      `#${lat.index} ${lat.wind} · ${lat.x_land_m.toFixed(1)} m`,
+      at(lat),
       {
         anchor: "c",
-        dy: detail ? (near ? 38 : 22) : near ? 47 : 26,
-        cls: "",
-        prio: 3.5,
+        dy: detail ? 22 : 26,
+        cls: detail ? "ink" : "ink big",
+        prio: 4,
         declutter: true,
       },
     );
-  }
-  labels.add("world-trails", `#${lat.index} ${lat.wind} · ${lat.x_land_m.toFixed(1)} m`, at(lat), {
-    anchor: "c",
-    dy: detail ? 22 : 26,
-    cls: detail ? "ink" : "ink big",
-    prio: 4,
-    declutter: true,
-  });
   return { root, objs, cleanup: () => labels.clear("world-trails") };
 }
 
@@ -142,7 +148,7 @@ export function Trails({ visible }: { visible: boolean }) {
       const t = trails.find((q) => q.index === o.index);
       if (!t) continue;
       const st: TrailStyle = ctl.detail
-        ? detailTrailStyle(t, latest, ctl.S.flightIndex)
+        ? detailTrailStyle(t, ctl.S.flightSet === "held_out" ? null : latest, ctl.S.flightIndex)
         : homeTrailStyle(t, latest, best, kit.light);
       for (const l of [...o.solid, o.post]) {
         if (!l) continue;

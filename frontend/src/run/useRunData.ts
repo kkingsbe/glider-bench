@@ -9,6 +9,7 @@ import type {
   EvalReplay,
   Flight,
   FlightsPart,
+  HeldOutFlight,
   Message,
   MessagesPart,
   Paths,
@@ -25,6 +26,7 @@ export interface RunData {
   flights: Flight[];
   scorecard: Scorecard | null;
   evalReplays: EvalReplay[];
+  heldOut: HeldOutFlight[];
   paths: Paths | null;
 }
 
@@ -51,6 +53,7 @@ export function useRunData(runId: string, initial: RunState, api: Api) {
     flights: initial.flights || [],
     scorecard: initial.scorecard || null,
     evalReplays: initial.eval_replays || [],
+    heldOut: initial.held_out || [],
     paths: null,
   }));
   const dataRef = useRef(data);
@@ -152,7 +155,12 @@ export function useRunData(runId: string, initial: RunState, api: Api) {
       const cur = dataRef.current;
       const flights = part.flights || cur.flights;
       const scorecard = part.scorecard !== undefined ? part.scorecard : cur.scorecard;
-      commit({ flights, scorecard, evalReplays: part.eval_replays || cur.evalReplays });
+      commit({
+        flights,
+        scorecard,
+        evalReplays: part.eval_replays || cur.evalReplays,
+        heldOut: part.held_out || cur.heldOut,
+      });
       const words = scoreWords(scorecard, fmtMetres);
       if (!announced.current && words) {
         announced.current = true;

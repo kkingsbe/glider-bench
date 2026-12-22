@@ -81,7 +81,7 @@ export function trailFromPayload(f: TrailFlight, payload: PlateReplay): TrailFli
 
 /**
  * The trails to draw: from the paths summary when there is one, else from the flights list (points arrive later, by fetch).
- * A trail already fetched in full is kept where the summary cannot place a break.
+ * A trail already fetched in full is kept where the summary cannot place a break, or has no path at all.
  */
 export function normaliseTrails(
   paths: Paths | null | undefined,
@@ -98,7 +98,7 @@ export function normaliseTrails(
         ? { x: bp[0], z: bp[1], t: null, component: f.break_component }
         : null;
       list.push(
-        known && f.structural_failure && !fromPaths
+        known && !fromPaths && (f.structural_failure || !pts.length)
           ? { ...f, points: known.points, breakAt: known.breakAt, fromFetch: true }
           : { ...f, points: pts, breakAt: fromPaths },
       );
@@ -220,10 +220,10 @@ export function homeTrailStyle(
   return { role, width, order, opacity };
 }
 
-/** Run page: the selected flight is heaviest, the latest next; breaks stay red. */
+/** Run page: the selected flight is heaviest, the latest (test flights only) next; breaks stay red. */
 export function detailTrailStyle(
   t: TrailFlight,
-  latest: number,
+  latest: number | null,
   selectedIndex: number | null,
 ): TrailStyle {
   const selected = t.index === selectedIndex;

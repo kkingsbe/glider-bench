@@ -121,6 +121,39 @@ table:global(.data).scTable th:global(.n) {
 .scTable tr:global(.brk) td {
   color: var(--break-text);
 }
+/* A row replays its flight in the 3D view. */
+.seed {
+  cursor: pointer;
+}
+.seed:hover td {
+  background: var(--raised);
+}
+.seed[data-selected] td {
+  background: var(--raised);
+  font-weight: 600;
+}
+.seedBtn {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  white-space: nowrap;
+  cursor: pointer;
+}
+.seedBtn svg {
+  flex: none;
+  width: 10px;
+  height: 10px;
+  color: var(--ink-3);
+}
+.seed:hover .seedBtn svg,
+.seed[data-selected] .seedBtn svg {
+  color: var(--ink);
+}
 .scTable td:global(.n),
 .scTable th:global(.n) {
   text-align: right;

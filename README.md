@@ -236,6 +236,8 @@ The primary score is unchanged: mean `max(0, x_land)` over the seeds. Reported a
 - **Optimization efficiency**: the held-out score of the design the agent held after 1, 5, 10 and 20 test flights (`eval/efficiency.json`; skip with `--no-efficiency`).
 - **Run-to-run variation**: set `repeats: 5` (or more) in a sweep roster; the dashboard reports each model's mean, standard deviation and range over its runs.
 
+The run page in Mission Control replays all 20 held-out flights: use the Held-out switch under the 3D view, or click a row in the Scorecard tab. A run saves them in `eval/flights/` as they land. Runs from before that are flown again when you open a flight, from the design and seed that were scored. It is shown only if it lands where the scorecard says, because the simulator may have changed since.
+
 Every flight records how it ended: `ground_contact`, `time_limit` (still airborne when the simulation stopped), `numerical_failure` or `airframe_destroyed`. Only a ground contact is logged as one. A flight that reaches the time limit keeps the distance covered by then; a numerical failure scores zero. The scorecard counts each kind.
 
 ### Sweeps

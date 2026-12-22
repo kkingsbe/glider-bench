@@ -105,6 +105,13 @@
   pointer-events: none;
   color: var(--ink-2);
 }
+/* A note can come up over flight paths that are already drawn. */
+.stageNote span {
+  max-width: 60ch;
+  padding: var(--s1) var(--s2);
+  background: var(--plate);
+  text-wrap: balance;
+}
 
 /* Standalone toggles (Wind, Auto-rotate, X-ray): ink border, --raised fill, weight 600, and a 6px square that is filled when on. */
 :global(.rd) .tool[data-k] {

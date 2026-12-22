@@ -1,6 +1,6 @@
 // The numbers on the 3D view's HUD, per view, as data. Pure; the component draws them.
 
-import type { Design, Flight, PlateView, Reference, Replay, ReplayFrame } from "./types";
+import type { Design, Flight, FlightSet, PlateView, Reference, Replay, ReplayFrame } from "./types";
 
 export type HudClass = "" | "brk" | "ok" | "note";
 
@@ -39,8 +39,9 @@ export const angle = (v: number | null | undefined): string =>
 
 export function replayRows(rep: Replay, f: ReplayFrame): HudRow[] {
   const stress = f.peak_stress_ratio >= 1 ? "brk" : "";
+  const heldOut = rep.kind === "held_out";
   const raw: Raw[] = [
-    ["Flight", `#${rep.index} ${words(rep.wind)}`],
+    [heldOut ? "Held-out" : "Flight", `#${rep.index} ${words(rep.wind)}`],
     ["t", `${f.t.toFixed(2)} s`],
     ["x / y / z", `${f.x.toFixed(2)} / ${f.y.toFixed(2)} / ${f.z.toFixed(2)} m`],
     ["Airspeed", `${f.airspeed.toFixed(2)} m/s`],
@@ -54,26 +55,39 @@ export function replayRows(rep: Replay, f: ReplayFrame): HudRow[] {
       `${f.load_factor_g.toFixed(2)} g / ${(f.peak_stress_ratio * 100).toFixed(0)}%`,
       stress,
     ],
-    // Flights logged before airframes were recorded can only be shown with the current design.
-    [
-      "Airframe",
-      rep.airframe_source === "flight_record"
-        ? "as flown"
-        : "current design\n(not recorded for this flight)",
-      rep.airframe_source === "flight_record" ? "" : "note",
-    ],
   ];
+  if (heldOut) {
+    raw.push(["Airframe", "as scored"]);
+    if (rep.source === "reflown")
+      raw.push(["Replay", "flown again,\nsame landing as scored", "note"]);
+  } else {
+    // Flights logged before airframes were recorded can only be shown with the current design.
+    const recorded = rep.airframe_source === "flight_record";
+    raw.push([
+      "Airframe",
+      recorded ? "as flown" : "current design\n(not recorded for this flight)",
+      recorded ? "" : "note",
+    ]);
+  }
   if (rep.termination && rep.termination !== "ground_contact")
     raw.push(["Ended", words(rep.termination), "brk"]);
-  return rows(raw, ["Flight", "t", "Airspeed", "Ended"]);
+  return rows(raw, ["Flight", "Held-out", "t", "Airspeed", "Ended"]);
 }
+
+export const SET_LABEL: Record<FlightSet, string> = {
+  test: "Test flights",
+  held_out: "Held-out flights",
+};
 
 export function exposureRows(
   flights: readonly Flight[],
   selected: Flight | null,
   reference: Reference | null,
+  set: FlightSet = "test",
+  drawn = flights.length,
 ): HudRow[] {
-  const raw: Raw[] = [["Test flights", `${flights.length}`]];
+  const n = flights.length;
+  const raw: Raw[] = [[SET_LABEL[set], drawn < n ? `${n}, ${drawn} drawn` : `${n}`]];
   const first = flights[0];
   if (first) {
     const best = flights.reduce((m, f) => (f.x_land_m > m.x_land_m ? f : m), first);
@@ -136,7 +150,11 @@ export function designHud(d: Design | null | undefined): Hud {
 
 export interface HudInput {
   view: PlateView;
+  /** Which flights `flights` and `flightIndex` are. */
+  set?: FlightSet;
   flights: readonly Flight[];
+  /** How many of them have a path on the plate. */
+  drawn?: number;
   design: Design | null | undefined;
   reference: Reference | null;
   /** The plate's replay and the frame it is on, once a flight is loaded. */
@@ -148,7 +166,7 @@ export interface HudInput {
 
 export function hudFor(i: HudInput): Hud {
   if (i.view !== "model" && !i.flights.length)
-    return { rows: rows([["Test flights", "None yet"]]), tail: "" };
+    return { rows: rows([[SET_LABEL[i.set ?? "test"], "None yet"]]), tail: "" };
   if (i.view === "replay" && i.replay && i.replay.frames.length) {
     const f = i.replay.frames[Math.min(i.frameIdx, i.replay.frames.length - 1)];
     if (f) return { rows: replayRows(i.replay, f), tail: "" };
@@ -156,7 +174,7 @@ export function hudFor(i: HudInput): Hud {
   if (i.view === "exposure") {
     const sel =
       i.flightIndex != null ? (i.flights.find((f) => f.index === i.flightIndex) ?? null) : null;
-    return { rows: exposureRows(i.flights, sel, i.reference), tail: "" };
+    return { rows: exposureRows(i.flights, sel, i.reference, i.set, i.drawn), tail: "" };
   }
   return designHud(i.design);
 }

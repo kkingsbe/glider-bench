@@ -68,8 +68,10 @@ One database, `gliderbench`, with four collections:
 | --- | --- | --- |
 | `runs` | run, `_id` is the run id | The list row, the run page's details and scorecard, the Compare entry, the flight paths (at most 48 points each), and the archive and delete marks |
 | `transcripts` | run | The conversation |
-| `flights` | test flight | What the replay needs |
+| `flights` | test flight, and saved held-out flight | What the replay needs |
 | `run_files` | run, through GridFS | The whole folder, packed |
+
+Held-out flights are in `eval/flights/`. Runs from before they were saved have none, and Mission Control flies one again when it is opened. That needs the scored design from the packed folder.
 
 The packed folder is the original. Everything else is worked out from it, and records which version of that code made it. When the code changes, those parts are made again from the packed folder, without needing the folder on disk.
 

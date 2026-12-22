@@ -66,7 +66,7 @@ from gliderbench.scoring import (
     save_scorecard_json,
     save_scorecard_markdown,
 )
-from gliderbench.seeds import SplitType, TrackType
+from gliderbench.seeds import SplitType, TrackType, get_eval_seeds
 from gliderbench.telemetry import MAX_PAGE_ROWS, query_telemetry
 from gliderbench.workspace import ModeType, ProvisionedWorkspace, provision_workspace
 from soarsim import schema_docs
@@ -1390,8 +1390,18 @@ def run_openai_agent(
         if verbose and target_design.exists():
             print(f"[gliderbench] Running held-out evaluation ({cfg.track}/{cfg.split}) on {target_design}...", flush=True)
 
+        from gliderbench.held_out_flights import HeldOutFlightRecorder
         from gliderbench.stats import attach_starter_comparison, efficiency_curve, starter_scorecard
 
+        # Flies every seed exactly as the evaluation would, and keeps each flight so Mission Control can replay it.
+        recorder = HeldOutFlightRecorder(
+            run_root,
+            target_design,
+            get_eval_seeds(track=cfg.track, split=cfg.split),  # type: ignore[arg-type]
+            track=cfg.track,
+            split=cfg.split,
+            write_json=lambda path, data: _atomic_write_json(path, data, best_effort=True),
+        )
         card, sim_artifacts = evaluate_design(
             target_design,
             expected_version=cfg.design_version,
@@ -1399,6 +1409,7 @@ def run_openai_agent(
             split=cfg.split,  # type: ignore[arg-type]
             allowed_construction=cfg.allowed_construction,
             return_sim_results=True,
+            sim_fn=recorder,
             # A workspace that asked for the station frame is scored on those terms: a design
             # left without a `frame` key is unusable, not silently read in the legacy frame.
             require_frame=ledger.get("design_frame") == STATION_FRAME,
