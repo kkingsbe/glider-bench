@@ -6,6 +6,7 @@ import { QueueSlot } from "./Queue";
 import { bestRun, fieldPlot, REF_M, type FieldSnap } from "./signature";
 import { fieldPlotClass, plotStyles } from "./styles";
 import type { Run } from "./types";
+import type { ClearQueue } from "./useClearQueue";
 import s from "./Panels.module.css";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -18,10 +19,13 @@ interface Props {
   queued: readonly Run[];
   onNewRun: () => void;
   onRemove: (id: string) => Promise<void>;
+  clear: ClearQueue;
+  /** True when keyboard focus was last in the panel. */
+  hadFocus: () => boolean;
 }
 
 /** The idle panel: every test flight of every run on one plate, and the best run's standing beside it. */
-export function FieldPanel({ snap, runs, queued, onNewRun, onRemove }: Props) {
+export function FieldPanel({ snap, runs, queued, onNewRun, onRemove, clear, hadFocus }: Props) {
   const plateRef = useRef<HTMLDivElement>(null);
   const box = useBox(plateRef);
   const plate = useMemo(() => fieldPlot(box.w, box.h, snap, plotStyles), [box.w, box.h, snap]);
@@ -137,7 +141,15 @@ export function FieldPanel({ snap, runs, queued, onNewRun, onRemove }: Props) {
         </div>
         <div className={cx(s.fldAct, queued.length > 0 && s.hasQ)}>
           {say}
-          {queued.length > 0 && <QueueSlot queued={queued} where="field" onRemove={onRemove} />}
+          {queued.length > 0 && (
+            <QueueSlot
+              queued={queued}
+              where="field"
+              onRemove={onRemove}
+              clear={clear}
+              hadFocus={hadFocus}
+            />
+          )}
         </div>
       </div>
     </section>

@@ -144,7 +144,7 @@ It removes only runs that are still waiting. It holds the scheduler's lock throu
 | # | Phase | Goal | Exit check | Status |
 | --- | --- | --- | --- | --- |
 | 1 | [Queue a grid](phase-1-queue-a-grid.md) | The dialog queues a grid in one submission, in the agreed order, with names that say class and blank | Mission Control Python tests; frontend type-check, lint, format, tests and build; a five-class grid queued by hand in the preview | done |
-| 2 | [Undo and Clear queue](phase-2-undo-and-clear-queue.md) | A submission can be undone and the queue cleared, without touching a run that has started | As phase 1, with Undo, Clear queue and Remove tried by hand while a run is in flight | not started |
+| 2 | [Undo and Clear queue](phase-2-undo-and-clear-queue.md) | A submission can be undone and the queue cleared, without touching a run that has started | As phase 1, with Undo, Clear queue and Remove tried by hand while a run is in flight | done |
 
 ## Working this plan
 

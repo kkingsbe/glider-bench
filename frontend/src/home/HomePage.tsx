@@ -10,6 +10,7 @@ import {
   type BenchmarkView,
 } from "../lib/benchmark";
 import { HOME_TITLE } from "../lib/routes";
+import { unqueueMessage } from "../lib/runMessages";
 import { useShell } from "../shell/ShellContext";
 import { RUNS_KEY, useRuns } from "./api";
 import { FieldPanel } from "./FieldPanel";
@@ -17,6 +18,7 @@ import { FirstPanel } from "./FirstPanel";
 import { useSettled } from "../lib/useBox";
 import { LivePanel } from "./LivePanel";
 import { PathLoader, type CacheEntry } from "./paths";
+import { useClearQueue } from "./useClearQueue";
 import { RunsSection } from "./RunsSection";
 import type { FieldSnap } from "./signature";
 import type { PathsData, QueueState, Run } from "./types";
@@ -149,13 +151,28 @@ export default function HomePage() {
   const onRemove = useCallback(
     async (id: string) => {
       try {
-        await api.stopRun(id);
+        const result = await api.unqueueRuns([id]);
+        if (!result.removed.length) toast(unqueueMessage(result)); // it had just started, say
       } catch (err) {
         toast(err instanceof Error ? err.message : String(err));
       }
       await queryClient.invalidateQueries({ queryKey: RUNS_KEY });
     },
     [queryClient, toast],
+  );
+  const clear = useClearQueue(
+    queued,
+    useCallback(
+      async (ids: string[]) => {
+        try {
+          toast(unqueueMessage(await api.unqueueRuns(ids)));
+        } catch (err) {
+          toast(err instanceof Error ? err.message : String(err));
+        }
+        await queryClient.invalidateQueries({ queryKey: RUNS_KEY });
+      },
+      [queryClient, toast],
+    ),
   );
 
   // keyboard focus in the panel when it is replaced by another kind (idle to live): the new one takes it
@@ -169,6 +186,18 @@ export default function HomePage() {
     return () => document.removeEventListener("focusin", on);
   }, []);
   const hadFocus = useCallback(() => panelFocus.current, []);
+  // the Clear queue question closed with focus in it: focus stays in the panel, on the nearest control that is left
+  const wasAsking = useRef(false);
+  useEffect(() => {
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (wasAsking.current && !clear.asking && lost && panelFocus.current) {
+      const find = (sel: string) => panelRef.current?.querySelector<HTMLButtonElement>(sel);
+      (find("[data-clear]") ?? find("[data-remove]") ?? find("button"))?.focus({
+        preventScroll: true,
+      });
+    }
+    wasAsking.current = clear.asking;
+  }, [clear.asking]);
 
   let panel;
   switch (kind) {
@@ -190,6 +219,7 @@ export default function HomePage() {
           run={activeRun!}
           queued={queued}
           onRemove={onRemove}
+          clear={clear}
           onStop={stopRun}
           refresh={refresh}
           toast={toast}
@@ -205,6 +235,8 @@ export default function HomePage() {
           queued={queued}
           onNewRun={onNewRun}
           onRemove={onRemove}
+          clear={clear}
+          hadFocus={hadFocus}
         />
       );
   }

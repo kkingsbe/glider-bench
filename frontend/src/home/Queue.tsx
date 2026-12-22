@@ -1,7 +1,8 @@
-import { useCallback, useLayoutEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 import { modeLabel, modelName, startingLabel } from "../lib/format";
 import { classToShow } from "../lib/classes";
 import type { Run } from "./types";
+import type { ClearQueue } from "./useClearQueue";
 import s from "./Panels.module.css";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
@@ -47,6 +48,10 @@ interface Props {
   where: "field" | "live";
   /** Takes the run off the queue; resolves once the list has been refreshed. */
   onRemove: (runId: string) => Promise<void>;
+  /** Takes every listed run off the queue, after a question. */
+  clear: ClearQueue;
+  /** True when keyboard focus was last in the panel. */
+  hadFocus: () => boolean;
 }
 
 /**
@@ -54,7 +59,7 @@ interface Props {
  * on goes away (the same run's button if it is still listed, else the one now at its place, else
  * the last).
  */
-export function QueueSlot({ queued, where, onRemove }: Props) {
+export function QueueSlot({ queued, where, onRemove, clear, hadFocus }: Props) {
   const ref = useRef<HTMLDivElement>(null);
   const [removing, setRemoving] = useState<ReadonlySet<string>>(new Set());
   const pending = useRef<{ id: string; idx: number } | null>(null);
@@ -116,6 +121,15 @@ export function QueueSlot({ queued, where, onRemove }: Props) {
     }
   };
 
+  // the question takes focus when it opens, and again when the next run starting has replaced the panel around it
+  const goRef = useRef<HTMLButtonElement>(null);
+  useEffect(() => {
+    const lost = !document.activeElement || document.activeElement === document.body;
+    if (clear.asking && !clear.busy && lost && hadFocus())
+      goRef.current?.focus({ preventScroll: true });
+  }, [clear.asking, clear.busy, hadFocus]);
+  const runs = `${clear.count} runs`;
+
   const style = field && maxH ? { maxHeight: maxH } : undefined;
   return (
     <div
@@ -126,9 +140,40 @@ export function QueueSlot({ queued, where, onRemove }: Props) {
     >
       {queued.length ? (
         <div className={s.q}>
-          <h2>
-            Up next <span className="dim">· {queued.length} queued, one run at a time</span>
-          </h2>
+          <div className={s.qHead}>
+            <h2>
+              Up next{" "}
+              {!clear.asking && (
+                <span className="dim">· {queued.length} queued, one run at a time</span>
+              )}
+            </h2>
+            {clear.asking ? (
+              <>
+                <span className={s.qAsk}>Remove {runs}?</span>
+                <button
+                  ref={goRef}
+                  className="btn small danger solid"
+                  type="button"
+                  disabled={clear.busy}
+                  onClick={() => void clear.confirm()}
+                >
+                  {clear.busy ? "Removing…" : `Remove ${runs}`}
+                </button>
+                <button
+                  className="btn small"
+                  type="button"
+                  disabled={clear.busy}
+                  onClick={clear.cancel}
+                >
+                  Cancel
+                </button>
+              </>
+            ) : queued.length > 1 ? (
+              <button className="btn small quiet" type="button" data-clear onClick={clear.ask}>
+                Clear queue
+              </button>
+            ) : null}
+          </div>
           <ul>
             {queued.map((r, i) => {
               const desc = `${r.model ? modelName(r.model) : "Auto-detect model"} · ${classToShow(r.construction_class) ? `${classToShow(r.construction_class)} · ` : ""}${modeLabel(r.mode)} · ${startingLabel(r.starting_design)} · ${r.flight_budget} flight${r.flight_budget === 1 ? "" : "s"}`;

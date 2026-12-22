@@ -9,6 +9,7 @@ import { QueueSlot } from "./Queue";
 import { activityText } from "./activity";
 import { elapsedFor } from "./elapsed";
 import type { FlightPath, LiveDesign, LiveMeta, PathsData, Run } from "./types";
+import type { ClearQueue } from "./useClearQueue";
 import s from "./Panels.module.css";
 
 const SLOT_MAX = 30;
@@ -66,6 +67,7 @@ interface Props {
   run: Run;
   queued: readonly Run[];
   onRemove: (id: string) => Promise<void>;
+  clear: ClearQueue;
   /** Stop the run; rejects with the server's message. */
   onStop: (id: string) => Promise<void>;
   /** The runs list changed because of us: fetch it again. */
@@ -78,7 +80,17 @@ interface Props {
 type PendingFocus = "keep" | "stop" | "open" | null;
 
 /** The in-flight panel: the amber strip, the 3D plate, the side numbers, the design, the queue slot. */
-export function LivePanel({ id, run, queued, onRemove, onStop, refresh, toast, hadFocus }: Props) {
+export function LivePanel({
+  id,
+  run,
+  queued,
+  onRemove,
+  clear,
+  onStop,
+  refresh,
+  toast,
+  hadFocus,
+}: Props) {
   const [meta, setMeta] = useState<LiveMeta | null>(null);
   const [design, setDesign] = useState<LiveDesign | null>(null);
   const [paths, setPaths] = useState<PathsData | null>(null);
@@ -336,7 +348,13 @@ export function LivePanel({ id, run, queued, onRemove, onStop, refresh, toast, h
             )}
           </div>
         </div>
-        <QueueSlot queued={queued} where="live" onRemove={onRemove} />
+        <QueueSlot
+          queued={queued}
+          where="live"
+          onRemove={onRemove}
+          clear={clear}
+          hadFocus={hadFocus}
+        />
       </div>
     </section>
   );

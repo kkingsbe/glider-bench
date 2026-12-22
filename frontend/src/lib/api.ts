@@ -36,6 +36,12 @@ export interface RestoreRunsResult {
   skipped: { trash_id: string; reason: string }[];
 }
 
+/** Takes waiting runs off the queue; runs that have started are skipped, never stopped. */
+export interface UnqueueRunsResult {
+  removed: string[];
+  skipped: { run_id: string; reason: string }[];
+}
+
 export interface StreamHandlers {
   meta?: (meta: LiveMeta) => void;
   design?: (design: LiveDesign) => void;
@@ -76,6 +82,8 @@ export interface Api {
   deleteRuns(runIds: string[]): Promise<DeleteRunsResult>;
   /** Undo for deleteRuns. */
   restoreRuns(trashIds: string[]): Promise<RestoreRunsResult>;
+  /** Takes runs that are still waiting off the queue; never stops one that has started. */
+  unqueueRuns(runIds: string[]): Promise<UnqueueRunsResult>;
 }
 
 async function request<T>(method: string, url: string, body?: unknown): Promise<T> {
@@ -115,6 +123,7 @@ const api: Api = {
   stopRun: (runId) => request("POST", `/api/run/${enc(runId)}/stop`, {}),
   deleteRuns: (runIds) => request("POST", "/api/runs/delete", { run_ids: runIds }),
   restoreRuns: (trashIds) => request("POST", "/api/runs/restore", { trash_ids: trashIds }),
+  unqueueRuns: (runIds) => request("POST", "/api/runs/unqueue", { run_ids: runIds }),
   endpoints: () => request("GET", "/api/endpoints"),
   saveEndpoint: (body) => request("POST", "/api/endpoints", body),
   deleteEndpoint: (name) => request("DELETE", `/api/endpoints/${enc(name)}`),

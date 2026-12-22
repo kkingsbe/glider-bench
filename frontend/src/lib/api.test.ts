@@ -69,6 +69,26 @@ describe("api requests", () => {
   });
 });
 
+describe("unqueueRuns", () => {
+  it("posts the run ids", async () => {
+    const result = { removed: ["a"], skipped: [{ run_id: "b", reason: "already started" }] };
+    const fetchMock = vi.fn<(url: string, init: RequestInit) => Promise<unknown>>(async () => ({
+      ok: true,
+      status: 200,
+      statusText: "OK",
+      json: async () => result,
+    }));
+    vi.stubGlobal("fetch", fetchMock);
+    expect(await api.unqueueRuns(["a", "b"])).toEqual(result);
+    const [url, init] = fetchMock.mock.calls[0]!;
+    expect([init.method, url, init.body]).toEqual([
+      "POST",
+      "/api/runs/unqueue",
+      JSON.stringify({ run_ids: ["a", "b"] }),
+    ]);
+  });
+});
+
 describe("api.stream", () => {
   it("matches the recorded dispatch, since bookkeeping, 1500 ms reconnect and close", () => {
     expect(viaJson(recordStream(api))).toEqual(streamGolden);

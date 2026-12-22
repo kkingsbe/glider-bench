@@ -678,6 +678,65 @@ def test_stop_queued_with_extra_files_409(env):
     assert (env.runs / rid).exists()
 
 
+def test_unqueue_removes_only_waiting_runs(env):
+    env.start()
+    make_run(env.runs, "fin", live={"status": "completed", "updated_at": time.time()})
+    live = make_run(env.runs, "live1", live={"status": "running", "updated_at": time.time()}, heartbeat_age=0)
+    ids = env.post("/api/runs", {"endpoint": "local", "models": ["m"], "repeats": 4})[1]["run_ids"]
+    (env.runs / ids[1] / "notes.txt").write_text("x")
+    asked = [ids[2], "live1", "fin", "missing", "../fin", "_trash", ids[1], ids[0], ids[2]]
+    st, body = env.post("/api/runs/unqueue", {"run_ids": asked})
+    assert st == 200 and body == {
+        "removed": [ids[2], ids[0]],
+        "skipped": [
+            {"run_id": "live1", "reason": "already started"},
+            {"run_id": "fin", "reason": "already started"},
+            {"run_id": "missing", "reason": "not found"},
+            {"run_id": "../fin", "reason": "not found"},
+            {"run_id": "_trash", "reason": "not found"},
+            {"run_id": ids[1], "reason": "has unexpected files"},
+        ],
+    }
+    assert sorted(p.name for p in env.runs.iterdir()) == sorted(["fin", "live1", ids[1], ids[3]])
+    assert (env.runs / ids[1] / "notes.txt").exists()
+    assert not (live / "stop_requested").exists()
+    assert env.get("/api/runs")[1]["queue"] == {"active": "live1", "queued": [ids[1], ids[3]]}
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="only Windows refuses to move a folder with an open file")
+def test_unqueue_leaves_a_run_whose_file_is_open_queued(env, monkeypatch):
+    from gliderbench.mission_control import launcher
+
+    monkeypatch.setattr(launcher, "_MOVE_RETRY_S", 0.1)
+    env.start()
+    ids = env.post("/api/runs", {"endpoint": "local", "models": ["m"], "repeats": 2})[1]["run_ids"]
+    with open(env.runs / ids[0] / "run.json", "rb"):
+        st, body = env.post("/api/runs/unqueue", {"run_ids": ids})
+    assert st == 200 and body == {
+        "removed": [ids[1]], "skipped": [{"run_id": ids[0], "reason": "in use by another program"}]}
+    assert env.status_of(ids[0]) == "queued"
+
+
+def test_unqueued_grid_never_starts(env):
+    env.work = 1.0
+    env.start(scheduler=True)
+    first = env.post("/api/runs", {"endpoint": "local", "name": "first"})[1]["run_ids"][0]
+    wait_for(lambda: env.status_of(first) == "running", what="first run started")
+    ids = env.post("/api/runs", {"endpoint": "local", "grid": [_cell(), _cell("chuck")], "repeats": 3})[1]["run_ids"]
+    st, body = env.post("/api/runs/unqueue", {"run_ids": [first, *ids]})
+    assert st == 200 and body == {"removed": ids, "skipped": [{"run_id": first, "reason": "already started"}]}
+    wait_for(lambda: env.status_of(first) == "completed", what="first run completes untouched")
+    time.sleep(0.5)
+    assert [line for line in env.order.read_text().split("\n") if line.startswith("start")] == ["start first"]
+    assert [p.name for p in env.runs.iterdir()] == ["first"]
+
+
+@pytest.mark.parametrize("body", [{}, {"run_ids": []}, {"run_ids": "a"}, {"run_ids": [1]}, ["a"]])
+def test_unqueue_validation_400(env, body):
+    env.start()
+    assert env.post("/api/runs/unqueue", body)[0] == 400
+
+
 def test_stop_running_creates_stop_requested(env):
     env.start()
     d = make_run(env.runs, "live1", live={"status": "running", "updated_at": time.time()}, heartbeat_age=0)

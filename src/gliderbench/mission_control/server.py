@@ -277,6 +277,9 @@ def _make_handler(
                 body = self._read_body()
                 self._send_json({"run_ids": launcher.create_runs(body)}, status=201)
                 return
+            if parts == ["api", "runs", "unqueue"]:
+                self._send_json(launcher.unqueue_runs(self._read_body()))
+                return
             if parts == ["api", "runs", "delete"]:
                 self._send_json(launcher.delete_runs(self._read_body()))
                 return

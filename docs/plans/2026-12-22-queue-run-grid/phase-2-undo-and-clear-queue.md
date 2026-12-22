@@ -12,7 +12,7 @@ In order. How they are split between subagents is up to the session doing the ph
 
 ### 1. The server takes waiting runs off the queue
 
-- [ ] Done
+- [x] Done
 
 `POST /api/runs/unqueue` removes the runs it is given that are still waiting, and skips the rest with a reason. It holds the launcher's lock for the whole request, so the scheduler can't start one of them halfway through. Repeated ids count once.
 
@@ -33,7 +33,7 @@ A request that isn't a non-empty list of text ids is a 400, by the same check th
 
 ### 2. The page can ask for it, and say what happened
 
-- [ ] Done
+- [x] Done
 
 The API module has the new request, and a plain function turns its answer into the message to show:
 
@@ -55,7 +55,7 @@ A run that is `not found` is already off the queue, so it isn't mentioned unless
 
 ### 3. Undo on the "Queued" message
 
-- [ ] Done
+- [x] Done
 
 The message after queueing, from New run or Run again, for one run or many, has an Undo button. It takes back exactly the runs of that submission that are still waiting, shows the message from task 2, and refreshes the list. If the request fails, the message says *Undo failed:* and why, as it does for deleting. The remembered form isn't rolled back, so the dialog reopens with the grid that was undone, ready to correct.
 
@@ -64,7 +64,7 @@ The message after queueing, from New run or Run again, for one run or many, has 
 
 ### 4. Remove never stops a run
 
-- [ ] Done
+- [x] Done
 
 Remove in "Up next" uses the new request. If the run started just before the click, it is left running and the message says so. A successful Remove stays silent, as today, and keyboard focus still moves to the next row's button.
 
@@ -73,7 +73,7 @@ Remove in "Up next" uses the new request. If the run started just before the cli
 
 ### 5. Clear queue
 
-- [ ] Done
+- [x] Done
 
 The "Up next" heading has a small Clear queue button when two or more runs are waiting, both in the idle panel and beside a run in flight.
 
@@ -115,4 +115,7 @@ When it passes: set this phase to `done` in the README's table and make one comm
 
 ## Deviations
 
-Nothing recorded. <!-- The executing session replaces this with one line per difference between what was planned and what was built, and why. -->
+- Beside the files listed: the state of the Clear queue question is in a new `frontend/src/home/useClearQueue.ts`, used by `HomePage.tsx`. The live panel is replaced when the next run starts, and an open question has to survive that.
+- A run is taken off the queue by renaming its folder to `_unqueued_<id>` and then deleting it, so a run whose file is open stays queued whole.
+- When every run asked for was already gone, the message says so: *x is no longer in the queue.* or *Nothing removed: those runs are no longer in the queue.* The plan gave no words for this.
+- In the idle panel's narrow queue box, about 255 px wide at a 1400 px window, names were still cut after phase 1. The box is wider now, and in any narrow queue box the name has a line of its own with the description and Remove under it. In that box the Clear queue question takes two lines.

@@ -2,7 +2,7 @@ import { dialogs } from "../dialogs/store";
 import type { SourceMeta } from "../dialogs/types";
 import api from "../lib/api";
 import { hashToPath } from "../lib/routes";
-import { deleteToast, restoreToastMessage } from "../lib/runMessages";
+import { deleteToast, restoreToastMessage, unqueueMessage } from "../lib/runMessages";
 import { theme } from "../lib/theme";
 import { showToast } from "../lib/toast";
 import type { ShellCtx } from "./types";
@@ -30,6 +30,16 @@ async function restoreRuns(trashIds: string[]) {
   }
 }
 
+/** Undo for queueing: takes the runs that are still waiting off the queue again. */
+async function undoQueued(ids: string[]) {
+  try {
+    showToast(unqueueMessage(await api.unqueueRuns(ids)));
+    window.dispatchEvent(new CustomEvent("mc:runs-changed"));
+  } catch (e) {
+    showToast(`Undo failed: ${e instanceof Error ? e.message : String(e)}`);
+  }
+}
+
 /** Moves runs to the trash and offers Undo. Resolves to the ids actually deleted. */
 async function deleteRuns(ids: string[]): Promise<string[]> {
   const result = await api.deleteRuns(ids);
@@ -50,7 +60,9 @@ export function createShell(deps: ShellDeps) {
     dialogs.openNewRun({
       from: from as SourceMeta | null,
       onCreated: (ids) => {
-        showToast(ids.length === 1 ? `Queued ${ids[0]}` : `Queued ${ids.length} runs`);
+        showToast(ids.length === 1 ? `Queued ${ids[0]}` : `Queued ${ids.length} runs`, {
+          action: { label: "Undo", run: () => void undoQueued(ids) },
+        });
         if (!deps.isHome()) ctx.navigate("#/");
         window.dispatchEvent(new CustomEvent("mc:runs-created", { detail: { ids } }));
         deps.refreshEndpointStatus();

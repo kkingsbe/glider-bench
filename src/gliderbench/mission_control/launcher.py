@@ -499,6 +499,39 @@ class RunLauncher:
             raise ApiError(400, f"'{key}' lists more than 1000 entries")
         return list(dict.fromkeys(ids))
 
+    def unqueue_runs(self, body: Any) -> dict[str, Any]:
+        """Take runs that are still waiting off the queue. Unlike stop_run it never touches a run that
+        has started: that one, or one that cannot be removed, is skipped with a reason."""
+        run_ids = self._ids(body, "run_ids")
+        removed: list[str] = []
+        skipped: list[dict[str, str]] = []
+
+        def skip(run_id: str, reason: str) -> None:
+            skipped.append({"run_id": run_id, "reason": reason})
+
+        with self._lock:  # held throughout, so the scheduler cannot start one of them halfway
+            for run_id in run_ids:
+                run_dir = self.runs_dir / run_id
+                if not NAME_RE.match(run_id) or not is_run_dir_name(run_id) or not run_dir.is_dir():
+                    skip(run_id, "not found")
+                    continue
+                if derive_status(run_dir) != "queued":
+                    skip(run_id, "already started")
+                    continue
+                if any(p.name != "run.json" for p in run_dir.iterdir()):
+                    skip(run_id, "has unexpected files")
+                    continue
+                # Renamed first, so a run whose file is open stays queued whole instead of losing half its folder.
+                gone = self.runs_dir / f"_unqueued_{uuid.uuid4().hex[:12]}"
+                try:
+                    _move_dir(run_dir, gone)
+                except OSError as exc:
+                    skip(run_id, "in use by another program" if isinstance(exc, PermissionError) else f"{type(exc).__name__}: {exc}")
+                    continue
+                shutil.rmtree(gone, ignore_errors=True)
+                removed.append(run_id)
+        return {"removed": removed, "skipped": skipped}
+
     def delete_runs(self, body: Any) -> dict[str, Any]:
         """Move finished and interrupted runs into <runs dir>/_trash. A run that is queued, starting
         or running, or that cannot be moved, is skipped with a reason; the rest still go."""

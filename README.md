@@ -182,6 +182,8 @@ The starting condition is part of `conditions` and of the run and prompt fingerp
 
 Mission Control's New run dialog has a row per class. Tick a class and switch on its modes and starting designs: one submission queues every combination, for every model picked. Repeats and the flight budget apply to the whole grid, and one-shot runs always get a budget of 0. Each repeat goes through the whole grid before the next begins, so stopping early leaves complete passes.
 
+Undo on the "Queued" message takes back that submission, and **Clear queue** under "Up next" removes every waiting run. Neither stops a run that has started.
+
 Runs without a name of their own are named `<model>[_<class>]_<mode>[_blank]_<nn>`, for example `qwen4_foamie_iter_blank_01`. The class is left out for Open, and `blank` for the starter design. Names are at most 64 characters, so a long model name is shortened.
 
 ### Model settings
