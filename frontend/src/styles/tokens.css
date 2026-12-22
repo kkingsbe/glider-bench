@@ -27,18 +27,6 @@
   --selection: rgba(242, 161, 58, 0.32);
   --scroll-thumb: #3a352e;
 
-  /* Model identity (Compare page). Eight hues kept clear of the reserved roles: no amber (--live),
-     no red (--break), no green (--ok). Validated adjacent-pair with the dataviz palette checker on
-     --plate; labels always name the model, so colour is never the only cue. */
-  --cat-1: #8d4383;
-  --cat-2: #596ae8;
-  --cat-3: #029e72;
-  --cat-4: #3d9adb;
-  --cat-5: #7240c0;
-  --cat-6: #a073f6;
-  --cat-7: #1266a9;
-  --cat-8: #c172b4;
-
   /* What a glider is made of (3D view), in both themes (white boards are dimmed on the dark one, or the ink lines vanish on them). Kept clear of --live, --break and --ok (`materials.test.ts` checks);
      the outlines drawn over the parts, not these colours, separate them from the plate. */
   --mat-balsa-light: #e8d6b0;
@@ -102,14 +90,6 @@
   --focus: #1c1915;
   --selection: rgba(242, 161, 58, 0.35);
   --scroll-thumb: #c9c1b1;
-  --cat-1: #8d4383;
-  --cat-2: #4f60dc;
-  --cat-3: #0b8a68;
-  --cat-4: #2680c2;
-  --cat-5: #5e2aa8;
-  --cat-6: #9a78f2;
-  --cat-7: #0f5aa8;
-  --cat-8: #cc66b0;
   --mat-foamboard: #f2f1ec;
   --mat-paper: #f2f1ec;
   color-scheme: light;

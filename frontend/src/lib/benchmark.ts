@@ -63,14 +63,6 @@ export function withView(params: URLSearchParams, view: BenchmarkView): URLSearc
   return next;
 }
 
-/** A hash such as "#/compare" or "#/compare?runs=a" with its `view` parameter set or removed. */
-export function hashWithView(hash: string, view: BenchmarkView): string {
-  const q = hash.indexOf("?");
-  const path = q < 0 ? hash : hash.slice(0, q);
-  const rest = withView(new URLSearchParams(q < 0 ? "" : hash.slice(q + 1)), view).toString();
-  return rest ? `${path}?${rest}` : path;
-}
-
 /** What the archive is, in one plain sentence; shown beside the switch while the archive is the view. */
 export const ARCHIVE_NOTE =
   "The archive holds runs made under earlier versions of the benchmark, with other rules or other instructions. Their scores are not comparable with current runs.";

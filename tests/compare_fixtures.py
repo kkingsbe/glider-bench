@@ -3,7 +3,7 @@
     python tests/compare_fixtures.py <out_runs_dir>
 
 writes a deterministic demo dataset (real seed names and regimes from ``gliderbench.seeds``,
-standard track, val split, 20 seeds) that exercises every chart on the Compare page, and loads
+standard track, val split, 20 seeds) with every case the Compare page has to show, and loads
 in Mission Control's home page and run page without errors. Only files the readers use are
 written: no flights, designs or transcripts.
 """
@@ -18,8 +18,8 @@ from pathlib import Path
 from typing import Any
 
 from gliderbench.config import BENCHMARK_VERSION, RunConfig
+from gliderbench.redteam_v2 import load_class_references
 from gliderbench.seeds import get_eval_seeds
-from gliderbench.stats import paired_comparison
 
 NOW = 1_766_246_400.0  # fixed clock of the demo data
 
@@ -178,132 +178,113 @@ def write_unfinished_run(root: Path, name: str, *, status: str = "stopped", mode
 
 _REGIME_BASE = {"calm": 24.0, "mild_axial": 28.0, "crosswind": 22.0, "gusty_turbulence": 18.0}
 
-
-def _seed_base(seed) -> float:
-    return _REGIME_BASE.get(seed.regime, 20.0) + (zlib.crc32(seed.name.encode()) % 7) - 3
-
-
-def _starter_rows() -> list[dict[str, Any]]:
-    return seed_rows([round(max(0.0, _seed_base(s) * 0.62), 2) for s in SEEDS])
-
-
-def _synth_scores(name: str, skill: float, fragility: float) -> tuple[list[float], list[bool]]:
-    rng = random.Random(zlib.crc32(name.encode()))
-    scores, breaks = [], []
-    for s in SEEDS:
-        v = _seed_base(s) * skill + rng.gauss(0.0, 2.2)
-        broke = s.regime == "gusty_turbulence" and rng.random() < fragility
-        if broke:
-            v *= 0.3
-        scores.append(round(min(45.0, max(0.0, v)), 2))
-        breaks.append(broke)
-    return scores, breaks
-
-
-def _vs_starter(rows: list[dict[str, Any]]) -> dict[str, Any]:
-    base = {"valid": True, "seed_results": _starter_rows()}
-    cmp = paired_comparison({"seed_results": rows}, base) or {}
-    starter = [r["score_m"] for r in base["seed_results"]]
-    cmp["starter_score_m"] = round(sum(starter) / len(starter), 4)
-    cmp["starter_intact_score_m"] = cmp["starter_score_m"]
-    cmp["starter_break_rate"] = 0.0
-    return cmp
-
-
 QWEN = "unsloth/Qwen4-35B-A3B-GGUF"
 QWEN_A = {"context_length": 49152, "kv_cache_dtype": "q8_0"}
 QWEN_B = {"context_length": 16384, "kv_cache_dtype": "q4_0"}
 GPT = "openai/gpt-5-mini"
 GEMMA = "google/gemma-4-27b-it"
 DEEPSEEK = "deepseek/deepseek-v4"
+LONG_NAME = "mudler/Ornith-1.5-35B-A3B-APEX-MTP-Uncensored-Heretic-GGUF:Q6_K"
+SMALL = "LiquidAI/LFM3-1.7B-GGUF"
 
-# (slug, model, model_config, skill, fragility, cost style)
-_ITER_MODELS = [
-    ("qwen4-a", QWEN, QWEN_A, 1.08, 0.15, "energy", 4),
-    ("qwen4-b", QWEN, QWEN_B, 0.92, 0.35, "energy_no_usage", 3),
-    ("gpt5mini", GPT, None, 1.22, 0.05, "api", 3),
-    ("gemma4", GEMMA, None, 0.85, 0.30, "unpriced", 2),
-    ("deepseek", DEEPSEEK, None, 1.30, 0.10, "api_mixed", 2),
+# (slug, model, model_config, skill, minutes per iterative run, million tokens, USD per run)
+_DEMO_MODELS = [
+    ("qwen4-a", QWEN, QWEN_A, 1.08, 21, 6.8, None),
+    ("qwen4-b", QWEN, QWEN_B, 0.92, 38, 11.2, None),
+    ("gpt5mini", GPT, None, 1.32, 12, 3.2, 0.31),
+    ("gemma4", GEMMA, None, 0.85, 48, 4.4, None),
+    ("deepseek", DEEPSEEK, None, 1.22, 15, 5.1, 0.12),
+    ("ornith", LONG_NAME, None, 0.60, 64, 9.7, None),
+    ("lfm3", SMALL, None, 0.30, 9, 0.6, None),
 ]
-_ONESHOT_MODELS = [
-    ("qwen4-a", QWEN, QWEN_A, 0.90, 0.30, "energy", 3),
-    ("gpt5mini", GPT, None, 1.00, 0.15, "api", 3),
-    ("gemma4", GEMMA, None, 0.72, 0.40, "unpriced", 1),
-    ("deepseek", DEEPSEEK, None, 1.06, 0.20, "api", 1),
-]
+_DEMO_CLASSES = {"open": 1.0, "chuck": 0.62, "built_up": 0.78}  # how far the class flies, open = 1
+# Cells that are not three ordinary runs, for iterative runs: (slug, class, start) -> what they are.
+_DEMO_CASES = {
+    ("gemma4", "open", "blank"): "one invalid",
+    ("gemma4", "chuck", "blank"): "all invalid",
+    ("deepseek", "chuck", "blank"): "two",
+    ("ornith", "chuck", "blank"): "none",
+    ("ornith", "built_up", "blank"): "one",
+    ("lfm3", "open", "blank"): "none",
+    ("lfm3", "chuck", "blank"): "none",
+    ("lfm3", "built_up", "blank"): "none",
+    ("lfm3", "open", "starter"): "starter",
+    ("lfm3", "chuck", "starter"): "one starter",
+    ("lfm3", "built_up", "starter"): "starter with one invalid",
+}
 
 
-def _demo_cost(style: str, i: int, rng: random.Random, iterative: bool) -> tuple[dict[str, Any] | None, float]:
-    scale = 1.0 if iterative else 0.25
-    llm_s = round(rng.uniform(240, 520) * scale, 1)
-    tokens = int(rng.uniform(80_000, 160_000) * scale)
-    if style == "api":
-        usd = round(tokens * 3.1e-6 * rng.uniform(0.85, 1.15), 4)
-        return cost_block("complete", usd, "api", int(tokens * 0.8), int(tokens * 0.2), 40, llm_s), llm_s
-    if style == "api_mixed":  # the second run of this model has no cost block at all (untracked endpoint)
-        if i == 1:
-            return {"status": "untracked", "usd": None, "basis": None, "tokens": {"prompt": 0, "output": 0},
-                    "calls": 40, "calls_by_usage": {"reported": 0, "missing": 40}, "llm_s": llm_s}, llm_s
-        usd = round(tokens * 1.2e-6, 4)
-        return cost_block("complete", usd, "api", int(tokens * 0.8), int(tokens * 0.2), 40, llm_s), llm_s
-    if style == "energy":
-        return cost_block("complete", round(llm_s * 0.0000125, 5), "energy", int(tokens * 0.8), int(tokens * 0.2), 40, llm_s), llm_s
-    if style == "energy_no_usage":
-        return cost_block("complete", round(llm_s * 0.0000125, 5), "energy", 0, 0, 0, llm_s), llm_s
-    return cost_block("unpriced", None, None, int(tokens * 0.8), int(tokens * 0.2), 40, llm_s), llm_s
+def _demo_scores(name: str, skill: float) -> tuple[list[float], list[bool]]:
+    rng = random.Random(zlib.crc32(name.encode()))
+    run = skill * rng.uniform(0.9, 1.1)
+    scores, breaks = [], []
+    for s in SEEDS:
+        broke = s.regime == "gusty_turbulence" and rng.random() < 0.15
+        v = (_REGIME_BASE.get(s.regime, 20.0) + rng.gauss(0.0, 2.5)) * run * (0.3 if broke else 1.0)
+        scores.append(round(max(0.0, v), 2))
+        breaks.append(broke)
+    return scores, breaks
 
 
-def _write_group(root: Path, cond: dict[str, Any], models: list[tuple], tag: str, ids: dict[str, list[str]]) -> None:
+def _demo_run(root: Path, name: str, model: tuple, cond: dict[str, Any], *, valid: bool, starter: bool) -> None:
+    _, model_id, cfg, skill, minutes, mtok, usd = model
+    rng = random.Random(zlib.crc32(("cost" + name).encode()))
+    cls = cond["construction_class"]
+    starter_m = load_class_references()[cls]["starter_score_m"]
     iterative = cond["mode"] != "one_shot"
-    for slug, model, cfg, skill, fragility, cost_style, n in models:
-        for i in range(n):
-            name = f"{slug}_{tag}_{i + 1:02d}"
-            rng = random.Random(zlib.crc32(("cost" + name).encode()))
-            scores, breaks = _synth_scores(name, skill, fragility)
-            rows = seed_rows(scores, breaks)
-            invalid = slug == "gemma4" and iterative and i == 1
-            kind = "recovered" if (slug == "qwen4-b" and iterative and i == 2) else "explicit"
-            cost, llm_s = _demo_cost(cost_style, i, rng, iterative)
-            eff = []
-            if iterative and not invalid:
-                final = sum(scores) / len(scores)
-                start = round(sum(r["score_m"] for r in _starter_rows()) / len(SEEDS), 4)
-                eff = efficiency_points(start, {
-                    1: round(start + (final - start) * 0.25 + rng.gauss(0, 0.6), 4),
-                    5: round(start + (final - start) * 0.6 + rng.gauss(0, 0.6), 4),
-                    10: round(start + (final - start) * 0.85 + rng.gauss(0, 0.5), 4),
-                    20: round(final, 4) if rng.random() < 0.8 else None,
-                })
-            write_scored_run(
-                root, name, model=model, model_config=cfg, cond=cond, seed_scores=scores, breaks=breaks,
-                valid=not invalid, kind=kind, efficiency=eff, cost=cost,
-                elapsed_s=round(llm_s * rng.uniform(2.2, 3.4), 1), flights_used=(rng.randint(8, 20) if iterative else 0),
-                vs_starter=None if invalid else _vs_starter(rows),
-            )
-            ids.setdefault(f"{tag}:{slug}", []).append(name)
+    scores, breaks = ([starter_m] * len(SEEDS), None) if starter else _demo_scores(name, skill * _DEMO_CLASSES[cls] * (1.0 if iterative else 0.6))
+    final = sum(scores) / len(scores)
+    used = rng.randint(3, 20) if iterative else 0
+    eff = efficiency_points(starter_m, {
+        k: round(final if starter else final * (1 - 0.7 * 2.718 ** (-k / 4)) * rng.uniform(0.9, 1.0), 4) if k <= used else None
+        for k in (1, 5, 10, 20)
+    }) if iterative and valid else []
+    scale = rng.uniform(0.7, 1.3) * (1.0 if iterative else 0.25)
+    tokens = int(mtok * 1e6 * scale)
+    write_scored_run(
+        root, name, model=model_id, model_config=cfg, cond=cond, seed_scores=scores, breaks=breaks, valid=valid,
+        kind="recovered" if model[0] == "qwen4-b" and name.endswith("_03") else "explicit",
+        efficiency=eff, elapsed_s=round(minutes * 60 * scale, 1), flights_used=used,
+        cost=cost_block("complete" if usd else "unpriced", round(usd * scale, 4) if usd else None, "api" if usd else None,
+                        int(tokens * 0.9), tokens - int(tokens * 0.9), 40, round(minutes * 40 * scale, 1)),
+    )
 
 
 def write_demo(out_runs_dir: str | Path) -> dict[str, Any]:
-    """Write the demo runs dir; returns what it holds (run ids per condition group and the pair)."""
+    """Write the demo runs dir; returns the ids of its scored and its stopped runs.
+
+    Every run in it has ended. A queued one would be started by the Mission Control that serves the folder.
+    """
     root = Path(out_runs_dir)
     root.mkdir(parents=True, exist_ok=True)
-    ids: dict[str, list[str]] = {}
-    iter_cond = conditions("iterative", 20, "starter")
-    oneshot_cond = conditions("one_shot", 0, "blank")
-    _write_group(root, iter_cond, _ITER_MODELS, "iter", ids)
-    _write_group(root, oneshot_cond, _ONESHOT_MODELS, "oneshot", ids)
+    scored: list[str] = []
+    for mode in ("iterative", "one_shot"):
+        for start in ("blank", "starter"):
+            for cls in _DEMO_CLASSES:
+                cond = conditions(mode, None, start, design_version=2, construction_class=cls)
+                for model in _DEMO_MODELS:
+                    case = _DEMO_CASES.get((model[0], cls, start), "") if mode == "iterative" else ""
+                    if case == "none":
+                        continue
+                    n = 2 if case == "two" else 1 if case in ("one", "one starter") else 3
+                    for i in range(1, n + 1):
+                        invalid = case == "all invalid" or (case.endswith("one invalid") and i == 1)
+                        name = f"{model[0]}_{cls}_{mode}_{start}_{i:02d}"
+                        _demo_run(root, name, model, cond, valid=not invalid, starter="starter" in case)
+                        scored.append(name)
+    # An older version, with runs under a second set of settings: the page then offers a settings menu.
+    old = conditions("iterative", None, "blank", design_version=2, construction_class="open", benchmark_version=2)
+    for suffix, cond in (("v2", old), ("v2_short", {**old, "max_turns": 40})):
+        for model in _DEMO_MODELS[:3]:
+            name = f"{model[0]}_{suffix}_01"
+            _demo_run(root, name, model, cond, valid=True, starter=False)
+            scored.append(name)
+    it = conditions("iterative", None, "blank", design_version=2)
     unfinished = [
-        write_unfinished_run(root, "qwen4-a_iter_05", status="stopped", model=QWEN, model_config=QWEN_A, cond=iter_cond).name,
-        write_unfinished_run(root, "gpt5mini_iter_04", status="failed", model=GPT, cond=iter_cond).name,
-        write_unfinished_run(root, "gemma4_oneshot_02", status="stopped", model=GEMMA, cond=oneshot_cond).name,
+        write_unfinished_run(root, "qwen4-a_stopped", status="stopped", model=QWEN, model_config=QWEN_A, cond=it).name,
+        write_unfinished_run(root, "gpt5mini_failed", status="failed", model=GPT, cond=it).name,
     ]
-    return {
-        "iterative": [n for k, v in ids.items() if k.startswith("iter:") for n in v],
-        "one_shot": [n for k, v in ids.items() if k.startswith("oneshot:") for n in v],
-        "by_model_group": ids,
-        "unfinished": unfinished,
-        "pair": ["qwen4-a_iter_01", "gpt5mini_iter_01"],
-    }
+    return {"scored": scored, "unfinished": unfinished}
 
 
 if __name__ == "__main__":

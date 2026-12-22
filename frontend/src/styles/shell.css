@@ -137,23 +137,24 @@
   outline-offset: 2px;
 }
 
-/* 761-913px: the bar no longer fits at its natural width (914px). Tighten the gaps and let
-   the endpoint text give way (ellipsis; the full text stays in its title). Below 761px the
-   arrangement that follows takes over. */
-@media (min-width: 761px) and (max-width: 913px) {
-  .appbar {
-    gap: var(--s4);
-  }
+/* 761-1100px: the bar does not fit at its natural width (about 1050px with a typical endpoint
+   name). The endpoint text gives way (ellipsis; the full text stays in its title), and up to 913px
+   the gaps tighten too. Below 761px the arrangement that follows takes over. */
+@media (min-width: 761px) and (max-width: 1100px) {
   .ep-status {
-    min-width: 0;
-    flex: 0 1 auto;
     max-width: none;
   }
   .appbar > * {
     flex-shrink: 0;
   }
   .appbar > .ep-status {
-    flex-shrink: 1;
+    flex: 0 1 auto;
+    min-width: 0;
+  }
+}
+@media (min-width: 761px) and (max-width: 913px) {
+  .appbar {
+    gap: var(--s4);
   }
 }
 @media (max-width: 760px) {

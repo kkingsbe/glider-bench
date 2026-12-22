@@ -1,18 +1,12 @@
-import { useQuery } from "@tanstack/react-query";
-import { markDefaultLabels } from "./labels";
-import { serializeRuns } from "./select";
+import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import api from "../lib/api";
+import { toFlights, type Flight } from "./plate";
 import type { CompareResponse } from "./types";
 
-export const REFRESH_MS = 15_000;
+const REFRESH_MS = 15_000;
 
-export const compareKey = (runs: string | null) => ["compare", runs] as const;
-
-export async function fetchCompare(
-  runs: string | null,
-  signal?: AbortSignal,
-): Promise<CompareResponse> {
-  const url = runs ? `/api/compare?runs=${runs}` : "/api/compare";
-  const res = await fetch(url, { signal: signal ?? null });
+async function fetchCompare(signal: AbortSignal): Promise<CompareResponse> {
+  const res = await fetch("/api/compare", { signal });
   if (!res.ok) {
     let detail = "";
     try {
@@ -22,17 +16,41 @@ export async function fetchCompare(
     }
     throw new Error(detail || `HTTP ${res.status}`);
   }
-  return markDefaultLabels((await res.json()) as CompareResponse);
+  return (await res.json()) as CompareResponse;
 }
 
-/** `ids` is the parsed selection; the query key holds its serialised form so equal selections share a cache entry. */
-export function useCompare(ids: string[] | null) {
-  const runs = serializeRuns(ids);
+export function useCompare() {
   return useQuery({
-    queryKey: compareKey(runs),
-    queryFn: ({ signal }) => fetchCompare(runs, signal),
+    queryKey: ["compare"],
+    queryFn: ({ signal }) => fetchCompare(signal),
     // Poll only while the tab is visible; TanStack also refetches on window focus.
     refetchInterval: () => (document.visibilityState === "visible" ? REFRESH_MS : false),
     refetchIntervalInBackground: false,
+  });
+}
+
+interface RunFlights {
+  id: string;
+  flights: Flight[];
+}
+
+const byRun = (results: UseQueryResult<RunFlights>[]): Record<string, Flight[]> =>
+  Object.fromEntries(results.flatMap((r) => (r.data ? [[r.data.id, r.data.flights]] : [])));
+
+/** The test flights of scored runs, by run id. A run is missing until its flights arrive, and for good if they can't be read. */
+export function useFlights(runIds: readonly string[]): Record<string, Flight[]> {
+  return useQueries({
+    queries: runIds.map((id) => ({
+      queryKey: ["compare-flights", id],
+      queryFn: async (): Promise<RunFlights> => ({
+        id,
+        flights: toFlights((await api.paths(id)).flights),
+      }),
+      // A scored run is finished: its flights don't change.
+      staleTime: Infinity,
+      gcTime: Infinity,
+      retry: 1,
+    })),
+    combine: byRun,
   });
 }

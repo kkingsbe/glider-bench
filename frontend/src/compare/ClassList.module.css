@@ -1,0 +1,61 @@
+.classes {
+  display: flex;
+  margin-bottom: var(--s1);
+  border-bottom: 1px solid var(--line-strong);
+}
+.classes button {
+  flex: 1 1 auto;
+  height: 40px;
+  padding: 0 var(--s1);
+  font: 500 var(--fs-s) var(--font-ui);
+  color: var(--ink-2);
+  background: none;
+  border: 0;
+  border-bottom: 2px solid transparent;
+  cursor: pointer;
+}
+.classes button[aria-pressed="true"] {
+  color: var(--ink);
+  border-bottom-color: var(--ink);
+}
+.plate {
+  background: var(--plate);
+  line-height: 0;
+  overflow: hidden;
+}
+.pin,
+.line {
+  display: flex;
+  justify-content: space-between;
+  gap: var(--s3);
+}
+.pin {
+  padding: 8px 0 4px;
+  color: var(--ink-2);
+}
+.models {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+.models li {
+  border-bottom: 1px solid var(--line);
+}
+.line {
+  padding: 10px 0 8px;
+}
+.models li[data-on] .line {
+  background: var(--raised);
+}
+.name {
+  flex: 1;
+  min-width: 0;
+  font-weight: 600;
+  font-size: var(--fs-m);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.numbers {
+  text-align: right;
+}

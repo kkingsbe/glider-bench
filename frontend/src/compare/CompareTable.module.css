@@ -1,0 +1,116 @@
+/* The numbers for every class, then one plate for the sorted class. */
+.board {
+  width: 100%;
+  border-collapse: separate;
+  border-spacing: 0;
+  table-layout: fixed;
+}
+.nameCol {
+  width: 250px;
+}
+.classCol {
+  width: 118px;
+}
+.many .classCol {
+  width: 100px;
+}
+.board th {
+  font-weight: 500;
+  text-align: left;
+}
+.board thead > tr > * {
+  position: sticky;
+  top: var(--bar-h);
+  z-index: 2;
+  height: 40px;
+  padding: 0;
+  background: var(--ground);
+  color: var(--ink-2);
+  border-bottom: 1px solid var(--line-strong);
+}
+
+.sort {
+  all: unset;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 40px;
+  cursor: pointer;
+}
+.sort:hover {
+  color: var(--ink);
+}
+.sort:focus-visible {
+  outline: 2px solid var(--focus);
+  outline-offset: 2px;
+}
+.sort svg {
+  width: 9px;
+  height: 9px;
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.6;
+  opacity: 0;
+}
+.sort:hover svg {
+  opacity: 0.5;
+}
+[aria-sort] .sort {
+  color: var(--ink);
+  font-weight: 700;
+}
+[aria-sort] .sort svg {
+  opacity: 1;
+}
+
+.row > * {
+  height: 68px;
+  padding: 11px var(--s2) 0 0;
+  vertical-align: top;
+  border-bottom: 1px solid var(--line);
+  transition: background 120ms;
+}
+.board .row > th {
+  font-weight: 600;
+  font-size: var(--fs-m);
+  line-height: 20px;
+  overflow-wrap: anywhere;
+  text-wrap: balance;
+}
+.pin > * {
+  height: 38px;
+  padding: 0 var(--s2) 0 0;
+  color: var(--ink-2);
+}
+.lastPin > * {
+  border-bottom: 1px solid var(--line-strong);
+}
+.row[data-on] > :not(.plate) {
+  background: var(--raised);
+}
+
+.board tr > .plate {
+  padding: 0;
+  background: var(--plate);
+  line-height: 0;
+  overflow: hidden;
+}
+.row > .plate,
+.lastPin > .plate {
+  border-bottom-color: transparent;
+}
+
+@media (max-width: 1000px) {
+  .nameCol {
+    width: 176px;
+  }
+  .classCol {
+    width: 80px;
+  }
+  .many .classCol {
+    width: 66px;
+  }
+  .many .sort {
+    gap: 3px;
+  }
+}

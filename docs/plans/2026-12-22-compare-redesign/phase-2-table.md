@@ -14,7 +14,7 @@ In order. How they are split between subagents is up to the session doing the ph
 
 ### 1. Previews with real and made-up runs
 
-- [ ] Done
+- [x] Done
 
 Two Mission Controls run from this checkout's code, neither able to start a run or reach a model server:
 
@@ -26,7 +26,7 @@ Two Mission Controls run from this checkout's code, neither able to start a run 
 
 ### 2. The new response
 
-- [ ] Done
+- [x] Done
 
 `GET /api/compare` returns the `CompareResponse` in the README and ignores any query. The rules that aren't obvious from the types:
 
@@ -48,7 +48,7 @@ Two Mission Controls run from this checkout's code, neither able to start a run 
 
 ### 3. The rules of the page, without the page
 
-- [ ] Done
+- [x] Done
 
 Everything the page decides is in plain modules with tests:
 
@@ -88,7 +88,7 @@ Everything the page decides is in plain modules with tests:
 
 ### 4. The table on screen
 
-- [ ] Done
+- [x] Done
 
 The page matches the approved mockup's table: header with switches and pickers, the table, the line about waiting runs, and the ranked list below 760 px. The settings menu shows only when the edition has more than one `settings` value.
 
@@ -104,7 +104,7 @@ The page matches the approved mockup's table: header with switches and pickers, 
 
 ### 5. The plate
 
-- [ ] Done
+- [x] Done
 
 Right of the numbers, and under each name on a phone, the plate shows the sorted class as described in the README and [phase 1's Approved section](phase-1-mockup.md#approved): the striped ruler, the reference and starter lines through every row, each setup's test flights, the landing mark, the interval and the cross for no valid design. The gliders follow in phase 3, when the server can send their outlines.
 
@@ -118,7 +118,7 @@ Right of the numbers, and under each name on a phone, the plate shows the sorted
 
 ### 6. What the new page replaces is gone
 
-- [ ] Done
+- [x] Done
 
 No code from the old page is left unused. The home page has no Compare button, and ticking runs there is only for deleting. `hashWithView` goes too, as nothing else uses it.
 
@@ -129,7 +129,7 @@ Three files under `frontend/src/run/charts/` import `plotStyle` from `compare/pl
 
 ### 7. Nothing sticks out sideways
 
-- [ ] Done
+- [x] Done
 
 The app's header needs 1,046 px with a typical endpoint name but stays on one unshrinkable line from 914 px up, so between those widths New run is cut off and every page scrolls sideways. The endpoint status, the longest item, gives way there instead, as it already does below 914 px.
 
@@ -160,4 +160,12 @@ When it passes: set this phase to `done` in the README's table and make one comm
 
 ## Deviations
 
-Nothing recorded. <!-- The executing session replaces this with one line per difference between what was planned and what was built, and why. -->
+- Built in a worktree (`compare-redesign/table`) on a temporary commit of the version 4 work, which was staged in the main checkout but not committed yet. The branch is rebased once that commit exists.
+- `Plate.tsx` is `Strips.tsx`: Windows treats `Plate.tsx` and `plate.ts` as one file. Phase 3 is amended. The number under a class is its own small component, `Value.tsx`, shared by the table and the phone list; `board.ts`, `useSlide.ts` and `useMedia.ts` are new helpers.
+- Versions 2 and 3 keep the reference and starter scores measured in their own winds. `class_references.json` only holds version 4's now, so the old ones are in `compare.py`.
+- A class without runs in the chosen table still shows its reference, and its starter under Starter, when another table of the version has it.
+- Setups whose short settings read the same ("1 setting") have them written out, and as a last resort the whole model id is the name.
+- Rows have nothing to focus until they open in phase 3, so only the pointer marks them for now. The focus handler is in place.
+- The demo runs have no test flights, so flights were checked on the real copy. The demo also has a second set of settings, to show the settings menu. It is served from the built UI on 8815, because Vite runs one dev server per folder.
+- `ViewSwitch`'s `label` and the `--cat-*` colours went too, as only the old page used them.
+- Reduced motion was checked by making the page believe the setting was on: no row slides. The stylesheet's rule for it is the app's existing one.

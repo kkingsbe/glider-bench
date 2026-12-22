@@ -41,7 +41,7 @@ All drawings in a row share one scale, with the span written under each. They us
 
 The same outlines go on the plate: for each setup, the glider of its best valid run in the sorted class, filled, nose to the right, above the landing mark. All gliders of a class share one scale. When the plate redraws, they travel to their scores with the lines.
 
-- **Files:** create `frontend/src/compare/OpenRow.tsx`, `GliderOutline.tsx` with CSS modules, `outline.ts` and `outline.test.ts`; modify `CompareTable.tsx`, `ClassList.tsx`, `Plate.tsx`, `plate.ts`, `plate.test.ts`, `api.ts`, `types.ts`.
+- **Files:** create `frontend/src/compare/OpenRow.tsx`, `GliderOutline.tsx` with CSS modules, `outline.ts` and `outline.test.ts`; modify `CompareTable.tsx`, `ClassList.tsx`, `Strips.tsx`, `plate.ts`, `plate.test.ts`, `api.ts`, `types.ts`.
 - **Tests:** a row's scale fits its largest glider and is the same for all of them; a row with no drawings at all still lays out; the plate's scale is set by the largest best-run glider in the class, and a setup without a valid run has none; the "not submitted" text appears for the right kinds only.
 - **Done when:** in the real preview, version 2, opening Qwen4-35B-A3B shows its four gliders, and opening LFM3-1.7B shows the sentence for a design that can't be built.
 
@@ -75,7 +75,7 @@ On wide windows the two charts sit side by side. When only this one is shown, it
 
 Pointing at, focusing or tapping a setup in the table, the list or either chart marks it in all of them and dims the others. A tap elsewhere clears it. No setup has a colour of its own: the leader of the sorted class is bright, the others are grey, and the marked one becomes bright. On the plate, the marked row's flight lines get stronger.
 
-- **Files:** modify `frontend/src/compare/highlight.ts`, `ComparePage.tsx`, `Plate.tsx`, the chart components.
+- **Files:** modify `frontend/src/compare/highlight.ts`, `ComparePage.tsx`, `Strips.tsx`, the chart components.
 - **Done when:** with the demo's largest class, each setup can be followed from the table to both charts by mouse, by keyboard and by tapping at 390 px.
 
 ### 6. The other documents, and the mockup

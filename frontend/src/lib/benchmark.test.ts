@@ -2,7 +2,6 @@ import { describe, expect, it } from "vitest";
 import {
   KNOWN_BENCHMARK_VERSION,
   effectiveView,
-  hashWithView,
   isArchived,
   isArchivedRun,
   parseView,
@@ -65,11 +64,5 @@ describe("view parameter", () => {
       "runs=a%2Cb&view=archive",
     );
     expect(withView(new URLSearchParams("view=archive&x=1"), "current").toString()).toBe("x=1");
-  });
-  it("rewrites a hash", () => {
-    expect(hashWithView("#/compare", "archive")).toBe("#/compare?view=archive");
-    expect(hashWithView("#/compare?view=archive", "current")).toBe("#/compare");
-    expect(hashWithView("#/compare?runs=a", "archive")).toBe("#/compare?runs=a&view=archive");
-    expect(hashWithView("#/", "archive")).toBe("#/?view=archive");
   });
 });

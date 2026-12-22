@@ -1,0 +1,31 @@
+.value {
+  font-size: 17px;
+  line-height: 20px;
+  color: var(--ink-2);
+  white-space: nowrap;
+}
+.sorted {
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink);
+}
+.pin {
+  font-size: var(--fs-m);
+}
+.pinSorted {
+  font-weight: 700;
+  color: var(--ink);
+}
+.none {
+  font-weight: 400;
+  color: var(--ink-3);
+}
+.note {
+  margin-top: 3px;
+  font-size: var(--fs-xs);
+  line-height: 15px;
+  color: var(--ink-2);
+}
+.bad {
+  color: var(--break-text);
+}

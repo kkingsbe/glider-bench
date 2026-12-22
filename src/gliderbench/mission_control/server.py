@@ -403,8 +403,7 @@ def _make_handler(
                 self._send_json({"runs": runs, "queue": queue, "benchmark_version": BENCHMARK_VERSION})
                 return
             if path == "/api/compare":
-                query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
-                self._send_json(build_compare(runs_dir, (query.get("runs") or [None])[0]))
+                self._send_json(build_compare(runs_dir))
                 return
             if path == "/api/classes":
                 self._send_json(build_classes())

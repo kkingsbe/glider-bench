@@ -1,4 +1,4 @@
-"""GET /api/compare: grouping by conditions and model group, statistics, selection, pairs."""
+"""GET /api/compare: editions, columns, cells, improvement curves and waiting runs."""
 
 from __future__ import annotations
 
@@ -26,6 +26,7 @@ from gliderbench.config import BENCHMARK_VERSION
 from gliderbench.mission_control.compare import build_compare
 
 N_SEEDS = 20
+CURRENT = str(BENCHMARK_VERSION)
 
 
 @pytest.fixture
@@ -35,259 +36,274 @@ def runs(tmp_path) -> Path:
     return r
 
 
-def compare(runs_dir: Path, sel: str | None = None) -> dict:
-    return build_compare(runs_dir, sel, now=NOW)
+def v2(mode: str = "iterative", start: str = "blank", cls: str = "open", **kw) -> dict:
+    return conditions(mode, kw.pop("budget", None), start, design_version=2, construction_class=cls, **kw)
 
 
-def group_of(data: dict, mode: str) -> dict:
-    return next(g for g in data["groups"] if g["conditions"]["mode"] == mode)
+def edition(runs_dir: Path, eid: str = CURRENT) -> dict:
+    return next(e for e in build_compare(runs_dir, now=NOW)["editions"] if e["id"] == eid)
 
 
-def model_of(group: dict, model: str, config=None) -> dict:
-    return next(m for m in group["models"] if m["model"] == model and m["model_config"] == config)
+def column(ed: dict, **want) -> dict:
+    (c,) = [c for c in ed["columns"] if all(c[k] == v for k, v in want.items())]
+    return c
 
 
-def test_groups_by_conditions(runs):
-    write_scored_run(runs, "a1", model="m1", score=20.0)
-    write_scored_run(runs, "a2", model="m1", score=22.0)
-    write_scored_run(runs, "b1", model="m1", score=30.0, cond=conditions("one_shot", 0, "blank"))
-    write_scored_run(runs, "old", model="m1", score=10.0, no_cond=True)  # no recorded conditions
+def only_cell(runs_dir: Path, **want) -> dict:
+    (cell,) = column(edition(runs_dir), **want)["cells"]
+    return cell
+
+
+def write_waiting_run(root: Path, name: str, status: str, cond: dict) -> None:
+    d = write_unfinished_run(root, name, cond=cond)
+    if status == "queued":
+        (d / "live_state.json").unlink()
+        run = json.loads((d / "run.json").read_text(encoding="utf-8"))
+        run.pop("started_at")
+        (d / "run.json").write_text(json.dumps(run), encoding="utf-8")
+    else:
+        live = json.loads((d / "live_state.json").read_text(encoding="utf-8"))
+        live.update(status=status, phase=status, updated_at=NOW - 1)
+        (d / "live_state.json").write_text(json.dumps(live), encoding="utf-8")
+
+
+# ---------------------------------------------------------------------------
+# editions, columns and setups
+# ---------------------------------------------------------------------------
+
+def test_an_empty_folder_still_has_the_current_version(tmp_path):
+    data = build_compare(tmp_path / "missing", now=NOW)
+    assert data["benchmark_version"] == BENCHMARK_VERSION and data["generated_at"] == NOW
+    assert data["editions"] == [{"id": CURRENT, "label": f"v{CURRENT}", "current": True,
+                                 "waiting": {"queued": 0, "running": 0}, "setups": [], "columns": []}]
+
+
+def test_two_settings_of_one_model_are_two_setups(runs):
+    write_scored_run(runs, "a1", model=QWEN, model_config=QWEN_A, score=30.0, cond=v2())
+    write_scored_run(runs, "a2", model=QWEN, model_config=dict(reversed(list(QWEN_A.items()))), score=32.0, cond=v2())  # key order differs
+    write_scored_run(runs, "b1", model=QWEN, model_config=QWEN_B, score=20.0, cond=v2())
+    write_scored_run(runs, "c1", model=QWEN, score=10.0, cond=v2())  # no config
+    write_scored_run(runs, "c2", model=QWEN, model_config={}, score=12.0, cond=v2())  # empty is the same as none
+    write_scored_run(runs, "d1", model=QWEN, model_config=QWEN_A, score=41.0, cond=v2("one_shot"))
+    ed = edition(runs)
+    assert [s["model"] for s in ed["setups"]] == [QWEN] * 3
+    assert [s["id"] for s in ed["setups"]] == sorted(s["id"] for s in ed["setups"])  # an order that scores can't change
+    by_cfg = {json.dumps(s["model_config"], sort_keys=True): s["id"] for s in ed["setups"]}
+    cells = {c["setup"]: c for c in column(ed, mode="iterative")["cells"]}
+    a = cells[by_cfg[json.dumps(QWEN_A, sort_keys=True)]]
+    assert a["mean_m"] == 31.0 and [r["run_id"] for r in a["runs"]] == ["a2", "a1"]  # best first
+    assert cells[by_cfg["null"]]["mean_m"] == 11.0
+    assert column(ed, mode="one_shot")["cells"][0]["setup"] == a["setup"]  # the same id in every column
+
+
+def test_classes_modes_starts_settings_and_versions_are_kept_apart(runs):
+    for name, cond in {
+        "base": v2(), "cls": v2(cls="chuck"), "mode": v2("one_shot"), "start": v2(start="starter"),
+        "set": v2(track="thermal"), "ver": v2(benchmark_version=3),
+    }.items():
+        write_scored_run(runs, name, score=20.0, cond=cond)
     (runs / "_trash").mkdir()
     write_scored_run(runs / "_trash", "ghost", score=99.0)
-
-    data = compare(runs)
-    keys = [g["key"] for g in data["groups"]]
-    assert len(keys) == 3 and keys[-1].endswith("|legacy")  # legacy last
-    assert data["groups"][0]["conditions"]["mode"] == "iterative" and len(data["groups"][0]["runs"]) == 2  # more runs first
-    legacy = data["groups"][-1]
-    assert legacy["legacy"] is True and legacy["starter"] is None
-    one_shot = group_of(data, "one_shot")
-    assert one_shot["iterative"] is False and group_of(data, "iterative")["iterative"] is True
-    assert one_shot["label"] == "design v1 · standard track · val split · one_shot (0 flights) · 100 turns max · blank-slate start"
-    assert [r["run_id"] for r in one_shot["runs"]] == ["b1"]
-    assert data["selection"] == {"requested": None, "missing": [], "unscored": []}
-    assert {r["run_id"] for g in data["groups"] for r in g["runs"]} == {"a1", "a2", "b1", "old"}
+    data = build_compare(runs, now=NOW)
+    assert [(e["id"], e["current"]) for e in data["editions"]] == [(CURRENT, True), ("3", False)]
+    where = {(c["class_id"], c["mode"], c["start"], c["settings"]): [r["run_id"] for x in c["cells"] for r in x["runs"]]
+             for c in data["editions"][0]["columns"]}
+    assert where == {
+        ("open", "iterative", "blank", ""): ["base"], ("chuck", "iterative", "blank", ""): ["cls"],
+        ("open", "one_shot", "blank", ""): ["mode"], ("open", "iterative", "starter", ""): ["start"],
+        ("open", "iterative", "blank", "thermal track"): ["set"],
+    }
+    assert column(data["editions"][0], class_id="chuck")["class_label"] == "Chuck"
 
 
-def test_group_seeds_regimes_reference_and_starter(runs):
-    vs = {"mean_delta_m": 3.0, "ci95_low_m": 1.0, "ci95_high_m": 5.0, "starter_score_m": 18.2, "starter_intact_score_m": 17.9}
-    write_scored_run(runs, "a1", score=20.0, vs_starter=vs)
-    write_scored_run(runs, "t1", score=20.0, cond=conditions(design_version=2))
-    write_scored_run(runs, "th1", score=20.0, cond=conditions(track="thermal"))
-    data = compare(runs)
-    g = next(g for g in data["groups"] if g["conditions"]["design_version"] == 1 and g["conditions"]["track"] == "standard")
-    assert len(g["seeds"]) == N_SEEDS and g["seeds"][0] == {"seed_id": 1, "name": "calm_dead_air", "regime": "calm"}
-    assert g["regimes"][:4] == ["calm", "mild_axial", "crosswind", "gusty_turbulence"]
-    assert g["reference"] == {"name": "classic_balsa", "score_m": 32.27}
-    assert g["starter"] == {"score_m": 18.2, "intact_score_m": 17.9}
-    other = {g["conditions"]["design_version"]: g for g in data["groups"] if g["conditions"]["track"] == "standard"}
-    assert other[2]["reference"] == {"name": "reference_open_v2", "score_m": 56.14}  # the open class's own reference
-    assert next(g for g in data["groups"] if g["conditions"]["track"] == "thermal")["reference"] is None
-    run = g["runs"][0]
-    assert len(run["seed_scores_m"]) == N_SEEDS and len(run["seed_breaks"]) == N_SEEDS
+def test_a_version_with_two_design_formats_is_two_editions(runs):
+    write_scored_run(runs, "f1", score=20.0, cond=conditions(benchmark_version=1))
+    assert [e["id"] for e in build_compare(runs, now=NOW)["editions"]] == [CURRENT, "1"]
+    write_scored_run(runs, "f2", score=20.0, cond=v2(benchmark_version=1))
+    eds = build_compare(runs, now=NOW)["editions"]
+    assert [(e["id"], e["label"]) for e in eds] == [
+        (CURRENT, f"v{CURRENT}"), ("1-d2", "v1, design format 2"), ("1-d1", "v1, design format 1")]
+    assert [e["columns"][0]["cells"][0]["runs"][0]["run_id"] for e in eds[1:]] == ["f2", "f1"]
 
 
-def test_variants_are_never_pooled(runs):
-    write_scored_run(runs, "a1", model=QWEN, model_config=QWEN_A, score=30.0)
-    write_scored_run(runs, "a2", model=QWEN, model_config=dict(reversed(list(QWEN_A.items()))), score=32.0)  # key order differs
-    write_scored_run(runs, "b1", model=QWEN, model_config=QWEN_B, score=20.0)
-    write_scored_run(runs, "c1", model=QWEN, score=10.0)  # no config
-    write_scored_run(runs, "c2", model=QWEN, model_config={}, score=12.0)  # empty config is the same as none
-    write_scored_run(runs, "d1", model=QWEN, score=40.0, cond=conditions("one_shot", 0, "blank"))
-    write_scored_run(runs, "d2", model=QWEN, model_config=QWEN_A, score=41.0, cond=conditions("one_shot", 0, "blank"))
-    data = compare(runs)
-    it = group_of(data, "iterative")
-    assert len(it["models"]) == 3
-    a, b, c = model_of(it, QWEN, QWEN_A), model_of(it, QWEN, QWEN_B), model_of(it, QWEN, None)
-    assert sorted(a["run_ids"]) == ["a1", "a2"] and a["score"]["mean"] == 31.0
-    assert b["run_ids"] == ["b1"] and sorted(c["run_ids"]) == ["c1", "c2"]
-    assert len({a["id"], b["id"], c["id"]}) == 3 and all(m["id"].startswith("mg-") and len(m["id"]) == 11 for m in (a, b, c))
-    assert [m["score"]["mean"] for m in it["models"]] == [31.0, 20.0, 11.0]  # sorted by mean
-    # the same model group has the same id in every condition group, and colours follow the ids
-    assert model_of(group_of(data, "one_shot"), QWEN, QWEN_A)["id"] == a["id"]
-    colors = {m["id"]: m["color_index"] for g in data["groups"] for m in g["models"]}
-    assert sorted(colors.values()) == [0, 1, 2] and [i for i, _ in sorted(colors.items())] == sorted(colors)
-    assert {r["model_group"] for r in it["runs"]} == {a["id"], b["id"], c["id"]}
-    assert [r["model_group"] for r in it["runs"]][:2] == [a["id"]] * 2  # runs follow model order, score desc
-    assert [r["run_id"] for r in it["runs"] if r["model_group"] == a["id"]] == ["a2", "a1"]
+def test_settings_name_what_differs_from_the_defaults(runs):
+    turns = {**v2(), "max_turns": 40}
+    plain = {**v2(), "allow_python": False, "noisy_sensors": True}
+    for name, cond in {"a": v2(), "b": turns, "c": v2(budget=8), "d": plain, "e": v2("sample_efficient")}.items():
+        write_scored_run(runs, name, score=20.0, cond=cond)
+    write_scored_run(runs, "old", score=20.0, no_cond=True)  # saved before conditions were recorded
+    got = {c["cells"][0]["runs"][0]["run_id"]: c["settings"] for e in build_compare(runs, now=NOW)["editions"] for c in e["columns"]}
+    assert got == {"a": "", "b": "40 turns max", "c": "8 flights", "d": "noisy sensors · no Python tool", "e": "",
+                   "old": "conditions inferred"}
 
 
-def test_invalid_design_counts_as_zero(runs):
-    write_scored_run(runs, "ok", model="m", score=30.0)
-    write_scored_run(runs, "bad", model="m", valid=False, score=7.0)
-    data = compare(runs)
-    g = group_of(data, "iterative")
-    m = g["models"][0]
-    assert m["score"]["mean"] == 15.0 and m["score"]["n"] == 2 and m["score"]["min"] == 0.0
-    assert m["valid_rate"] == 0.5 and m["mean_intact_m"] == 15.0
-    bad = next(r for r in g["runs"] if r["run_id"] == "bad")
-    assert bad["valid"] is False and bad["score_m"] == 0.0 and bad["raw_score_m"] == 7.0
-    assert bad["seed_scores_m"] is None and bad["seed_breaks"] is None
+# ---------------------------------------------------------------------------
+# references and the starter
+# ---------------------------------------------------------------------------
+
+def test_reference_and_starter_of_a_class(runs):
+    write_scored_run(runs, "blank", score=20.0, cond=v2(cls="chuck"))
+    write_scored_run(runs, "start", score=20.0, cond=v2(cls="chuck", start="starter"))
+    write_scored_run(runs, "off", score=20.0, cond=v2(cls="foamie", start="starter", track="thermal"))
+    ed = edition(runs)
+    blank, start = (column(ed, class_id="chuck", start=s) for s in ("blank", "starter"))
+    assert blank["reference"] == start["reference"] == {"name": "reference_chuck_v2", "score_m": 33.79}
+    assert blank["starter_m"] is None and start["starter_m"] == 5.93
+    off = column(ed, class_id="foamie")
+    assert off["reference"] is None and off["starter_m"] is None  # measured on the standard track only
 
 
-def test_ci_needs_three_runs(runs):
-    for i, s in enumerate((20.0, 22.0, 24.0)):
-        write_scored_run(runs, f"x{i}", model="three", score=s)
+def test_a_starter_score_in_a_scorecard_wins(runs):
+    vs = {"mean_delta_m": 3.0, "ci95_low_m": 1.0, "ci95_high_m": 5.0, "starter_score_m": 5.5, "starter_intact_score_m": 5.1}
+    write_scored_run(runs, "c1", score=20.0, vs_starter=vs, cond=v2(cls="chuck", start="starter"))
+    assert column(edition(runs))["starter_m"] == 5.5
+
+
+def test_older_versions_keep_the_references_measured_in_their_own_winds(runs):
+    for v in (BENCHMARK_VERSION, 3, 2, 1):
+        write_scored_run(runs, f"v{v}", score=20.0, cond=v2(cls="chuck", start="starter", benchmark_version=v))
+    write_scored_run(runs, "classic", score=20.0, cond=conditions(benchmark_version=3))
+    write_scored_run(runs, "classic_now", score=20.0, cond=conditions())
+    data = build_compare(runs, now=NOW)
+    got = {e["id"]: (c["reference"] and c["reference"]["score_m"], c["starter_m"])
+           for e in data["editions"] for c in e["columns"] if c["class_id"] == "chuck"}
+    assert got == {f"{CURRENT}-d2": (33.79, 5.93), "3-d2": (31.96, 4.77), "2": (31.96, 4.77), "1": (None, None)}
+    classic = {e["id"]: c["reference"] for e in data["editions"] for c in e["columns"] if c["class_id"] == "open"}
+    assert classic == {f"{CURRENT}-d1": {"name": "classic_balsa", "score_m": 32.27},
+                       "3-d1": {"name": "classic_balsa", "score_m": 29.33}}
+
+
+def test_same_as_starter(runs):
+    cond = v2(cls="chuck", start="starter")
+    write_scored_run(runs, "s1", model="same", score=5.93, cond=cond)
+    write_scored_run(runs, "s2", model="same", score=5.9305, cond=cond)
+    write_scored_run(runs, "d1", model="moved", score=5.93, cond=cond)
+    write_scored_run(runs, "d2", model="moved", score=5.94, cond=cond)
+    write_scored_run(runs, "i1", model="broke", score=5.93, cond=cond)
+    write_scored_run(runs, "i2", model="broke", valid=False, cond=cond)
+    write_scored_run(runs, "b1", model="same", score=5.93, cond=v2(cls="chuck"))  # began from nothing
+    ed = edition(runs)
+    name = {s["id"]: s["model"] for s in ed["setups"]}
+    assert {name[c["setup"]]: c["same_as_starter"] for c in column(ed, start="starter")["cells"]} == {
+        "same": True, "moved": False, "broke": False}
+    assert column(ed, start="blank")["cells"][0]["same_as_starter"] is False
+
+
+# ---------------------------------------------------------------------------
+# cells
+# ---------------------------------------------------------------------------
+
+def test_an_invalid_design_counts_as_zero(runs):
+    write_scored_run(runs, "ok", score=30.0, cond=v2())
+    write_scored_run(runs, "bad", valid=False, score=7.0, cond=v2())
+    cell = only_cell(runs)
+    assert cell["mean_m"] == 15.0 and cell["n_invalid"] == 1
+    assert [(r["run_id"], r["valid"], r["score_m"]) for r in cell["runs"]] == [("ok", True, 30.0), ("bad", False, 0.0)]
+
+
+def test_the_interval_needs_three_runs(runs):
     for i, s in enumerate((20.0, 22.0)):
-        write_scored_run(runs, f"y{i}", model="two", score=s)
-    write_scored_run(runs, "z0", model="one", score=20.0)
-    g = group_of(compare(runs), "iterative")
-    three, two, one = (next(m for m in g["models"] if m["model"] == n)["score"] for n in ("three", "two", "one"))
-    assert three["n"] == 3 and three["mean"] == 22.0 and three["std"] == pytest.approx(2.0)
-    assert three["ci95_low"] == pytest.approx(22.0 - 4.303 * 2.0 / 3 ** 0.5, abs=1e-3)
-    assert three["ci95_high"] == pytest.approx(22.0 + 4.303 * 2.0 / 3 ** 0.5, abs=1e-3)
-    assert (three["min"], three["max"]) == (20.0, 24.0)
-    assert two["ci95_low"] is None and two["ci95_high"] is None and two["std"] == pytest.approx(1.414, abs=1e-3)
-    assert one["std"] is None and one["ci95_low"] is None and one["mean"] == 20.0
+        write_scored_run(runs, f"x{i}", score=s, cond=v2())
+    assert only_cell(runs)["plus_minus_m"] is None
+    write_scored_run(runs, "x2", score=24.0, cond=v2())
+    cell = only_cell(runs)
+    assert cell["mean_m"] == 22.0 and cell["plus_minus_m"] == pytest.approx(4.303 * 2.0 / 3 ** 0.5, abs=1e-3)
 
 
-def test_efficiency_mean_needs_two_curves(runs):
-    curve = lambda start, end: efficiency_points(start, {1: start + 1, 5: end - 1, 10: end, 20: None})  # noqa: E731
-    write_scored_run(runs, "e1", model="two", score=20.0, efficiency=curve(10.0, 20.0))
-    write_scored_run(runs, "e2", model="two", score=24.0, efficiency=curve(12.0, 24.0))
-    write_scored_run(runs, "e3", model="one-curve", score=20.0, efficiency=curve(10.0, 20.0))
-    write_scored_run(runs, "e4", model="one-curve", score=20.0, efficiency=[])
-    g = group_of(compare(runs), "iterative")
-    two = next(m for m in g["models"] if m["model"] == "two")
-    assert two["efficiency_mean"] == [
-        {"flights": 0, "score_m": 11.0, "n": 2}, {"flights": 1, "score_m": 12.0, "n": 2},
-        {"flights": 5, "score_m": 21.0, "n": 2}, {"flights": 10, "score_m": 22.0, "n": 2},
-    ]
-    assert next(m for m in g["models"] if m["model"] == "one-curve")["efficiency_mean"] is None
-    r1 = next(r for r in g["runs"] if r["run_id"] == "e1")
-    assert r1["efficiency"] == [{"flights": 0, "score_m": 10.0}, {"flights": 1, "score_m": 11.0}, {"flights": 5, "score_m": 19.0}, {"flights": 10, "score_m": 20.0}]
-    assert next(r for r in g["runs"] if r["run_id"] == "e4")["efficiency"] == []
-    assert g["checkpoints"] == [0, 1, 5, 10]
+def test_time_tokens_and_price(runs):
+    write_scored_run(runs, "api", score=30.0, elapsed_s=100.0, cond=v2(), cost=cost_block("complete", 0.50, "api", 1000, 500, 10, 40.0))
+    write_scored_run(runs, "nousage", score=25.0, elapsed_s=None, cond=v2(), cost=cost_block("unpriced", None, None, 0, 0, 0, 20.0))
+    write_scored_run(runs, "plain", score=20.0, elapsed_s=300.0, cond=v2(), kind="recovered", flights_used=7)
+    cell = only_cell(runs)
+    assert (cell["wall_s"], cell["tokens"], cell["usd"]) == (200.0, 1500, 0.5)  # each over the runs that have it
+    api, nousage, plain = cell["runs"]
+    assert (api["wall_s"], api["tokens"], api["usd"]) == (100.0, 1500, 0.5)
+    assert (nousage["wall_s"], nousage["tokens"], nousage["usd"]) == (None, None, None)
+    assert (plain["submission_kind"], plain["flights_used"], plain["flight_budget"]) == ("recovered", 7, 20)
 
 
-def test_cost_rules(runs):
-    write_scored_run(runs, "api", model="m", score=30.0, elapsed_s=100.0,
-                     cost=cost_block("complete", 0.50, "api", 1000, 500, 10, 40.0))
-    write_scored_run(runs, "lb", model="m", score=20.0, elapsed_s=200.0,
-                     cost=cost_block("lower_bound", 0.10, "api", 2000, 500, 10, 60.0))
-    write_scored_run(runs, "unpriced", model="m", score=25.0, elapsed_s=300.0,
-                     cost=cost_block("unpriced", None, None, 100, 100, 5, 80.0))
-    write_scored_run(runs, "nousage", model="m", score=25.0, elapsed_s=None,
-                     cost=cost_block("complete", 0.30, "energy", 0, 0, 0, 20.0))
-    write_scored_run(runs, "untracked", model="m", score=25.0, cost={"status": "untracked", "usd": 0.0, "llm_s": None})
-    write_scored_run(runs, "nocost", model="m", score=25.0)
-    g = group_of(compare(runs), "iterative")
-    runs_by = {r["run_id"]: r["cost"] for r in g["runs"]}
-    assert runs_by["api"] == {"usd": 0.5, "status": "complete", "basis": "api", "tokens": 1500, "llm_s": 40.0, "wall_s": 100.0}
-    assert runs_by["lb"]["usd"] == 0.1 and runs_by["lb"]["status"] == "lower_bound"
-    assert runs_by["unpriced"]["usd"] is None and runs_by["unpriced"]["status"] == "unpriced" and runs_by["unpriced"]["tokens"] == 200
-    assert runs_by["nousage"]["tokens"] is None and runs_by["nousage"]["basis"] == "energy" and runs_by["nousage"]["wall_s"] is None
-    assert runs_by["untracked"]["usd"] is None and runs_by["untracked"]["status"] == "untracked"
-    assert runs_by["nocost"] == {"usd": None, "status": None, "basis": None, "tokens": None, "llm_s": None, "wall_s": 900.0}
-    cost = g["models"][0]["cost"]
-    assert cost["n_priced"] == 3  # api, lb, nousage
-    assert cost["mean_usd"] == pytest.approx(0.30)
-    assert cost["mean_tokens"] == round((1500 + 2500 + 200) / 3)  # runs whose usage was never reported are left out
-    assert cost["mean_llm_s"] == pytest.approx((40 + 60 + 80 + 20) / 4)
-    assert cost["mean_wall_s"] == pytest.approx((100 + 200 + 300 + 900 + 900) / 5)
+# ---------------------------------------------------------------------------
+# improvement curves
+# ---------------------------------------------------------------------------
 
-    only_unpriced = g["models"][0]
-    assert only_unpriced["cost"]["mean_usd"] is not None
-    write_scored_run(runs, "u1", model="free", score=20.0, cost=cost_block("unpriced", None, None, 0, 0, 0, None))
-    free = next(m for m in group_of(compare(runs), "iterative")["models"] if m["model"] == "free")
-    assert free["cost"] == {"n_priced": 0, "mean_usd": None, "mean_tokens": None, "mean_llm_s": None, "mean_wall_s": 900.0}
+def steps(curve: list[dict]) -> list[tuple]:
+    return [(p["flights"], p["score_m"], p["flying"]) for p in curve]
 
 
-def test_pareto_per_measure(runs):
-    def run(name, score, usd, tokens, llm_s, wall_s):
-        write_scored_run(runs, name, model=name, score=score, elapsed_s=wall_s,
-                         cost=cost_block("complete", usd, "api", tokens, 0, 5, llm_s) if usd is not None else None)
-
-    run("best", 30.0, 1.00, 5000, 100.0, 500.0)
-    run("cheap", 20.0, 0.10, 9000, 300.0, 400.0)
-    run("dominated", 15.0, 0.50, 9500, 300.0, 600.0)
-    run("nocost", 40.0, None, 100, 1.0, 100.0)
-    g = group_of(compare(runs), "iterative")
-    pareto = g["pareto"]
-    assert set(pareto) == {"usd", "tokens", "llm_s", "wall_s"}
-    assert set(pareto["usd"]) == {"best", "cheap"}  # nocost has no usd; dominated is beaten by cheap
-    assert set(pareto["tokens"]) == {"best"}  # best is both cheaper in tokens and better than cheap and dominated
-    assert set(pareto["llm_s"]) == {"best"}
-    assert set(pareto["wall_s"]) == {"nocost"}  # fastest and best-scoring, though it has no dollar cost
+def test_a_curve_ends_at_the_score_of_a_run_that_stopped_between_checkpoints(runs):
+    write_scored_run(runs, "a", score=25.0, cond=v2(), flights_used=7, efficiency=efficiency_points(9.0, {1: 10.0, 5: 18.0, 10: None, 20: None}))
+    assert steps(only_cell(runs)["curve"]) == [(1, 10.0, True), (5, 18.0, True), (10, 25.0, False), (20, 25.0, False)]
 
 
-def test_unfinished_runs_are_counted(runs):
-    it, one = conditions(), conditions("one_shot", 0, "blank")
-    write_scored_run(runs, "s1", model=QWEN, model_config=QWEN_A, score=20.0)
-    write_scored_run(runs, "o1", model=QWEN, model_config=QWEN_A, score=20.0, cond=one)
-    write_unfinished_run(runs, "u1", status="stopped", model=QWEN, model_config=QWEN_A, cond=it)
-    write_unfinished_run(runs, "u2", status="failed", model=QWEN, model_config=QWEN_A, cond=it)
-    write_unfinished_run(runs, "u3", status="stopped", model=QWEN, model_config=QWEN_B, cond=it)  # variant with no scored run
-    write_unfinished_run(runs, "u4", status="stopped", model=QWEN, model_config=QWEN_A, cond=conditions(track="thermal"))
-    (runs / "u5").mkdir()
-    (runs / "u5" / "run.json").write_text(json.dumps({"params": {}}), encoding="utf-8")  # queued, nothing known
-    data = compare(runs)
-    by_id = {u["run_id"]: u for u in data["unfinished"]}
-    assert sorted(by_id) == ["u1", "u2", "u3", "u4", "u5"]
-    assert by_id["u1"]["status"] == "stopped" and by_id["u2"]["status"] == "failed" and by_id["u5"]["status"] == "queued"
-    it_group = group_of(data, "iterative")
-    assert by_id["u1"]["group_key"] == it_group["key"] and by_id["u1"]["model"] == QWEN
-    assert by_id["u1"]["model_group"] == it_group["models"][0]["id"]
-    assert it_group["models"][0]["n_unfinished"] == 2
-    assert group_of(data, "one_shot")["models"][0]["n_unfinished"] == 0
-    assert by_id["u3"]["group_key"] == it_group["key"] and by_id["u3"]["model_group"] != it_group["models"][0]["id"]
-    assert by_id["u4"]["group_key"] is None and by_id["u5"]["group_key"] is None and by_id["u5"]["model_group"] is None
-    assert len(data["groups"]) == 2 and len(it_group["runs"]) == 1  # unfinished runs are never drawn
+def test_a_curve_is_flying_up_to_the_last_flight(runs):
+    write_scored_run(runs, "a", score=25.0, cond=v2(), flights_used=20, efficiency=efficiency_points(9.0, {1: 10.0, 5: 18.0, 10: 21.0, 20: 24.0}))
+    assert steps(only_cell(runs)["curve"])[-2:] == [(10, 21.0, True), (20, 25.0, True)]
 
 
-def test_selection(runs):
-    write_scored_run(runs, "a", model="m", score=20.0)
-    write_scored_run(runs, "b", model="m", score=25.0)
-    write_scored_run(runs, "c", model="m", score=30.0, cond=conditions("one_shot", 0, "blank"))
-    write_unfinished_run(runs, "u", cond=conditions())
-    write_unfinished_run(runs, "u_other", cond=conditions())
-    data = compare(runs, "a,c,u,nope, a ,../etc")
-    assert data["selection"] == {"requested": ["a", "c", "u", "nope", "../etc"], "missing": ["nope", "../etc"], "unscored": ["u"]}
-    assert {r["run_id"] for g in data["groups"] for r in g["runs"]} == {"a", "c"}
-    assert [u["run_id"] for u in data["unfinished"]] == ["u"]  # u_other is outside the selection
-    assert data["pair"] is None
-    assert compare(runs, "")["groups"] == [] and compare(runs, "")["selection"]["requested"] == []
-    only_a = compare(runs, "a")
-    assert len(only_a["groups"]) == 1 and only_a["groups"][0]["models"][0]["run_ids"] == ["a"]
+@pytest.mark.parametrize("valid,score", [(True, 12.0), (False, 0.0)])
+def test_a_curve_of_a_run_that_never_flew_or_is_invalid_ends_at_its_score(runs, valid, score):
+    write_scored_run(runs, "a", score=12.0, valid=valid, cond=v2(), flights_used=0 if valid else 5,
+                     efficiency=[] if valid else efficiency_points(9.0, {1: 10.0, 5: 11.0}))
+    cell = only_cell(runs)
+    assert cell["mean_m"] == score and cell["curve"][-1] == {"flights": 20, "score_m": score, "flying": False}
+    assert all(p["score_m"] == score for p in cell["curve"] if not p["flying"])
 
 
-def test_pair(runs):
-    scores_a = [10.0 + i for i in range(N_SEEDS)]
-    scores_b = [s + 2.0 for s in scores_a]
-    scores_b[0] -= 5.0  # one loss
-    scores_b[1] = scores_a[1]  # one tie
-    write_scored_run(runs, "a", model="m1", seed_scores=scores_a)
-    write_scored_run(runs, "b", model="m2", seed_scores=scores_b)
-    write_scored_run(runs, "other", model="m3", score=20.0, cond=conditions("one_shot", 0, "blank"))
-    write_scored_run(runs, "bad", model="m3", valid=False, score=0.0)
-    write_unfinished_run(runs, "u")
-
-    p = compare(runs, "a,b")["pair"]
-    assert (p["a"], p["b"], p["comparable"], p["reason"], p["n_seeds"]) == ("a", "b", True, None, N_SEEDS)
-    assert (p["wins"], p["losses"], p["ties"]) == (N_SEEDS - 2, 1, 1)
-    assert p["mean_delta_m"] == pytest.approx(sum(b - a for a, b in zip(scores_a, scores_b)) / N_SEEDS, abs=1e-3)
-    assert p["ci95_low_m"] < p["mean_delta_m"] < p["ci95_high_m"] and p["distinguishable"] is True
-    rev = compare(runs, "b,a")["pair"]
-    assert rev["a"] == "b" and rev["mean_delta_m"] == pytest.approx(-p["mean_delta_m"], abs=1e-3)  # b minus a
-
-    nope = {"n_seeds": None, "mean_delta_m": None, "ci95_low_m": None, "ci95_high_m": None, "wins": None, "losses": None, "ties": None, "distinguishable": None}
-    for sel, reason in (("a,other", "different conditions"), ("a,bad", "a run has no per-seed scores"),
-                        ("a,u", "a run is not scored"), ("a,ghost", "a run is not scored")):
-        p = compare(runs, sel)["pair"]
-        assert p["comparable"] is False and p["reason"] == reason and {k: p[k] for k in nope} == nope, sel
-    assert compare(runs, "a,b,other")["pair"] is None and compare(runs, "a")["pair"] is None
+def test_a_curve_averages_runs_that_stopped_at_different_times(runs):
+    eff = lambda *s: efficiency_points(9.0, dict(zip((1, 5, 10, 20), s)))  # noqa: E731
+    write_scored_run(runs, "a", score=30.0, cond=v2(), flights_used=20, efficiency=eff(12.0, 20.0, 25.0, 30.0))
+    write_scored_run(runs, "b", score=21.0, cond=v2(), flights_used=6, efficiency=eff(9.0, 14.0, None, None))
+    write_scored_run(runs, "c", score=0.0, valid=False, cond=v2(), flights_used=1, efficiency=eff(6.0, None, None, None))
+    cell = only_cell(runs)
+    assert cell["mean_m"] == 17.0
+    # c holds its invalid design from its only flight on, and b its 21 m from its sixth
+    assert steps(cell["curve"]) == [(1, 7.0, True), (5, round(34 / 3, 4), True), (10, round(46 / 3, 4), True), (20, 17.0, True)]
 
 
-def test_pair_seed_sets_differ(runs):
-    write_scored_run(runs, "a", model="m1", seed_scores=[10.0] * N_SEEDS)
-    write_scored_run(runs, "b", model="m2", seed_scores=[12.0] * 19)  # one seed fewer
-    p = compare(runs, "a,b")["pair"]
-    assert p["comparable"] is False and p["reason"] == "different seed sets"
+def test_a_checkpoint_a_flying_run_has_no_score_for_is_left_out(runs):
+    write_scored_run(runs, "a", score=30.0, cond=v2(), flights_used=15, efficiency=efficiency_points(9.0, {1: 12.0, 10: 25.0}))
+    assert [p["flights"] for p in only_cell(runs)["curve"]] == [1, 10, 20]
 
 
-def test_empty_runs_dir(tmp_path):
-    data = compare(tmp_path / "missing")
-    assert data["groups"] == [] and data["unfinished"] == [] and data["pair"] is None and data["generated_at"] == NOW
+def test_only_a_starter_curve_has_a_point_at_zero_flights(runs):
+    eff = efficiency_points(9.0, {1: 10.0, 5: 11.0, 10: 12.0, 20: 13.0})
+    write_scored_run(runs, "s", score=13.0, cond=v2(start="starter"), flights_used=20, efficiency=eff)
+    write_scored_run(runs, "b", score=13.0, cond=v2(), flights_used=20, efficiency=eff)
+    assert steps(only_cell(runs, start="starter")["curve"])[0] == (0, 23.24, True)
+    assert only_cell(runs, start="blank")["curve"][0]["flights"] == 1
+
+
+def test_no_curve_for_one_shot_or_unknown_flights(runs):
+    write_scored_run(runs, "o", score=13.0, cond=v2("one_shot"), flights_used=0)
+    write_scored_run(runs, "u", score=13.0, cond=v2(), flights_used=None)
+    assert only_cell(runs, mode="one_shot")["curve"] is None and only_cell(runs, mode="iterative")["curve"] is None
+
+
+def test_a_curve_ends_at_a_budget_that_is_no_checkpoint(runs):
+    write_scored_run(runs, "a", score=13.0, cond=v2(budget=8), flights_used=8, efficiency=efficiency_points(9.0, {1: 10.0, 5: 11.0}))
+    assert steps(only_cell(runs)["curve"]) == [(1, 10.0, True), (5, 11.0, True), (8, 13.0, True)]
+
+
+# ---------------------------------------------------------------------------
+# waiting runs
+# ---------------------------------------------------------------------------
+
+def test_waiting_runs_are_counted_under_their_version(runs):
+    write_scored_run(runs, "old", score=20.0, cond=v2(benchmark_version=3))
+    for name, status, cond in (("q1", "queued", v2()), ("q2", "queued", v2(cls="chuck")), ("r1", "running", v2()),
+                               ("r2", "starting", v2()), ("q3", "queued", v2(benchmark_version=3))):
+        write_waiting_run(runs, name, status, cond)
+    for status in ("stopped", "failed", "interrupted"):
+        write_unfinished_run(runs, status, status=status, cond=v2())
+    assert {e["id"]: e["waiting"] for e in build_compare(runs, now=NOW)["editions"]} == {
+        CURRENT: {"queued": 2, "running": 2}, "3": {"queued": 1, "running": 0}}
+
+
+def test_a_waiting_run_without_a_version_belongs_to_version_one(runs):
+    write_scored_run(runs, "f1", score=20.0, cond=conditions(benchmark_version=1))
+    write_scored_run(runs, "f2", score=20.0, cond=v2(benchmark_version=1))
+    write_waiting_run(runs, "q", "queued", v2(benchmark_version=1))
+    assert {e["id"]: e["waiting"]["queued"] for e in build_compare(runs, now=NOW)["editions"]} == {CURRENT: 0, "1-d2": 1, "1-d1": 0}
 
 
 # ---------------------------------------------------------------------------
@@ -318,17 +334,14 @@ def http_get(srv, path: str):
         conn.close()
 
 
-def test_http_compare_endpoint(server):
+def test_http_compare_ignores_its_query(server):
     srv, runs_dir = server
-    write_scored_run(runs_dir, "a", model="m1", seed_scores=[10.0 + i for i in range(N_SEEDS)])
-    write_scored_run(runs_dir, "b", model="m2", seed_scores=[12.0 + i for i in range(N_SEEDS)])
-    write_unfinished_run(runs_dir, "u")
+    write_scored_run(runs_dir, "a", model="m1", score=20.0, cond=v2())
+    write_scored_run(runs_dir, "b", model="m2", score=22.0, cond=v2())
     st, data = http_get(srv, "/api/compare")
-    assert st == 200 and len(data["groups"]) == 1 and [u["run_id"] for u in data["unfinished"]] == ["u"]
-    st, data = http_get(srv, "/api/compare?runs=a%2Cb%2Cmissing")
-    assert st == 200 and data["selection"]["missing"] == ["missing"] and data["pair"] is None
-    st, data = http_get(srv, "/api/compare?runs=b,a")
-    assert st == 200 and data["pair"]["comparable"] is True and data["pair"]["mean_delta_m"] == pytest.approx(-2.0)
+    assert st == 200 and data["benchmark_version"] == BENCHMARK_VERSION and len(data["editions"][0]["setups"]) == 2
+    st, narrowed = http_get(srv, "/api/compare?runs=a&view=archive")
+    assert st == 200 and narrowed["editions"] == data["editions"]
     # the server guard applies like for every other route
     conn = http.client.HTTPConnection("127.0.0.1", srv.server_address[1], timeout=10)
     conn.putrequest("GET", "/api/compare", skip_host=True)
@@ -341,25 +354,23 @@ def test_http_compare_endpoint(server):
 def test_demo_dataset_loads_everywhere(server):
     srv, runs_dir = server
     info = write_demo(runs_dir)
-    st, runs = http_get(srv, "/api/runs")
-    assert st == 200 and len(runs["runs"]) == len(info["iterative"]) + len(info["one_shot"]) + len(info["unfinished"])
-    statuses = {r["run_id"]: r["status"] for r in runs["runs"]}
-    assert statuses[info["iterative"][0]] == "completed" and statuses[info["unfinished"][0]] == "stopped"
-    rid = info["iterative"][0]
-    st, paths = http_get(srv, f"/api/run/{rid}/paths")
-    assert st == 200 and paths["flights"] == [] and len(paths["seeds"]) == N_SEEDS
+    st, listed = http_get(srv, "/api/runs")
+    assert st == 200 and len(listed["runs"]) == len(info["scored"]) + len(info["unfinished"])
+    assert {r["status"] for r in listed["runs"]} == {"completed", "stopped", "failed"}  # nothing a server would start
+    rid = info["scored"][0]
     st, state = http_get(srv, f"/api/run/{rid}/state")
     assert st == 200 and state["meta"]["status"] == "completed" and state["scorecard"]["valid"] is True
-
     st, data = http_get(srv, "/api/compare")
-    assert st == 200
-    it, one = group_of(data, "iterative"), group_of(data, "one_shot")
-    assert len(data["groups"]) == 2 and len(it["models"]) == 5 and len(one["models"]) == 4
-    assert sum(1 for m in it["models"] if m["model"] == QWEN) == 2  # settings variants
-    assert sum(1 for m in it["models"] if m["score"]["ci95_low"] is not None) >= 2
-    assert len(data["unfinished"]) == 3
-    a, b = info["pair"]
-    assert http_get(srv, f"/api/compare?runs={a},{b}")[1]["pair"]["comparable"] is True
+    assert st == 200 and [e["id"] for e in data["editions"]] == [CURRENT, "2"]
+    assert {c["settings"] for c in data["editions"][1]["columns"]} == {"", "40 turns max"}
+    ed = data["editions"][0]
+    assert len(ed["setups"]) == 7 and len(ed["columns"]) == 12  # three classes, two modes, two starts
+    cells = [c for col in ed["columns"] for c in col["cells"]]
+    assert {len(c["runs"]) for c in cells} == {1, 2, 3}
+    assert any(c["same_as_starter"] for c in cells) and any(c["n_invalid"] == len(c["runs"]) for c in cells)
+    assert any(0 < c["n_invalid"] < len(c["runs"]) for c in cells)
+    for c in cells:
+        assert c["curve"] is None or c["curve"][-1]["score_m"] == c["mean_m"]
 
 
 # ---------------------------------------------------------------------------
@@ -390,107 +401,8 @@ def test_dashboard_splits_settings_variants(tmp_path):
     assert [e["id"] for e in g["entries"]] == ["a1", "a0", "g0", "b0"]
     assert all(not k.startswith("_") for e in payload["entries"] for k in e)
 
-    # the dashboard and Compare agree on the groups and model groups
-    cmp = build_compare(runs_dir, None, now=NOW)
-    assert [m["id"] for m in cmp["groups"][0]["models"]] == [m["model_group"] for m in models]
-    assert cmp["groups"][0]["key"] == g["key"]
-
-
-def test_color_index_is_stable_across_selections(runs):
-    write_scored_run(runs, "a1", model=QWEN, model_config=QWEN_A, score=30.0)
-    write_scored_run(runs, "b1", model=QWEN, model_config=QWEN_B, score=20.0)
-    write_scored_run(runs, "g1", model=GPT, score=25.0)
-    write_scored_run(runs, "g2", model=GPT, score=26.0, cond=conditions("one_shot", 0, "blank"))
-    full = {m["id"]: m["color_index"] for g in compare(runs)["groups"] for m in g["models"]}
-    assert sorted(full.values()) == [0, 1, 2]
-    for sel in ("b1,g1", "g2", "a1,b1"):
-        sub = {m["id"]: m["color_index"] for g in compare(runs, sel)["groups"] for m in g["models"]}
-        assert sub and all(full[k] == v for k, v in sub.items()), sel
-
-
-def test_groups_carry_the_class_and_its_reference(runs):
-    write_scored_run(runs, "c1", score=20.0, cond=conditions(design_version=2, construction_class="chuck"))
-    write_scored_run(runs, "f1", score=20.0, cond=conditions(design_version=2, construction_class="foamie", track="thermal"))
-    write_scored_run(runs, "b1", score=20.0, cond=conditions(construction_class="balsa_rib"))
-    write_scored_run(runs, "o1", score=20.0)
-    write_scored_run(runs, "old", score=20.0, no_cond=True)
-    data = compare(runs)
-    by_class = {g["class_id"]: g for g in data["groups"] if not g["legacy"] and g["conditions"]["track"] == "standard"}
-    assert set(by_class) == {"chuck", "balsa_rib", "open"}
-    chuck = by_class["chuck"]
-    assert chuck["class_label"] == "Chuck" and by_class["balsa_rib"]["class_label"] == "Balsa rib"
-    assert chuck["reference"] == {"name": "reference_chuck_v2", "score_m": 33.79}
-    assert chuck["starter"] == {"score_m": 5.93, "intact_score_m": None}  # no scorecard gave one
-    assert by_class["balsa_rib"]["reference"] == {"name": "classic_balsa", "score_m": 32.27}
-    assert by_class["balsa_rib"]["starter"] is None
-    off_track = next(g for g in data["groups"] if g["conditions"]["track"] == "thermal")
-    assert off_track["class_id"] == "foamie" and off_track["reference"] is None and off_track["starter"] is None
-    legacy = next(g for g in data["groups"] if g["legacy"])
-    assert legacy["class_id"] == "open" and legacy["class_label"] == "Open"
-
-
-def test_scorecard_starter_wins_over_the_class_starter(runs):
-    vs = {"mean_delta_m": 3.0, "ci95_low_m": 1.0, "ci95_high_m": 5.0, "starter_score_m": 5.5, "starter_intact_score_m": 5.1}
-    write_scored_run(runs, "c1", score=20.0, vs_starter=vs, cond=conditions(design_version=2, construction_class="chuck"))
-    (g,) = compare(runs)["groups"]
-    assert g["starter"] == {"score_m": 5.5, "intact_score_m": 5.1}
-
-
-def test_benchmark_version_fields_and_separate_groups(runs):
-    new, old = conditions(), conditions(benchmark_version=1)
-    assert new["benchmark_version"] == BENCHMARK_VERSION and "benchmark_version" not in old
-    write_scored_run(runs, "n1", model=QWEN, model_config=QWEN_A, score=20.0, cond=new)
-    write_scored_run(runs, "o1", model=QWEN, model_config=QWEN_A, score=21.0, cond=old)
-    write_scored_run(runs, "o2", model=QWEN, model_config=QWEN_A, score=22.0, cond=old, no_cond=True)  # saved with no conditions at all
-    write_unfinished_run(runs, "un", status="stopped", model=QWEN, model_config=QWEN_A, cond=new)
-    write_unfinished_run(runs, "uo", status="stopped", model=QWEN, model_config=QWEN_A, cond=old)
-    data = compare(runs)
-    assert data["benchmark_version"] == BENCHMARK_VERSION
-    versions = sorted((g["benchmark_version"], g["legacy"], sorted(r["run_id"] for r in g["runs"])) for g in data["groups"])
-    assert versions == [(1, False, ["o1"]), (1, True, ["o2"]), (BENCHMARK_VERSION, False, ["n1"])]
-    by_id = {u["run_id"]: u for u in data["unfinished"]}
-    assert by_id["un"]["benchmark_version"] == BENCHMARK_VERSION and by_id["uo"]["benchmark_version"] == 1
-    group_ver = {g["key"]: g["benchmark_version"] for g in data["groups"]}
-    assert group_ver[by_id["un"]["group_key"]] == BENCHMARK_VERSION  # a new unfinished run lands in the current group
-    assert group_ver[by_id["uo"]["group_key"]] == 1  # an old one never lands in it
-    assert by_id["uo"]["group_key"] != by_id["un"]["group_key"]
-
-
-def test_a_group_has_a_class_reference_only_if_todays_rules_scored_it(runs):
-    """The class references were measured in the winds in use since version 4. An archived group gets none."""
-    chuck = dict(design_version=2, construction_class="chuck")
-    for run_id, version, score in (("new", BENCHMARK_VERSION, 20.0), ("three", 3, 20.5), ("old", 1, 21.0)):
-        write_scored_run(runs, run_id, model=QWEN, model_config=QWEN_A, score=score,
-                         cond=conditions(benchmark_version=version, **chuck))
-    write_scored_run(runs, "v1", score=20.0, cond=conditions(benchmark_version=3))
-    by_version = {g["benchmark_version"]: g for g in build_compare(runs, None, now=NOW)["groups"] if g["class_id"] == "chuck"}
-    assert set(by_version) == {1, 3, BENCHMARK_VERSION}  # still three separate groups
-    assert by_version[BENCHMARK_VERSION]["reference"]["name"] == "reference_chuck_v2"
-    assert by_version[BENCHMARK_VERSION]["starter"] is not None
-    assert by_version[3]["reference"] is None and by_version[3]["starter"] is None
-    # a design v1 group has classic_balsa as it scored in its own winds
-    (v1,) = (g for g in build_compare(runs, None, now=NOW)["groups"] if g["class_id"] == "open")
-    assert v1["reference"] == {"name": "classic_balsa", "score_m": 29.33}
-    assert by_version[1]["reference"] is None and by_version[1]["starter"] is None
-
-
-def test_unfinished_run_without_a_recorded_version_is_version_one(runs):
-    write_scored_run(runs, "n1", model=QWEN, model_config=QWEN_A, score=20.0)
-    write_scored_run(runs, "o1", model=QWEN, model_config=QWEN_A, score=21.0, cond=conditions(benchmark_version=1))
-    d = write_unfinished_run(runs, "q", model=QWEN, model_config=QWEN_A, cond=conditions(benchmark_version=1))
-    assert "benchmark_version" not in json.loads((d / "run.json").read_text())["params"]
-    (d / "live_state.json").unlink()
-    (d / "live_state.json").write_text(json.dumps({"status": "failed", "benchmark_version": 2}), encoding="utf-8")
-    only_live = {u["run_id"]: u for u in compare(runs)["unfinished"]}["q"]
-    assert only_live["benchmark_version"] == 2  # the live state counts when the queue record is silent
-    (d / "live_state.json").write_text(json.dumps({"status": "failed"}), encoding="utf-8")
-    data = compare(runs)
-    q = {u["run_id"]: u for u in data["unfinished"]}["q"]
-    assert q["benchmark_version"] == 1
-    assert {g["key"]: g["benchmark_version"] for g in data["groups"]}[q["group_key"]] == 1
-
-
-def test_http_compare_carries_the_server_version(server):
-    srv, runs_dir = server
-    st, data = http_get(srv, "/api/compare")
-    assert st == 200 and data["benchmark_version"] == BENCHMARK_VERSION and data["groups"] == []
+    # the dashboard and Compare agree on the groups and setups
+    ed = next(e for e in build_compare(runs_dir, now=NOW)["editions"] if e["columns"])
+    (col,) = ed["columns"]
+    assert {c["setup"]: (c["mean_m"], len(c["runs"])) for c in col["cells"]} == {
+        m["model_group"]: (m["mean"], m["n_runs"]) for m in models}

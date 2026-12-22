@@ -9,7 +9,7 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
-import { ARCHIVE_NOTE, hashWithView, type BenchmarkView } from "../lib/benchmark";
+import { ARCHIVE_NOTE, type BenchmarkView } from "../lib/benchmark";
 import { modeLabel, esc } from "../lib/format";
 import { ViewSwitch } from "../lib/ViewSwitch";
 import { statusMark } from "../lib/status";
@@ -436,22 +436,6 @@ export function RunsSection({
           value={filterText}
           onChange={(e) => setFilterText(e.target.value)}
         />
-        <button
-          id="compare"
-          className="btn"
-          type="button"
-          title={`Compare the ticked runs, or every scored ${view === "archive" ? "archived " : ""}run when none is ticked`}
-          onClick={() => {
-            const picked = [...selected];
-            navigate(
-              picked.length
-                ? `#/compare?runs=${picked.map(encodeURIComponent).join(",")}`
-                : hashWithView("#/compare", view),
-            );
-          }}
-        >
-          {selected.size ? `Compare ${selected.size}` : "Compare"}
-        </button>
         <span id="del-box" className={s.delBox}>
           {deleteBox}
         </span>

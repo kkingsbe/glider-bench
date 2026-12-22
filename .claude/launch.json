@@ -420,6 +420,60 @@
         "MC_API_URL": "http://127.0.0.1:8770"
       },
       "port": 5176
+    },
+    {
+      "name": "mission-control-compare",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "./.pytest_tmp_claude/compare/runs",
+        "--port",
+        "8814"
+      ],
+      "env": {
+        "GLIDERBENCH_HOME": "./.pytest_tmp_claude/compare/home-runs",
+        "GLIDERBENCH_DEFAULT_BASE_URL": "http://127.0.0.1:9/v1"
+      },
+      "port": 8814
+    },
+    {
+      "name": "mission-control-compare-demo",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "./.pytest_tmp_claude/compare/demo",
+        "--port",
+        "8815"
+      ],
+      "env": {
+        "GLIDERBENCH_HOME": "./.pytest_tmp_claude/compare/home-demo",
+        "GLIDERBENCH_DEFAULT_BASE_URL": "http://127.0.0.1:9/v1"
+      },
+      "port": 8815
+    },
+    {
+      "name": "frontend-compare",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5177",
+        "--strictPort"
+      ],
+      "env": {
+        "MC_API_URL": "http://127.0.0.1:8814"
+      },
+      "port": 5177
     }
   ]
 }

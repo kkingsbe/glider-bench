@@ -6,12 +6,10 @@ interface Props {
   nCurrent: number;
   nArchive: number;
   onChange: (view: BenchmarkView) => void;
-  /** What the two sets are, for the group's name: "runs" or "scored runs". */
-  label?: string;
 }
 
 /** The two-way "Current" / "Archive" switch, each side with its count. Rendered only while an archive exists. */
-export function ViewSwitch({ view, nCurrent, nArchive, onChange, label = "runs" }: Props) {
+export function ViewSwitch({ view, nCurrent, nArchive, onChange }: Props) {
   const side = (id: BenchmarkView, text: string, n: number) => (
     <button
       type="button"
@@ -25,7 +23,7 @@ export function ViewSwitch({ view, nCurrent, nArchive, onChange, label = "runs" 
     </button>
   );
   return (
-    <div className={s.switch} role="group" aria-label={`Which ${label} to show`}>
+    <div className={s.switch} role="group" aria-label="Which runs to show">
       {side("current", "Current", nCurrent)}
       {side("archive", "Archive", nArchive)}
     </div>
