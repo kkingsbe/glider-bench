@@ -1,5 +1,14 @@
 /** New-run logic with no DOM: remembered form, derived names, Run again settings, request body, server errors. */
 import { DEFAULT_CLASS, type ClassInfo } from "../lib/classes";
+import {
+  DEFAULT_ROW,
+  gridEntries,
+  hasFlights,
+  MODES,
+  sanitizeRows,
+  type GridEntry,
+  type GridRow,
+} from "./runGrid";
 import type { EndpointProfile, ModelConfig, SourceMeta } from "./types";
 
 export const STORE_KEY = "mc-newrun";
@@ -9,9 +18,7 @@ export interface Saved {
   endpoint: string | null;
   models: string[];
   repeats: number | string;
-  mode: string;
-  starting_design: string;
-  construction_class: string;
+  grid: GridRow[];
   budget: number | string;
   max_turns: number | string;
   temperature: number | string;
@@ -24,9 +31,7 @@ export const DEFAULTS: Saved = {
   endpoint: null,
   models: [],
   repeats: 1,
-  mode: "iterative",
-  starting_design: "starter",
-  construction_class: DEFAULT_CLASS,
+  grid: [DEFAULT_ROW],
   budget: "",
   max_turns: 100,
   temperature: 0.6,
@@ -52,7 +57,6 @@ const isNumLike = (v: unknown): v is number | string =>
 export function sanitizeSaved(raw: unknown): Saved {
   const o =
     raw && typeof raw === "object" && !Array.isArray(raw) ? (raw as Record<string, unknown>) : {};
-  const text = (k: keyof Saved, d: string) => (typeof o[k] === "string" ? (o[k] as string) : d);
   const numeric = (k: keyof Saved) => (isNumLike(o[k]) ? (o[k] as number | string) : DEFAULTS[k]);
   const bool = (k: keyof Saved) => (typeof o[k] === "boolean" ? (o[k] as boolean) : DEFAULTS[k]);
   return {
@@ -61,9 +65,7 @@ export function sanitizeSaved(raw: unknown): Saved {
       ? o.models.filter((m): m is string => typeof m === "string")
       : [],
     repeats: numeric("repeats") as number | string,
-    mode: text("mode", DEFAULTS.mode),
-    starting_design: text("starting_design", DEFAULTS.starting_design),
-    construction_class: text("construction_class", DEFAULTS.construction_class) || DEFAULT_CLASS,
+    grid: sanitizeRows(o),
     budget:
       o.budget === "" || isNumLike(o.budget) ? (o.budget as number | string) : DEFAULTS.budget,
     max_turns: numeric("max_turns") as number | string,
@@ -124,7 +126,6 @@ export function withConfig(
   return { ...all, [key]: forEndpoint };
 }
 
-/* the server's naming pattern: <model slug>_<iter|oneshot>_<nn> */
 export function slugOf(model: string | null | undefined): string {
   if (!model) return "auto";
   const last = String(model)
@@ -148,16 +149,27 @@ const MODE_TAGS: Record<string, string> = {
   one_shot: "oneshot",
 };
 
+const MAX_NAME_LEN = 64;
+
+/**
+ * The server's name for the next run of a combination: <model>[_<class>]_<mode>[_blank]_<nn>. Open and starter go
+ * unsaid, and the model part gives way when the whole would be too long (`_auto_name` in launcher.py; same tests).
+ */
 export function nextName(
   model: string | null | undefined,
-  mode: string,
+  entry: GridEntry,
   existing: ReadonlySet<string>,
 ): string {
-  const tag = MODE_TAGS[mode] || "iter";
+  const { construction_class: cls, mode, starting_design } = entry;
+  const what = `${cls && cls !== DEFAULT_CLASS ? `_${cls}` : ""}_${MODE_TAGS[mode] || "iter"}${starting_design === "blank" ? "_blank" : ""}`;
   let n = 1;
   let name: string;
   do {
-    name = `${slugOf(model)}_${tag}_${String(n).padStart(2, "0")}`;
+    const rest = `${what}_${String(n).padStart(2, "0")}`;
+    name =
+      slugOf(model)
+        .slice(0, MAX_NAME_LEN - rest.length)
+        .replace(/_+$/, "") + rest;
     n++;
   } while (existing.has(name));
   return name;
@@ -184,10 +196,9 @@ export interface SourceSettings {
   base_url: string;
   models: string[];
   repeats: number;
-  mode: string;
-  starting_design: string;
+  /** One row with the source's class, mode and starting design. */
+  grid: GridRow[];
   design_version: number;
-  construction_class: string;
   budget: number | string;
   max_turns: number | string;
   temperature: number | string;
@@ -216,11 +227,14 @@ export function sourceSettings(meta: SourceMeta): SourceSettings {
     base_url: p.base_url || meta.base_url || "",
     models: model ? [model] : [],
     repeats: 1,
-    mode,
-    starting_design:
-      pick(p.starting_design, meta.starting_design) === "blank" ? "blank" : "starter",
+    grid: [
+      {
+        construction_class: pick(p.construction_class, meta.construction_class) || DEFAULT_CLASS,
+        modes: [MODES.includes(mode) ? mode : "iterative"],
+        starts: [pick(p.starting_design, meta.starting_design) === "blank" ? "blank" : "starter"],
+      },
+    ],
     design_version: p.design_version ?? meta.design_version ?? 1,
-    construction_class: pick(p.construction_class, meta.construction_class) || DEFAULT_CLASS,
     budget: mode === "one_shot" || p.budget == null ? "" : p.budget,
     max_turns: pick(p.max_turns, meta.max_turns ?? DEFAULTS.max_turns),
     temperature: pick(p.temperature, DEFAULTS.temperature),
@@ -299,16 +313,20 @@ export function errorField(msg: string): FieldKey | null {
   return null;
 }
 
-/** "3 models × 2 repeats" and friends. */
-export function summaryLine(picked: number, repeats: number, total: number): string {
+/** "3 models × 2 repeats" and friends. `combos`: how many combinations the grid has. */
+export function summaryLine(picked: number, repeats: number, combos: number): string {
   const n = picked;
   const r = repeats;
-  let what: string;
-  if (n > 1 && r > 1) what = `${n} models × ${r} repeats`;
-  else if (n > 1) what = `${n} models`;
-  else if (r > 1) what = `${r} repeats of ${n === 1 ? "1 model" : "the loaded model"}`;
-  else what = n === 1 ? "1 model" : "the loaded model";
-  return total === 1 ? `Queues 1 run on ${what}` : `Queues ${total} runs: ${what}, one at a time`;
+  const total = Math.max(1, n) * combos * r;
+  const one = n === 1 ? "1 model" : "the loaded model";
+  if (total === 1) return `Queues 1 run on ${one}`;
+  const factors = [
+    ...(n > 1 ? [`${n} models`] : []),
+    ...(combos > 1 ? [`${combos} combinations`] : []),
+    ...(r > 1 ? [`${r} repeats`] : []),
+  ];
+  const what = factors.join(" × ") + (n > 1 ? "" : r > 1 ? ` of ${one}` : ` on ${one}`);
+  return `Queues ${total} runs: ${what}, one at a time`;
 }
 
 export function hintLine(n: number, withConfig: number, autoSummary: string): string {
@@ -317,18 +335,20 @@ export function hintLine(n: number, withConfig: number, autoSummary: string): st
     : `Auto-detect the loaded model${autoSummary ? ` · settings ${autoSummary}` : ""}`;
 }
 
-export const budgetPlaceholder = (mode: string): string =>
-  mode === "one_shot" ? "0" : mode === "sample_efficient" ? "5" : "20";
+/** The budget each run gets when the field is left empty: its mode's default. */
+export function budgetPlaceholder(grid: readonly GridRow[]): string {
+  const on = (mode: string) => grid.some((r) => r.modes.includes(mode));
+  const defaults = [...(on("iterative") ? ["20"] : []), ...(on("sample_efficient") ? ["5"] : [])];
+  return defaults.join(" or ") || "0";
+}
 
 /** The form as text, the way its inputs hold it. */
 export interface NewRunValues {
   endpoint: string | null;
   picked: readonly string[];
   repeats: string;
-  mode: string;
-  startingDesign: string;
+  grid: readonly GridRow[];
   designVersion: string;
-  constructionClass: string;
   budget: string;
   maxTurns: string;
   temperature: string;
@@ -381,7 +401,7 @@ export interface BodyInput {
   src: Pick<SourceSettings, "inherited" | "run_id"> | null;
 }
 
-/** The POST /api/runs body, key for key what the legacy dialog sent. */
+/** The POST /api/runs body. The combinations always go as `grid`, even a single one. */
 export function buildBody({
   values: v,
   numbers,
@@ -389,18 +409,15 @@ export function buildBody({
   total,
   src,
 }: BodyInput): Record<string, unknown> {
-  const one = v.mode === "one_shot";
   const bv = v.budget.trim();
   const picked = [...v.picked];
   const body: Record<string, unknown> = {
     endpoint: v.endpoint,
     models: picked,
     repeats: numbers.repeats,
-    mode: v.mode,
-    starting_design: v.startingDesign,
+    grid: gridEntries(v.grid),
     design_version: Number(v.designVersion),
-    construction_class: v.constructionClass,
-    budget: one ? 0 : bv === "" ? null : Number(bv),
+    budget: bv === "" || !hasFlights(v.grid) ? null : Number(bv), // the server gives one-shot runs 0
     max_turns: numbers.max_turns,
     temperature: numbers.temperature,
     max_tokens: numbers.max_tokens,
@@ -414,7 +431,7 @@ export function buildBody({
   if (Object.keys(configs).length) body.model_configs = configs;
   if (!picked.length && cfgOf(null)) body.model_config = cfgOf(null); // Run again of an auto-detected model that had settings
   if (src) {
-    Object.assign(body, src.inherited); // never construction_class: the form has a field for it
+    Object.assign(body, src.inherited); // never construction_class: that is in the grid
     body.copied_from = src.run_id;
   }
   return body;
@@ -425,15 +442,12 @@ export function savedAfterQueue(
   v: NewRunValues,
   n: ReturnType<typeof parseNumbers> & { ok: true },
 ): Saved {
-  const one = v.mode === "one_shot";
   return {
     endpoint: v.endpoint,
     models: [...v.picked],
     repeats: n.repeats,
-    mode: v.mode,
-    starting_design: v.startingDesign,
-    construction_class: v.constructionClass,
-    budget: one ? "" : v.budget.trim(),
+    grid: [...v.grid],
+    budget: hasFlights(v.grid) ? v.budget.trim() : "",
     max_turns: n.max_turns,
     temperature: n.temperature,
     max_tokens: n.max_tokens,
@@ -442,7 +456,7 @@ export function savedAfterQueue(
   };
 }
 
-/** The hint under the class picker: what the class is for, then its rules. */
+/** The hint under the class rows: what the class is for, then its rules. */
 export function classHint(info: Pick<ClassInfo, "intent" | "rules"> | undefined): string {
   return [info?.intent, info?.rules].filter(Boolean).join(" ");
 }

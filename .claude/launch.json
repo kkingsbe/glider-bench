@@ -366,6 +366,42 @@
         "MC_API_URL": "http://127.0.0.1:8812"
       },
       "port": 5174
+    },
+    {
+      "name": "mission-control-grid",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "./.pytest_tmp_claude/grid/runs",
+        "--port",
+        "8813"
+      ],
+      "env": {
+        "GLIDERBENCH_HOME": "./.pytest_tmp_claude/grid/home",
+        "GLIDERBENCH_DEFAULT_BASE_URL": "http://127.0.0.1:8773/v1"
+      },
+      "port": 8813
+    },
+    {
+      "name": "frontend-grid",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5175",
+        "--strictPort"
+      ],
+      "env": {
+        "MC_API_URL": "http://127.0.0.1:8813"
+      },
+      "port": 5175
     }
   ]
 }

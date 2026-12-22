@@ -539,8 +539,9 @@ All four must hold:
    and how far to take the searches.
 3. **Mission Control.** Built only in the new React frontend: a class picker in the
    new-run dialog and per-class panels on the Compare page. Done 2026-12-21:
-   - The new-run dialog has a Class field under Design format, with the class's intent and
-     rules beneath it. Run again starts from the source run's class.
+   - The new-run dialog has a row per class under Design format, each with its own mode and
+     starting-design toggles, so one submission queues a whole grid. The intent and rules of
+     the class last ticked are beneath the rows. Run again starts from the source run's class.
    - A run's class is named on the home table, the queue, the live panel and the run page
      wherever it is not Open.
    - Compare leads each panel with its class, orders the panels by class and draws the class's

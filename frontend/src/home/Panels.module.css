@@ -608,23 +608,24 @@
   gap: 10px;
   min-height: 28px;
 }
+/* the name in full: the runs of a grid differ only at its end, so the description gives way first */
 .q li b {
   font-weight: 500;
-  width: 176px;
-  flex: none;
+  flex: 0 1 auto;
+  min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .q .qDesc {
-  flex: 1;
+  flex: 1 1000 0;
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
 }
 .fld .q .qDesc {
-  flex: 0 1 auto;
+  flex: 0 1000 auto;
 } /* Remove follows its run, not the far edge of the panel */
 .fld .q li :global(.btn) {
   margin-left: 8px;
@@ -685,11 +686,8 @@
   .liveBody > .side .des {
     margin-top: 14px;
   }
-  .liveBody .q li b {
-    width: 176px;
-  }
   .live .qDesc {
-    flex: 0 1 auto;
+    flex: 0 1000 auto;
   }
 }
 @media (min-width: 1251px) and (max-width: 1299px) {
@@ -834,8 +832,6 @@
   }
   .q li b {
     grid-area: 1 / 1;
-    width: auto;
-    min-width: 0;
   }
   .q li :global(.btn) {
     grid-area: 1 / 2;

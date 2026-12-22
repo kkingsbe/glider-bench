@@ -361,6 +361,108 @@ def test_model_slug_is_capped(env):
     assert body["run_ids"] == ["a" * 40 + "_iter_01"]
 
 
+# The same cases are in frontend/src/dialogs/newRunLogic.test.ts: the dialog suggests the name the server would give.
+@pytest.mark.parametrize(
+    ("model", "cls", "mode", "start", "existing", "name"),
+    [
+        ("a/m", "open", "iterative", "starter", [], "m_iter_01"),
+        ("a/m", "open", "iterative", "blank", ["m_iter_01"], "m_iter_blank_01"),
+        ("a/m", "foamie", "iterative", "blank", ["m_foamie_iter_blank_01"], "m_foamie_iter_blank_02"),
+        ("a/m", "built_up", "one_shot", "starter", [], "m_built_up_oneshot_01"),
+        ("a/m", "printed_pla", "sample_efficient", "blank", [], "m_printed_pla_sampleeff_blank_01"),
+        (None, "chuck", "iterative", "blank", [], "auto_chuck_iter_blank_01"),
+        ("x/" + "A" * 80, "open", "iterative", "starter", [], "a" * 40 + "_iter_01"),
+        ("x/" + "A" * 80, "printed_pla", "sample_efficient", "blank", [], "a" * 33 + "_printed_pla_sampleeff_blank_01"),
+        # cut right after a separator: no double underscore
+        ("x/" + "a" * 32 + "-" + "b" * 40, "printed_pla", "sample_efficient", "blank", [], "a" * 32 + "_printed_pla_sampleeff_blank_01"),
+    ],
+)
+def test_auto_names_say_class_and_blank(env, model, cls, mode, start, existing, name):
+    env.start()
+    for rid in existing:
+        (env.runs / rid).mkdir(parents=True)
+    st, body = env.post("/api/runs", {
+        "endpoint": "local", "models": [model] if model else [], "design_version": 1 if cls == "printed_pla" else 2,
+        "grid": [{"construction_class": cls, "mode": mode, "starting_design": start}],
+    })
+    assert st == 201 and body == {"run_ids": [name]} and len(name) <= 64
+
+
+def test_auto_name_fits_with_three_digits():
+    from gliderbench.mission_control.endpoints import NAME_RE
+    from gliderbench.mission_control.launcher import _auto_name
+
+    entry = {"construction_class": "printed_pla", "mode": "sample_efficient", "starting_design": "blank"}
+    name = _auto_name("x/" + "A" * 80, entry, 100)
+    assert name == "a" * 32 + "_printed_pla_sampleeff_blank_100" and NAME_RE.match(name)
+
+
+def _cell(cls="open", mode="iterative", start="blank"):
+    return {"construction_class": cls, "mode": mode, "starting_design": start}
+
+
+def test_grid_queues_every_entry_per_repeat_per_model(env):
+    env.start()
+    grid = [_cell("open"), _cell("foamie", start="starter"), _cell("foamie")]
+    st, body = env.post("/api/runs", {"endpoint": "local", "models": ["a", "b"], "repeats": 2, "grid": grid})
+    assert st == 201
+    assert body["run_ids"] == [
+        "a_iter_blank_01", "a_foamie_iter_01", "a_foamie_iter_blank_01",
+        "a_iter_blank_02", "a_foamie_iter_02", "a_foamie_iter_blank_02",
+        "b_iter_blank_01", "b_foamie_iter_01", "b_foamie_iter_blank_01",
+        "b_iter_blank_02", "b_foamie_iter_02", "b_foamie_iter_blank_02",
+    ]
+    rjs = [json.loads((env.runs / r / "run.json").read_text()) for r in body["run_ids"]]
+    queued_at = [r["queued_at"] for r in rjs]
+    assert queued_at == sorted(set(queued_at))
+    assert len({r["batch_id"] for r in rjs}) == 1 and rjs[0]["batch_id"].startswith("batch_")
+    assert [{k: r["params"][k] for k in grid[0]} for r in rjs] == grid * 4
+    assert [r["params"]["model"] for r in rjs] == ["a"] * 6 + ["b"] * 6
+    assert env.get("/api/runs")[1]["queue"] == {"active": None, "queued": body["run_ids"]}
+
+
+def test_grid_budget_is_for_the_entries_with_flights(env):
+    env.start()
+    grid = [_cell(), _cell(mode="one_shot")]
+    for budget, recorded in ((5, [5, 0]), (None, [None, 0])):
+        ids = env.post("/api/runs", {"endpoint": "local", "budget": budget, "grid": grid})[1]["run_ids"]
+        assert [json.loads((env.runs / r / "run.json").read_text())["params"]["budget"] for r in ids] == recorded
+
+
+@pytest.mark.parametrize(
+    ("patch", "says"),
+    [
+        ({"grid": []}, "non-empty list"), ({"grid": {}}, "non-empty list"), ({"grid": "open"}, "non-empty list"),
+        ({"grid": ["open"]}, "grid entry 1"), ({"grid": [{"mode": "iterative"}]}, "grid entry 1"),
+        ({"grid": [_cell(), {**_cell("chuck"), "budget": 3}]}, "grid entry 2"),
+        ({"grid": [{**_cell(), "mode": 1}]}, "grid entry 1"), ({"grid": [{**_cell(), "construction_class": ""}]}, "grid entry 1"),
+        ({"grid": [_cell(), _cell("chuck"), _cell()]}, "grid entry 3 (open, iterative, blank) is listed twice"),
+        ({"grid": [_cell()], "mode": "iterative"}, "'mode'"),
+        ({"grid": [_cell()], "starting_design": "blank"}, "'starting_design'"),
+        ({"grid": [_cell()], "construction_class": "open"}, "'construction_class'"),
+        ({"grid": [_cell(), _cell("foamie"), _cell("steel")]}, "grid entry 3 (steel, iterative, blank): "),
+        ({"grid": [_cell(), _cell(mode="weird")]}, "grid entry 2 (open, weird, blank): "),
+        ({"grid": [_cell(), _cell(start="none")]}, "grid entry 2 (open, iterative, none): "),
+        ({"grid": [_cell("balsa_rib")]}, "grid entry 1 (balsa_rib, iterative, blank): "),  # a v1 class; v2 is the default
+        ({"grid": [_cell(mode="one_shot"), _cell()], "budget": 0}, "grid entry 2 (open, iterative, blank): "),
+        ({"grid": [_cell(), _cell("chuck")], "name": "two"}, "'name'"),
+    ],
+)
+def test_grid_validation_400(env, patch, says):
+    env.start()
+    st, resp = env.post("/api/runs", {"endpoint": "local", **patch})
+    assert st == 400 and says in resp["error"]
+    assert not env.runs.exists() or not any(env.runs.iterdir())
+
+
+def test_grid_of_one_can_be_named(env):
+    env.start()
+    st, body = env.post("/api/runs", {"endpoint": "local", "name": "mine", "grid": [_cell("chuck")]})
+    assert st == 201 and body == {"run_ids": ["mine"]}
+    rj = json.loads((env.runs / "mine" / "run.json").read_text())
+    assert rj["batch_id"] is None and rj["params"]["construction_class"] == "chuck"
+
+
 @pytest.mark.parametrize(
     "patch",
     [
@@ -515,6 +617,16 @@ def test_queue_runs_one_at_a_time_in_order(env):
     assert env.order.read_text().split("\n")[:-1] == [
         "start a_iter_01", "end a_iter_01", "start b_iter_01", "end b_iter_01", "start c_iter_01", "end c_iter_01",
     ]
+
+
+def test_grid_runs_in_the_order_it_was_queued(env):
+    env.work = 0.1
+    env.start(scheduler=True)
+    grid = [_cell("open", start="starter"), _cell("chuck")]
+    ids = env.post("/api/runs", {"endpoint": "local", "models": ["a"], "repeats": 2, "grid": grid})[1]["run_ids"]
+    assert ids == ["a_iter_01", "a_chuck_iter_blank_01", "a_iter_02", "a_chuck_iter_blank_02"]
+    wait_for(lambda: all(env.status_of(i) == "completed" for i in ids), timeout=40, what="all runs complete")
+    assert [line for line in env.order.read_text().split("\n") if line.startswith("start")] == [f"start {i}" for i in ids]
 
 
 def test_cli_run_blocks_queue(env):
@@ -1226,18 +1338,18 @@ def test_run_again_records_source_and_inherited_settings(env):
         "track": "thermal", "split": "val", "noisy_sensors": True, "construction_class": "balsa_rib", "python_sandbox": "jail",
         "design_version": 1,  # a legacy class name pairs with a v1 design; v2 runs use the new class ids
     })
-    assert st == 201 and body == {"run_ids": ["auto_sampleeff_01"]}
-    rj = json.loads((env.runs / "auto_sampleeff_01" / "run.json").read_text())
+    assert st == 201 and body == {"run_ids": ["auto_balsa_rib_sampleeff_01"]}
+    rj = json.loads((env.runs / "auto_balsa_rib_sampleeff_01" / "run.json").read_text())
     assert rj["copied_from"] == "cli_run"
     p = rj["params"]
     assert p["mode"] == "sample_efficient" and p["track"] == "thermal" and p["split"] == "val"
     assert p["noisy_sensors"] is True and p["construction_class"] == "balsa_rib" and p["python_sandbox"] == "jail"
 
-    meta = env.get("/api/run/auto_sampleeff_01/state")[1]["meta"]
+    meta = env.get("/api/run/auto_balsa_rib_sampleeff_01/state")[1]["meta"]
     assert meta["copied_from"] == "cli_run" and meta["copied_from_exists"] is True and meta["can_delete"] is False
     env.post("/api/runs/delete", {"run_ids": ["cli_run"]})
     assert src.exists() is False
-    assert env.get("/api/run/auto_sampleeff_01/state")[1]["meta"]["copied_from_exists"] is False
+    assert env.get("/api/run/auto_balsa_rib_sampleeff_01/state")[1]["meta"]["copied_from_exists"] is False
 
     # a plain New run records none of it
     assert "copied_from" not in json.loads((env.runs / env.post("/api/runs", {"endpoint": "local"})[1]["run_ids"][0] / "run.json").read_text())

@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  budgetPlaceholder,
   CONFIG_KEY,
   DEFAULTS,
   STORE_KEY,
@@ -23,12 +24,8 @@ import {
   withConfig,
   type NewRunValues,
 } from "./newRunLogic";
-import {
-  classAfterVersionChange,
-  classesForVersion,
-  type ClassInfo,
-  type ClassesResponse,
-} from "../lib/classes";
+import type { GridRow } from "./runGrid";
+import { classesForVersion, type ClassInfo, type ClassesResponse } from "../lib/classes";
 
 const info = (id: string): ClassInfo => ({
   id,
@@ -51,14 +48,22 @@ function memory(initial: Record<string, string> = {}) {
   };
 }
 
+const row = (
+  construction_class = "open",
+  modes = ["iterative"],
+  starts = ["starter"],
+): GridRow => ({
+  construction_class,
+  modes,
+  starts,
+});
+
 const values = (over: Partial<NewRunValues> = {}): NewRunValues => ({
   endpoint: "local",
   picked: ["a/b"],
   repeats: "1",
-  mode: "iterative",
-  startingDesign: "starter",
+  grid: [row()],
   designVersion: "2",
-  constructionClass: "open",
   budget: "",
   maxTurns: "100",
   temperature: "0.6",
@@ -79,11 +84,50 @@ describe("run names", () => {
     expect(slugOf("--")).toBe("model");
     expect(slugOf("x".repeat(60))).toHaveLength(40);
   });
-  it("numbers past the names that exist", () => {
-    expect(nextName("a/m", "iterative", new Set())).toBe("m_iter_01");
-    expect(nextName("a/m", "one_shot", new Set(["m_oneshot_01"]))).toBe("m_oneshot_02");
-    expect(nextName("a/m", "sample_efficient", new Set())).toBe("m_sampleeff_01");
-    expect(nextName(null, "weird", new Set(["auto_iter_01", "auto_iter_02"]))).toBe("auto_iter_03");
+  // the same cases are in tests/test_mission_control.py: the suggested name is the one the server would give
+  it.each([
+    ["a/m", "open", "iterative", "starter", [], "m_iter_01"],
+    ["a/m", "open", "iterative", "blank", ["m_iter_01"], "m_iter_blank_01"],
+    ["a/m", "foamie", "iterative", "blank", ["m_foamie_iter_blank_01"], "m_foamie_iter_blank_02"],
+    ["a/m", "built_up", "one_shot", "starter", [], "m_built_up_oneshot_01"],
+    ["a/m", "printed_pla", "sample_efficient", "blank", [], "m_printed_pla_sampleeff_blank_01"],
+    [null, "chuck", "iterative", "blank", [], "auto_chuck_iter_blank_01"],
+    ["x/" + "A".repeat(80), "open", "iterative", "starter", [], "a".repeat(40) + "_iter_01"],
+    [
+      "x/" + "A".repeat(80),
+      "printed_pla",
+      "sample_efficient",
+      "blank",
+      [],
+      "a".repeat(33) + "_printed_pla_sampleeff_blank_01",
+    ],
+    [
+      "x/" + "a".repeat(32) + "-" + "b".repeat(40),
+      "printed_pla",
+      "sample_efficient",
+      "blank",
+      [],
+      "a".repeat(32) + "_printed_pla_sampleeff_blank_01",
+    ],
+  ])(
+    "names %s, %s, %s, %s with %j there",
+    (model, construction_class, mode, starting_design, existing, name) => {
+      const entry = { construction_class, mode, starting_design };
+      expect(nextName(model, entry, new Set(existing))).toBe(name);
+      expect(name.length).toBeLessThanOrEqual(64);
+    },
+  );
+  it("still fits with a three-digit number", () => {
+    const entry = {
+      construction_class: "printed_pla",
+      mode: "sample_efficient",
+      starting_design: "blank",
+    };
+    const name = (n: number, len: number) =>
+      "a".repeat(len) + "_printed_pla_sampleeff_blank_" + String(n).padStart(2, "0");
+    const taken = new Set(Array.from({ length: 99 }, (_, i) => name(i + 1, 33)));
+    expect(nextName("A".repeat(80), entry, taken)).toBe(name(100, 32));
+    expect(name(100, 32)).toHaveLength(64);
   });
 });
 
@@ -100,7 +144,7 @@ describe("the remembered form", () => {
       endpoint: "local",
       models: ["a", 3, "b"],
       repeats: "x",
-      mode: "one_shot",
+      grid: [row("chuck", ["one_shot"]), 7],
       budget: "",
       max_turns: 50,
       temperature: { no: 1 },
@@ -110,16 +154,19 @@ describe("the remembered form", () => {
     expect(s.endpoint).toBe("local");
     expect(s.models).toEqual(["a", "b"]);
     expect(s.repeats).toBe(DEFAULTS.repeats);
-    expect(s.mode).toBe("one_shot");
+    expect(s.grid).toEqual([row("chuck", ["one_shot"])]);
     expect(s.budget).toBe("");
     expect(s.max_turns).toBe(50);
     expect(s.temperature).toBe(DEFAULTS.temperature);
     expect(s.allow_python).toBe(true);
     expect(s.stream).toBe(false);
   });
-  it("round-trips through the store with the legacy keys and shape", () => {
+  it("round-trips through the store", () => {
     const store = memory();
-    const saved = savedAfterQueue(values({ mode: "one_shot", budget: " 7 ", picked: ["a", "b"] }), {
+    const grid = ["open", "chuck", "built_up", "foamie", "printed"].map((c) =>
+      row(c, ["iterative", "one_shot"], ["starter", "blank"]),
+    );
+    const saved = savedAfterQueue(values({ grid, budget: " 7 ", picked: ["a", "b"] }), {
       ok: true,
       ...nums,
     });
@@ -128,10 +175,8 @@ describe("the remembered form", () => {
       endpoint: "local",
       models: ["a", "b"],
       repeats: 1,
-      mode: "one_shot",
-      starting_design: "starter",
-      construction_class: "open",
-      budget: "",
+      grid,
+      budget: "7",
       max_turns: 100,
       temperature: 0.6,
       max_tokens: 4096,
@@ -139,7 +184,8 @@ describe("the remembered form", () => {
       stream: true,
     });
     expect(loadSaved(store)).toEqual(saved);
-    expect(savedAfterQueue(values({ budget: " 7 " }), { ok: true, ...nums }).budget).toBe("7");
+    const oneShot = values({ grid: [row("open", ["one_shot"])], budget: "7" });
+    expect(savedAfterQueue(oneShot, { ok: true, ...nums }).budget).toBe("");
   });
   it("keeps per-model settings per endpoint and drops an emptied one", () => {
     const store = memory();
@@ -181,8 +227,7 @@ describe("Run again", () => {
       base_url: "http://localhost:8888/v1",
       models: ["unsloth/Q"],
       repeats: 1,
-      mode: "iterative",
-      starting_design: "starter",
+      grid: [row()],
       design_version: 1,
       budget: 12,
       max_turns: 80,
@@ -191,24 +236,31 @@ describe("Run again", () => {
       allow_python: true,
       stream: true,
       model_config: { context_length: 4096 },
-      construction_class: "open",
       inherited: { track: "A", noisy_sensors: false },
     });
   });
   it("takes the class from the params, then the run page, then Open, and does not inherit it", () => {
     const p = { ...meta.params, construction_class: "chuck" };
-    expect(sourceSettings({ ...meta, params: p }).construction_class).toBe("chuck");
+    const classOf = (m: Parameters<typeof sourceSettings>[0]) =>
+      sourceSettings(m).grid.map((r) => r.construction_class);
+    expect(classOf({ ...meta, params: p })).toEqual(["chuck"]);
     expect(sourceSettings({ ...meta, params: p }).inherited).not.toHaveProperty(
       "construction_class",
     );
+    expect(classOf({ ...meta, params: {}, construction_class: "foamie" })).toEqual(["foamie"]);
     expect(
-      sourceSettings({ ...meta, params: {}, construction_class: "foamie" }).construction_class,
-    ).toBe("foamie");
+      classOf({ ...meta, params: { construction_class: null }, construction_class: null }),
+    ).toEqual(["open"]);
+    expect(classOf({ run_id: "x" })).toEqual(["open"]);
+  });
+  it("starts from the source's one combination, sample-efficient included", () => {
     expect(
-      sourceSettings({ ...meta, params: { construction_class: null }, construction_class: null })
-        .construction_class,
-    ).toBe("open");
-    expect(sourceSettings({ run_id: "x" }).construction_class).toBe("open");
+      sourceSettings({
+        ...meta,
+        params: { mode: "sample_efficient", starting_design: "blank", construction_class: "chuck" },
+      }).grid,
+    ).toEqual([row("chuck", ["sample_efficient"], ["blank"])]);
+    expect(sourceSettings({ run_id: "x", mode: "odd" }).grid).toEqual([row()]);
   });
   it("has no budget for one-shot, no model for an unknown one and no empty config", () => {
     const s = sourceSettings({
@@ -219,9 +271,11 @@ describe("Run again", () => {
     expect(s.budget).toBe("");
     expect(s.models).toEqual([]);
     expect(s.model_config).toBeNull();
-    expect(s.mode).toBe("one_shot");
+    expect(s.grid[0]!.modes).toEqual(["one_shot"]);
     expect(sourceSettings({ run_id: "x" }).design_version).toBe(1);
-    expect(sourceSettings({ run_id: "x", starting_design: "blank" }).starting_design).toBe("blank");
+    expect(sourceSettings({ run_id: "x", starting_design: "blank" }).grid[0]!.starts).toEqual([
+      "blank",
+    ]);
   });
   const profiles = [
     { name: "local", base_url: "http://127.0.0.1:8795/v1" },
@@ -258,7 +312,7 @@ describe("Run again", () => {
   });
 });
 
-describe("the class picker", () => {
+describe("the classes on offer", () => {
   const data: ClassesResponse = {
     default_design_version: 2,
     versions: {
@@ -272,29 +326,12 @@ describe("the class picker", () => {
     expect(classesForVersion(undefined, "2").map((c) => c.id)).toEqual(["open"]);
     expect(classesForVersion({ default_design_version: 2, versions: {} }, "2")).toHaveLength(1);
   });
-  it("keeps the class on a format change when the new format offers it, else goes to Open", () => {
-    expect(classAfterVersionChange("open", data, "1")).toBe("open");
-    expect(classAfterVersionChange("chuck", data, "1")).toBe("open");
-    expect(classAfterVersionChange("balsa_rib", data, "2")).toBe("open");
-    expect(classAfterVersionChange("chuck", data, "2")).toBe("chuck");
-    expect(classAfterVersionChange("chuck", undefined, "2")).toBe("open");
-  });
   it("words the hint from the intent and the rules", () => {
     expect(classHint({ intent: "Sheet balsa only.", rules: "span up to 0.60 m" })).toBe(
       "Sheet balsa only. span up to 0.60 m",
     );
     expect(classHint({ intent: "Anything allowed.", rules: null })).toBe("Anything allowed.");
     expect(classHint(undefined)).toBe("");
-  });
-  it("is remembered with the other fields, Open by default", () => {
-    expect(DEFAULTS.construction_class).toBe("open");
-    expect(sanitizeSaved({ construction_class: "chuck" }).construction_class).toBe("chuck");
-    expect(sanitizeSaved({ construction_class: 4 }).construction_class).toBe("open");
-    expect(sanitizeSaved({ construction_class: "" }).construction_class).toBe("open");
-    expect(
-      savedAfterQueue(values({ constructionClass: "foamie" }), { ok: true, ...nums })
-        .construction_class,
-    ).toBe("foamie");
   });
 });
 
@@ -305,6 +342,9 @@ describe("server errors", () => {
     expect(errorField("A run named 'x_iter_01' already exists")).toBe("name");
     expect(errorField("Unknown endpoint 'foo'")).toBe("endpoint");
     expect(errorField("'bogus' is not a thing")).toBeNull();
+    expect(
+      errorField("grid entry 2 (chuck, iterative, blank): mode 'iterative' needs a test flight"),
+    ).toBeNull();
     expect(errorField("Something broke")).toBeNull();
   });
 });
@@ -333,12 +373,30 @@ describe("the form's numbers and summary", () => {
   it("words the summary line", () => {
     expect(summaryLine(0, 1, 1)).toBe("Queues 1 run on the loaded model");
     expect(summaryLine(1, 1, 1)).toBe("Queues 1 run on 1 model");
-    expect(summaryLine(0, 3, 3)).toBe(
+    expect(summaryLine(0, 3, 1)).toBe(
       "Queues 3 runs: 3 repeats of the loaded model, one at a time",
     );
-    expect(summaryLine(1, 2, 2)).toBe("Queues 2 runs: 2 repeats of 1 model, one at a time");
-    expect(summaryLine(2, 1, 2)).toBe("Queues 2 runs: 2 models, one at a time");
-    expect(summaryLine(2, 3, 6)).toBe("Queues 6 runs: 2 models × 3 repeats, one at a time");
+    expect(summaryLine(1, 2, 1)).toBe("Queues 2 runs: 2 repeats of 1 model, one at a time");
+    expect(summaryLine(2, 1, 1)).toBe("Queues 2 runs: 2 models, one at a time");
+    expect(summaryLine(2, 3, 1)).toBe("Queues 6 runs: 2 models × 3 repeats, one at a time");
+  });
+  it("counts the combinations of a grid", () => {
+    expect(summaryLine(1, 2, 10)).toBe(
+      "Queues 20 runs: 10 combinations × 2 repeats of 1 model, one at a time",
+    );
+    expect(summaryLine(1, 1, 10)).toBe("Queues 10 runs: 10 combinations on 1 model, one at a time");
+    expect(summaryLine(0, 1, 2)).toBe(
+      "Queues 2 runs: 2 combinations on the loaded model, one at a time",
+    );
+    expect(summaryLine(2, 2, 10)).toBe(
+      "Queues 40 runs: 2 models × 10 combinations × 2 repeats, one at a time",
+    );
+  });
+  it("names the default budget of the modes that are on", () => {
+    expect(budgetPlaceholder([row()])).toBe("20");
+    expect(budgetPlaceholder([row("open", ["one_shot"])])).toBe("0");
+    expect(budgetPlaceholder([row("open", ["sample_efficient"])])).toBe("5");
+    expect(budgetPlaceholder([row("open", ["sample_efficient"]), row("chuck")])).toBe("20 or 5");
   });
   it("words the models hint", () => {
     expect(hintLine(0, 0, "")).toBe("Auto-detect the loaded model");
@@ -356,10 +414,8 @@ describe("the request body", () => {
       endpoint: "local",
       models: ["a/b"],
       repeats: 1,
-      mode: "iterative",
-      starting_design: "starter",
+      grid: [{ construction_class: "open", mode: "iterative", starting_design: "starter" }],
       design_version: 2,
-      construction_class: "open",
       budget: null,
       max_turns: 100,
       temperature: 0.6,
@@ -370,9 +426,27 @@ describe("the request body", () => {
       model_configs: { "a/b": { context_length: 4096 } },
     });
   });
-  it("leaves the name out for several runs, and the budget is 0 for one-shot", () => {
+  it("sends every combination, and a budget only when one of them has test flights", () => {
+    const send = (grid: GridRow[]) =>
+      buildBody({
+        values: values({ grid, budget: "9" }),
+        numbers: nums,
+        cfgOf,
+        total: 2,
+        src: null,
+      });
+    const mixed = send([row("foamie", ["one_shot", "iterative"], ["blank"]), row("open")]);
+    expect(mixed.grid).toEqual([
+      { construction_class: "open", mode: "iterative", starting_design: "starter" },
+      { construction_class: "foamie", mode: "iterative", starting_design: "blank" },
+      { construction_class: "foamie", mode: "one_shot", starting_design: "blank" },
+    ]);
+    expect(mixed.budget).toBe(9);
+    expect(send([row("open", ["one_shot"]), row("chuck", ["one_shot"])]).budget).toBeNull();
+  });
+  it("leaves the name out for several runs", () => {
     const body = buildBody({
-      values: values({ mode: "one_shot", budget: "9", repeats: "2" }),
+      values: values({ repeats: "2" }),
       numbers: { ...nums, repeats: 2 },
       cfgOf: () => null,
       total: 2,
@@ -380,7 +454,6 @@ describe("the request body", () => {
     });
     expect(body).not.toHaveProperty("name");
     expect(body).not.toHaveProperty("model_configs");
-    expect(body.budget).toBe(0);
     expect(body.repeats).toBe(2);
     expect(
       buildBody({ values: values({ budget: " 15 " }), numbers: nums, cfgOf, total: 2, src: null })
@@ -400,22 +473,23 @@ describe("the request body", () => {
     expect(body.track).toBe("A");
     expect(body.copied_from).toBe("r1");
   });
-  it("always sends the class, and a class changed in the form beats the source run's", () => {
-    expect(
-      buildBody({ values: values(), numbers: nums, cfgOf, total: 1, src: null }).construction_class,
-    ).toBe("open");
+  it("never sends the fields the grid replaces, whatever the source run had", () => {
     const src = sourceSettings({
       run_id: "r1",
-      params: { construction_class: "chuck", track: "A" },
+      params: { construction_class: "chuck", mode: "one_shot", track: "A" },
     });
     const body = buildBody({
-      values: values({ constructionClass: "printed" }),
+      values: values({ grid: [row("printed")] }),
       numbers: nums,
       cfgOf,
       total: 1,
       src,
     });
-    expect(body.construction_class).toBe("printed");
+    for (const k of ["construction_class", "mode", "starting_design"])
+      expect(body).not.toHaveProperty(k);
+    expect(body.grid).toEqual([
+      { construction_class: "printed", mode: "iterative", starting_design: "starter" },
+    ]);
     expect(body.track).toBe("A");
   });
 });

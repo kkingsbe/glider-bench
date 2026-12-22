@@ -82,15 +82,6 @@ export function classesForVersion(
   return list && list.length ? list : FALLBACK_CLASSES;
 }
 
-/** The class to use after the design version changes: kept if the new version offers it, else Open. */
-export function classAfterVersionChange(
-  current: string,
-  data: ClassesResponse | null | undefined,
-  version: number | string,
-): string {
-  return classesForVersion(data, version).some((c) => c.id === current) ? current : DEFAULT_CLASS;
-}
-
 export const CLASSES_KEY = ["classes"] as const;
 
 export async function fetchClasses(signal?: AbortSignal): Promise<ClassesResponse> {

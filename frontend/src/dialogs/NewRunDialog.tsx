@@ -1,4 +1,4 @@
-// New run (and Run again): endpoint, models, repeats, mode, budget, advanced options.
+// New run (and Run again): endpoint, models, repeats, budget, the grid of classes, modes and starting designs, advanced options.
 import {
   useCallback,
   useEffect,
@@ -9,8 +9,9 @@ import {
   type FormEvent,
 } from "react";
 import api from "../lib/api";
-import { classAfterVersionChange, classesForVersion, useClasses } from "../lib/classes";
+import { classesForVersion, useClasses } from "../lib/classes";
 import { modelConfigLines, modelConfigSummary } from "../lib/format";
+import { ClassRows } from "./ClassRows";
 import { EndpointsDialog } from "./EndpointsDialog";
 import { ModelSettingsDialog } from "./ModelSettingsDialog";
 import {
@@ -36,6 +37,7 @@ import {
   type FieldKey,
   type NewRunValues,
 } from "./newRunLogic";
+import { gridEntries, hasFlights, rowsForClasses, type GridRow } from "./runGrid";
 import { CloseButton, Sheet } from "./Sheet";
 import sheet from "./Sheet.module.css";
 import type { EndpointModel, EndpointProfile, ModelConfig, SourceMeta } from "./types";
@@ -91,27 +93,15 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
   );
 
   const [repeats, setRepeats] = useState(String(saved.repeats));
-  const [mode, setMode] = useState(() =>
-    saved.mode === "one_shot"
-      ? "one_shot"
-      : src && saved.mode === "sample_efficient"
-        ? "sample_efficient"
-        : "iterative",
-  );
-  const [startingDesign, setStartingDesign] = useState(
-    saved.starting_design === "blank" ? "blank" : "starter",
-  );
   const [designVersion, setDesignVersion] = useState(String(src?.design_version ?? 2));
-  const [chosenClass, setChosenClass] = useState(saved.construction_class);
   const classes = useClasses();
-  const offered = classesForVersion(classes.data, designVersion);
-  // Until the server has answered, the remembered class stands; once it has, a class this format does not offer is Open.
-  const constructionClass = classes.isPending
-    ? chosenClass
-    : classAfterVersionChange(chosenClass, classes.data, designVersion);
-  const [budget, setBudget] = useState(() =>
-    saved.mode === "one_shot" ? "" : String(saved.budget ?? ""),
-  );
+  // Until the server has answered, the remembered rows stand; once it has, only the classes this format offers.
+  const offered = classes.isPending ? null : classesForVersion(classes.data, designVersion);
+  const [rows, setRows] = useState<readonly GridRow[]>(saved.grid);
+  const grid = rowsForClasses(rows, offered);
+  /** The class last ticked or changed: the hint under the rows is about it. */
+  const [hintClass, setHintClass] = useState<string | null>(null);
+  const [budget, setBudget] = useState(() => String(saved.budget ?? ""));
   const [maxTurns, setMaxTurns] = useState(String(saved.max_turns));
   const [temperature, setTemperature] = useState(String(saved.temperature));
   const [maxTokens, setMaxTokens] = useState(String(saved.max_tokens));
@@ -163,20 +153,19 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
   }
 
   /* --- derived: budget field, run name, summary --- */
-  const one = mode === "one_shot";
+  const flights = hasFlights(grid);
+  const entries = gridEntries(grid);
   const repeatCount = parseInt(repeats, 10) || 1;
-  const total = Math.max(1, picked.length) * repeatCount;
+  const total = Math.max(1, picked.length) * entries.length * repeatCount;
   const shownName =
-    nameTouched || total !== 1 ? typedName : nextName(picked[0] ?? null, mode, existing);
+    nameTouched || total !== 1 ? typedName : nextName(picked[0] ?? null, entries[0]!, existing);
   const values: NewRunValues = {
     endpoint,
     picked,
     repeats,
-    mode,
-    startingDesign,
+    grid,
     designVersion,
-    constructionClass,
-    budget: one ? "" : budget,
+    budget: flights ? budget : "",
     maxTurns,
     temperature,
     maxTokens,
@@ -314,12 +303,12 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
 
   function onDesignVersion(version: string) {
     setDesignVersion(version);
-    setChosenClass(classAfterVersionChange(constructionClass, classes.data, version));
+    if (offered) setRows(rowsForClasses(grid, classesForVersion(classes.data, version)));
   }
 
-  function onMode(value: string) {
-    setMode(value);
-    if (value === "one_shot") setBudget("");
+  function onRows(next: GridRow[], id: string) {
+    setRows(next);
+    setHintClass(id);
   }
 
   async function submit(ev: FormEvent) {
@@ -337,7 +326,7 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
     setBusy(true);
     try {
       const { run_ids } = await api.createRuns(body);
-      saveSettings(savedAfterQueue(values, numbers));
+      if (!src) saveSettings(savedAfterQueue(values, numbers)); // repeating one run must not replace the remembered grid
       dlg.current?.close();
       onCreated(run_ids);
     } catch (err) {
@@ -354,7 +343,11 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
   );
   const customCount = picked.filter((id) => cfgOf(id)).length;
   const autoCfg = cfgOf(null);
-  const sampleEff = !!src && src.mode === "sample_efficient";
+  const sampleEff = !!src && src.grid.some((r) => r.modes.includes("sample_efficient"));
+  const hintId = grid.some((r) => r.construction_class === hintClass)
+    ? hintClass
+    : entries[0]!.construction_class;
+  const hint = classHint(offered?.find((c) => c.id === hintId));
   const err = (k: FieldKey) => (
     <span className={sheet.fieldErr} data-err={k}>
       {errors[k] ?? ""}
@@ -364,7 +357,7 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
 
   return (
     <>
-      <Sheet ref={dlg} onClosed={onClosed}>
+      <Sheet ref={dlg} className={n.dialog} onClosed={onClosed}>
         <form id="nr" noValidate onSubmit={(ev) => void submit(ev)}>
           <div className={sheet.head}>
             <h2>
@@ -378,7 +371,7 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
             </h2>
             <CloseButton dialog={dlg} />
           </div>
-          <div className={sheet.body}>
+          <div className={`${sheet.body} ${n.dialogBody}`}>
             <div className={sheet.bannerErr} id="nr-top" role="alert" ref={topRef}>
               {top}
             </div>
@@ -518,7 +511,7 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
               </span>
               {err("models")}
             </div>
-            <div className={sheet.grid3}>
+            <div className={sheet.grid2}>
               <label className={sheet.field}>
                 <span className={sheet.lbl}>Repeats</span>
                 <input
@@ -534,48 +527,6 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
                 />
                 {err("repeats")}
               </label>
-              <fieldset className={sheet.field}>
-                <legend>Mode</legend>
-                <div
-                  className={`${sheet.seg} ${sampleEff ? sheet.segTight : ""}`}
-                  role="radiogroup"
-                  aria-label="Mode"
-                >
-                  <label>
-                    <input
-                      type="radio"
-                      name="mode"
-                      value="iterative"
-                      checked={mode === "iterative"}
-                      onChange={() => onMode("iterative")}
-                    />
-                    Iterative
-                  </label>
-                  {sampleEff ? (
-                    <label title="Sample-efficient">
-                      <input
-                        type="radio"
-                        name="mode"
-                        value="sample_efficient"
-                        checked={mode === "sample_efficient"}
-                        onChange={() => onMode("sample_efficient")}
-                      />
-                      Sample-eff.
-                    </label>
-                  ) : null}
-                  <label>
-                    <input
-                      type="radio"
-                      name="mode"
-                      value="one_shot"
-                      checked={mode === "one_shot"}
-                      onChange={() => onMode("one_shot")}
-                    />
-                    One-shot
-                  </label>
-                </div>
-                <span className={sheet.fieldErr} data-err="mode"></span>
-              </fieldset>
               <label className={sheet.field}>
                 <span className={sheet.lbl}>Flight budget</span>
                 <input
@@ -585,10 +536,10 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
                   min={0}
                   max={200}
                   step={1}
-                  disabled={one}
-                  placeholder={budgetPlaceholder(mode)}
+                  disabled={!flights}
+                  placeholder={budgetPlaceholder(grid)}
                   aria-invalid={bad("budget")}
-                  value={one ? "" : budget}
+                  value={flights ? budget : ""}
                   onChange={(ev) => setBudget(ev.target.value)}
                 />
                 {err("budget")}
@@ -620,59 +571,14 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
               </div>
               <span className={sheet.fieldErr} data-err="design_version"></span>
             </fieldset>
-            <fieldset className={sheet.field}>
-              <legend>Class</legend>
-              <div className={`${sheet.seg} ${sheet.segFit}`} role="radiogroup" aria-label="Class">
-                {offered.map((c) => (
-                  <label key={c.id} title={c.label}>
-                    <input
-                      type="radio"
-                      name="construction_class"
-                      value={c.id}
-                      checked={constructionClass === c.id}
-                      onChange={() => setChosenClass(c.id)}
-                    />
-                    {c.label}
-                  </label>
-                ))}
-              </div>
-              {classHint(offered.find((c) => c.id === constructionClass)) ? (
-                <span className={sheet.hint}>
-                  {classHint(offered.find((c) => c.id === constructionClass))}
-                </span>
-              ) : null}
-              <span className={sheet.fieldErr} data-err="construction_class"></span>
-            </fieldset>
-            <fieldset className={sheet.field}>
-              <legend>Starting design</legend>
-              <div className={sheet.seg} role="radiogroup" aria-label="Starting design">
-                <label>
-                  <input
-                    type="radio"
-                    name="starting_design"
-                    value="starter"
-                    checked={startingDesign === "starter"}
-                    onChange={() => setStartingDesign("starter")}
-                  />
-                  Starter
-                </label>
-                <label>
-                  <input
-                    type="radio"
-                    name="starting_design"
-                    value="blank"
-                    checked={startingDesign === "blank"}
-                    onChange={() => setStartingDesign("blank")}
-                  />
-                  Blank
-                </label>
-              </div>
+            <div className={sheet.field}>
+              <ClassRows offered={offered} rows={grid} sampleEff={sampleEff} onChange={onRows} />
+              {hint ? <span className={sheet.hint}>{hint}</span> : null}
               <span className={sheet.hint}>
                 Both starts include the full schema. Blank leaves design.yaml for the agent to
                 create.
               </span>
-              <span className={sheet.fieldErr} data-err="starting_design"></span>
-            </fieldset>
+            </div>
             <details className={n.adv} id="nr-adv">
               <summary>Advanced</summary>
               <div className={n.advBody}>
@@ -758,7 +664,8 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
                 </span>
               </div>
             ) : null}
-            <label className={sheet.field} id="nr-name-wrap" hidden={total !== 1}>
+            {/* Switched off rather than removed for several runs: the rows above must not move while they are ticked. */}
+            <label className={sheet.field} id="nr-name-wrap">
               <span className={sheet.lbl}>Run name</span>
               <input
                 className="input mono"
@@ -766,7 +673,9 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
                 autoComplete="off"
                 spellCheck={false}
                 aria-invalid={bad("name")}
-                value={shownName}
+                disabled={total !== 1}
+                placeholder="Each run gets its own name"
+                value={total === 1 ? shownName : ""}
                 onChange={(ev) => {
                   setNameTouched(true);
                   setTypedName(ev.target.value);
@@ -777,7 +686,7 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
           </div>
           <div className={sheet.foot}>
             <span className={sheet.summary} id="nr-summary" aria-live="polite">
-              {summaryLine(picked.length, repeatCount, total)}
+              {summaryLine(picked.length, repeatCount, entries.length)}
             </span>
             <button type="button" className="btn" onClick={() => dlg.current?.close()}>
               Cancel

@@ -176,7 +176,13 @@ Use `--design-version 1` on `provision` or `run-agent`, `design_version: 1` in a
 - `starter` (default) — the workspace contains the working `starter_glider` design to inspect and improve.
 - `blank` — the workspace has no `design.yaml`; the agent creates the design from `DESIGN_SCHEMA.md`.
 
-The starting condition is part of `conditions` and of the run and prompt fingerprints, so blank and starter-conditioned runs get separate leaderboards and a sweep will not resume across them. Set it with `--starting-design` on `run-agent` or `provision`, `starting_design: blank` in a sweep roster, or the Starting design control in Mission Control. A blank run that ends without creating a design is scored as invalid (zero) with submission kind `none`; it is never silently treated as a recovered design.
+The starting condition is part of `conditions` and of the run and prompt fingerprints, so blank and starter-conditioned runs get separate leaderboards and a sweep will not resume across them. Set it with `--starting-design` on `run-agent` or `provision`, `starting_design: blank` in a sweep roster, or a class row's Starting design toggles in Mission Control's New run dialog. A blank run that ends without creating a design is scored as invalid (zero) with submission kind `none`; it is never silently treated as a recovered design.
+
+### Queueing a grid
+
+Mission Control's New run dialog has a row per class. Tick a class and switch on its modes and starting designs: one submission queues every combination, for every model picked. Repeats and the flight budget apply to the whole grid, and one-shot runs always get a budget of 0. Each repeat goes through the whole grid before the next begins, so stopping early leaves complete passes.
+
+Runs without a name of their own are named `<model>[_<class>]_<mode>[_blank]_<nn>`, for example `qwen4_foamie_iter_blank_01`. The class is left out for Open, and `blank` for the starter design. Names are at most 64 characters, so a long model name is shortened.
 
 ### Model settings
 

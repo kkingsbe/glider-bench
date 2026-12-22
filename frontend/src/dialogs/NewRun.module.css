@@ -84,3 +84,95 @@ details.adv[open] > summary {
   display: flex;
   gap: var(--s5);
 }
+/* The top edge stays where it is, about centred, so a hint or an error that comes and goes never moves the class rows under the pointer. */
+dialog.dialog {
+  --top: max(24px, calc(50vh - 342px));
+  margin-top: var(--top);
+}
+.dialog .dialogBody {
+  max-height: calc(100vh - var(--top) - 124px);
+}
+
+/* One row per class. The columns line up across rows; in a narrow sheet each row wraps instead: the class and its count, then its toggles. */
+.classRows {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto auto auto;
+  gap: var(--s1) var(--s4);
+}
+.cHead,
+.cRow {
+  display: grid;
+  grid-column: 1 / -1;
+  grid-template-columns: subgrid;
+  align-items: center;
+}
+.cHead {
+  font-size: var(--fs-xs);
+  color: var(--ink-2);
+}
+.cHead > :last-child,
+.cRuns {
+  text-align: right;
+}
+.cRow {
+  min-height: var(--ctl-h);
+}
+.cName {
+  justify-self: start;
+  min-height: var(--ctl-h);
+}
+.cRuns {
+  color: var(--ink);
+  min-width: 3ch;
+}
+.cOff .cName,
+.cOff .cRuns {
+  color: var(--ink-3);
+}
+.toggles {
+  justify-self: start;
+  font-size: var(--fs-s);
+}
+.toggles label {
+  white-space: nowrap;
+}
+/* The focus ring is the colour of a switched-on toggle, so there it sits inside a gap. */
+.toggles label:has(input:checked:focus-visible) {
+  outline-color: var(--ground);
+  outline-offset: -4px;
+}
+.cOff .toggles {
+  border-color: var(--line);
+}
+.cOff .toggles label {
+  color: var(--ink-3);
+  cursor: default;
+  border-color: var(--line);
+}
+.cOff .toggles label:has(input:checked) {
+  background: var(--raised);
+  color: var(--ink-3);
+}
+@media (max-width: 660px) {
+  .classRows {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--s3);
+  }
+  .cHead {
+    display: none;
+  }
+  .cRow {
+    display: flex;
+    flex-wrap: wrap;
+    gap: var(--s1) var(--s2);
+  }
+  .cName {
+    flex: 1 1 calc(100% - 5ch - var(--s2));
+  }
+  .cRuns {
+    order: 1;
+  }
+  .toggles {
+    order: 2;
+  }
+}

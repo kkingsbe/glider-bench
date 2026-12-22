@@ -167,7 +167,7 @@ def default_command(run_dir: Path, run_json: dict[str, Any]) -> list[str]:
     return cmd
 
 
-# The run-id tag for each mode: <model slug>_<tag>_<nn>
+# The part of a run id that names its mode (see _auto_name)
 MODE_TAGS = {"iterative": "iter", "sample_efficient": "sampleeff", "one_shot": "oneshot"}
 
 # A run folder in the trash: <run id>__<UTC yyyymmdd-hhmmss>[-n]
@@ -197,6 +197,60 @@ def _slug(model: str | None) -> str:
     last = model.replace("\\", "/").rstrip("/").split("/")[-1].lower()
     slug = re.sub(r"[^a-z0-9]+", "_", last).strip("_")[:40].strip("_")
     return slug or "model"
+
+
+MAX_NAME_LEN = 64  # what NAME_RE allows
+
+
+def _auto_name(model: str | None, entry: dict[str, Any], n: int) -> str:
+    """``<model>[_<class>]_<mode>[_blank]_<nn>``: Open and starter go unsaid. The model part gives way
+    when the whole would be too long, because the rest is what tells the runs of a grid apart."""
+    cls = entry["construction_class"]
+    rest = (
+        (f"_{cls}" if cls not in (None, "open") else "")
+        + f"_{MODE_TAGS[entry['mode']]}"
+        + ("_blank" if entry["starting_design"] == "blank" else "")
+        + f"_{n:02d}"
+    )
+    return _slug(model)[: MAX_NAME_LEN - len(rest)].rstrip("_") + rest
+
+
+GRID_KEYS = ("construction_class", "mode", "starting_design")
+
+
+def _grid_entries(body: dict[str, Any]) -> tuple[list[dict[str, Any]], bool]:
+    """The class, mode and start combinations a request asks for, and whether it gave them as a `grid`.
+    Without one it is the single combination of its top-level fields; a class it does not name is None."""
+    grid = body.get("grid")
+    if grid is None:
+        mode = body.get("mode", "iterative")
+        if mode not in MODE_TAGS:
+            raise ApiError(400, "'mode' must be 'iterative', 'sample_efficient' or 'one_shot'")
+        starting_design = body.get("starting_design", "starter")
+        if starting_design not in ("starter", "blank"):
+            raise ApiError(400, "'starting_design' must be 'starter' or 'blank'")
+        cls = body.get("construction_class")
+        if cls is not None and (not isinstance(cls, str) or not cls):
+            raise ApiError(400, "'construction_class' must be a string")
+        return [{"construction_class": cls, "mode": mode, "starting_design": starting_design}], False
+
+    both = [k for k in GRID_KEYS if body.get(k) is not None]
+    if both:
+        raise ApiError(400, f"'grid' cannot be combined with '{both[0]}'")
+    if not isinstance(grid, list) or not grid:
+        raise ApiError(400, "'grid' must be a non-empty list")
+    entries: list[dict[str, Any]] = []
+    for i, e in enumerate(grid, 1):
+        if not isinstance(e, dict) or set(e) != set(GRID_KEYS) or not all(isinstance(v, str) and v for v in e.values()):
+            raise ApiError(400, f"grid entry {i} must have exactly the text fields {', '.join(GRID_KEYS)}")
+        if e in entries:
+            raise ApiError(400, f"{_entry_label(i, e)} is listed twice")
+        entries.append({k: e[k] for k in GRID_KEYS})
+    return entries, True
+
+
+def _entry_label(i: int, entry: dict[str, Any]) -> str:
+    return f"grid entry {i} ({', '.join(entry[k] for k in GRID_KEYS)})"
 
 
 def _num(body: dict[str, Any], key: str, default: Any, lo: float, hi: float, *, integer: bool) -> Any:
@@ -240,20 +294,15 @@ class RunLauncher:
             raise ApiError(400, "Body must be a JSON object")
         from gliderbench.config import PYTHON_SANDBOXES, ConfigError, resolve_run_config
 
-        mode = body.get("mode", "iterative")
-        if mode not in MODE_TAGS:
-            raise ApiError(400, "'mode' must be 'iterative', 'sample_efficient' or 'one_shot'")
-        starting_design = body.get("starting_design", "starter")
+        entries, from_grid = _grid_entries(body)
         design_version = body.get("design_version", 2)
-        if starting_design not in ("starter", "blank"):
-            raise ApiError(400, "'starting_design' must be 'starter' or 'blank'")
         budget = body.get("budget")
         if budget is not None:
             budget = _num(body, "budget", None, 0, 200, integer=True)
         # Settings with no field in the form, sent only by Run again from a run that had them.
         # Each is stored only when given, so other runs keep the worker's defaults.
         inherited: dict[str, Any] = {}
-        for key in ("track", "split", "construction_class", "python_sandbox"):
+        for key in ("track", "split", "python_sandbox"):
             v = body.get(key)
             if v is None:
                 continue
@@ -268,19 +317,22 @@ class RunLauncher:
             raise ApiError(400, f"'python_sandbox' must be one of {', '.join(PYTHON_SANDBOXES)}")
         # The same check every other entry point uses: a mode and a budget that contradict each
         # other (one_shot with flights, iterative with none) are refused before a run is queued.
-        try:
-            resolve_run_config(
-                mode=mode,
-                flight_budget=budget,
-                starting_design=starting_design,
-                design_version=design_version,
-                track=inherited.get("track", "standard"),
-                split=inherited.get("split", "val"),
-                noisy_sensors=inherited.get("noisy_sensors", False),
-                construction_class=inherited.get("construction_class", "open"),
-            )
-        except ConfigError as exc:
-            raise ApiError(400, str(exc)) from None
+        # A grid has one budget for all its entries, which its one-shot entries have no use for.
+        for i, entry in enumerate(entries, 1):
+            entry["budget"] = 0 if from_grid and entry["mode"] == "one_shot" else budget
+            try:
+                resolve_run_config(
+                    mode=entry["mode"],
+                    flight_budget=entry["budget"],
+                    starting_design=entry["starting_design"],
+                    design_version=design_version,
+                    track=inherited.get("track", "standard"),
+                    split=inherited.get("split", "val"),
+                    noisy_sensors=inherited.get("noisy_sensors", False),
+                    construction_class=entry["construction_class"] or "open",
+                )
+            except ConfigError as exc:
+                raise ApiError(400, f"{_entry_label(i, entry)}: {exc}" if from_grid else str(exc)) from None
         copied_from = body.get("copied_from")
         if copied_from is not None and (
             not isinstance(copied_from, str) or not NAME_RE.match(copied_from) or not is_run_dir_name(copied_from)
@@ -330,7 +382,7 @@ class RunLauncher:
             raise ApiError(400, f"'model_configs' names a model that is not in 'models': {unknown[0]}")
 
         name = body.get("name")
-        total = len(models) * repeats
+        total = len(models) * repeats * len(entries)
         if name is not None:
             if total != 1:
                 raise ApiError(400, "'name' is only allowed when exactly one run results")
@@ -340,7 +392,9 @@ class RunLauncher:
         from gliderbench.agent_runner import _normalize_base_url
 
         base_url = _normalize_base_url(profile["base_url"])
-        tag = MODE_TAGS[mode]
+        # One model finishes before the next is loaded, and each repeat goes through the whole grid, so
+        # stopping early leaves complete passes over it.
+        planned = [(model, entry) for model in models for _ in range(repeats) for entry in entries]
         batch_id = f"batch_{int(time.time())}_{uuid.uuid4().hex[:6]}" if total > 1 else None
         base_time = time.time()
 
@@ -348,51 +402,51 @@ class RunLauncher:
             self.runs_dir.mkdir(parents=True, exist_ok=True)
             created: list[str] = []
             try:
-                for model in models:
-                    for _ in range(repeats):
-                        i = len(created)
-                        if name is not None:
-                            rid = name
-                        else:
-                            n = 1
-                            while (self.runs_dir / f"{_slug(model)}_{tag}_{n:02d}").exists():
-                                n += 1
-                            rid = f"{_slug(model)}_{tag}_{n:02d}"
-                        run_dir = self.runs_dir / rid
-                        try:
-                            run_dir.mkdir()
-                        except FileExistsError:
-                            raise ApiError(409, f"Run '{rid}' already exists") from None
-                        created.append(rid)
-                        model_config = per_model.get(model, shared_config) if model is not None else shared_config
-                        run_temperature = (model_config.get("sampling") or {}).get("temperature", temperature)
-                        run_json = {
-                            "run_id": rid,
-                            "source": "ui",
-                            "batch_id": batch_id,
-                            **({"copied_from": copied_from} if copied_from else {}),
-                            "queued_at": base_time + i * 0.001,
-                            "started_at": None,
-                            "pid": None,
-                            "params": {
-                                "endpoint": endpoint_name,
-                                "base_url": base_url,
-                                "model": model,
-                                "mode": mode,
-                                "starting_design": starting_design,
-                                "design_version": design_version,
-                                "benchmark_version": BENCHMARK_VERSION,
-                                "budget": budget,
-                                "max_turns": max_turns,
-                                "temperature": run_temperature,
-                                "max_tokens": max_tokens,
-                                "allow_python": flags["allow_python"],
-                                "stream": flags["stream"],
-                                **inherited,
-                                **({"model_config": model_config} if model_config else {}),
-                            },
-                        }
-                        _atomic_write_json(run_dir / "run.json", run_json)
+                for i, (model, entry) in enumerate(planned):
+                    if name is not None:
+                        rid = name
+                    else:
+                        n = 1
+                        while (self.runs_dir / _auto_name(model, entry, n)).exists():
+                            n += 1
+                        rid = _auto_name(model, entry, n)
+                    run_dir = self.runs_dir / rid
+                    try:
+                        run_dir.mkdir()
+                    except FileExistsError:
+                        raise ApiError(409, f"Run '{rid}' already exists") from None
+                    created.append(rid)
+                    model_config = per_model.get(model, shared_config) if model is not None else shared_config
+                    run_temperature = (model_config.get("sampling") or {}).get("temperature", temperature)
+                    cls = entry["construction_class"]
+                    run_json = {
+                        "run_id": rid,
+                        "source": "ui",
+                        "batch_id": batch_id,
+                        **({"copied_from": copied_from} if copied_from else {}),
+                        "queued_at": base_time + i * 0.001,
+                        "started_at": None,
+                        "pid": None,
+                        "params": {
+                            "endpoint": endpoint_name,
+                            "base_url": base_url,
+                            "model": model,
+                            "mode": entry["mode"],
+                            "starting_design": entry["starting_design"],
+                            "design_version": design_version,
+                            "benchmark_version": BENCHMARK_VERSION,
+                            "budget": entry["budget"],
+                            "max_turns": max_turns,
+                            "temperature": run_temperature,
+                            "max_tokens": max_tokens,
+                            "allow_python": flags["allow_python"],
+                            "stream": flags["stream"],
+                            **inherited,
+                            **({"construction_class": cls} if cls is not None else {}),
+                            **({"model_config": model_config} if model_config else {}),
+                        },
+                    }
+                    _atomic_write_json(run_dir / "run.json", run_json)
             except Exception:
                 for rid in created:  # all-or-nothing
                     shutil.rmtree(self.runs_dir / rid, ignore_errors=True)
