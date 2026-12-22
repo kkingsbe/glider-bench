@@ -414,11 +414,6 @@ def generate_task_prompt(
             "a convective soaring field with light-to-moderate winds and localized thermal updrafts/downdrafts—rewarding "
             "low sink rate, gentle stability, and efficient soaring without structural failure."
         )
-    elif track == "storm":
-        env_desc = (
-            "a windy, stormy field with strong headwinds (5.5-8.5 m/s), sharp vertical wind shear, and heavy turbulence—"
-            "rewarding high wind penetration, strong spars, and low-drag stability without blowing backwards or snapping."
-        )
     else:
         env_desc = (
             "a range of realistic outdoor wind conditions—from calm air to crosswinds and gusty turbulence—without structural failure."

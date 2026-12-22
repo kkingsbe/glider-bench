@@ -367,7 +367,7 @@ def validate_cmd(
 @app.command("fly")
 def fly_cmd(
     design_path: Path = typer.Argument(..., exists=True, readable=True, help="Path to design.yaml."),
-    wind: str = typer.Option("calm", "--wind", "-w", help="Field wind profile (calm, light_breeze, crosswind, gusty, thermal, storm)."),
+    wind: str = typer.Option("calm", "--wind", "-w", help="Field wind profile (calm, light_breeze, crosswind, gusty, thermal)."),
     out: Path = typer.Option(Path("runs/run_01"), "--out", "-o", help="Output directory for design.yaml, telemetry.csv and events.json."),
     noisy_sensors: bool = typer.Option(False, "--noisy-sensors", help="Simulate noisy IMU/baro/GPS/pitot logger (no direct alpha/beta)."),
 ) -> None:

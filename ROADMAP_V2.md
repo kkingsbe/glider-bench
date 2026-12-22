@@ -580,12 +580,26 @@ file's own terms, and warns about wings drawn upside down and ignored fields. Sc
 physics and which designs are valid did not change, but the instructions did, so version 2
 runs are in the archive.
 
+`BENCHMARK_VERSION = 4` since 2026-12-22. The wind was too strong for these gliders. Once the
+throw wears off they fly at 6 to 8 m/s, and in the 6.2 m/s headwind (seed 19) 13 of the 27
+gliders tested landed behind the thrower.
+
+- No mean wind is above 3 m/s, measured at 10 m. The limit is `MAX_MEAN_WIND_MPS` in
+  `src/gliderbench/seeds.py`. Public seeds at or under it kept their speed. The 12 above it were
+  slowed: the crosswinds to 2.6 to 3.0 m/s and the gusty seeds to 1.7 to 3.0 m/s. Headings,
+  turbulence intensity and shear are unchanged.
+- The private seed generator has the same limit, and a private seed file that exceeds it is refused.
+- The practice profiles came down too: `crosswind` from 3.5 to 2.5 m/s, `gusty` from 5.5 to 2.7 m/s.
+- The storm track and its practice profile are gone.
+- The class references were measured again, so `SCORING_SINCE_VERSION` is 4: archived runs have no
+  class reference. The older tables in this file are from the stronger winds.
+
 ## Parked
 
 Revisit once the class leaderboards are live.
 
 - Composites: carbon and glass cloth skins, carbon tow spar caps, Kevlar.
-- Thermal and storm tracks.
+- The thermal track. The storm track was removed in benchmark version 4.
 - Noisy sensors and the 5-flight mode.
 - Public release paperwork: LICENSE, refreshed README results, private test seeds in
   the Docker deployment, a release tag.

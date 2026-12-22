@@ -212,7 +212,7 @@ def test_legacy_conditions_are_reconstructed() -> None:
     cond = infer_conditions({"mode": "iterative", "flight_budget": 20}, {"seed_results": [{"seed_id": 1}, {"seed_id": 20}]})
     assert cond["track"] == "standard" and cond["split"] == "val" and cond["_legacy"] is True
     assert cond["starting_design"] == "starter"
-    assert infer_conditions({"mode": "iterative"}, {"seed_results": [{"seed_id": 301}]})["track"] == "storm"
+    assert infer_conditions({"mode": "iterative"}, {"seed_results": [{"seed_id": 201}]})["track"] == "thermal"
     recorded = resolve_run_config(mode="one_shot").conditions()
     assert infer_conditions({"conditions": recorded}) == recorded
 
@@ -671,7 +671,13 @@ def test_private_test_seeds_are_not_in_the_package(tmp_path: Path, monkeypatch: 
     monkeypatch.setenv(seeds.PRIVATE_SEEDS_ENV, str(target))
     assert tuple(seeds.get_eval_seeds(track="standard", split="test")) == generated
     with pytest.raises(ValueError):
-        seeds.get_eval_seeds(track="storm", split="test")
+        seeds.get_eval_seeds(track="thermal", split="test")
+
+    # A set drawn when the winds were stronger is refused, not flown.
+    windy = (dataclasses.replace(generated[0], mean_speed_mps=6.4), *generated[1:])
+    seeds.write_private_test_seeds(target, windy)
+    with pytest.raises(seeds.PrivateSeedsUnavailable, match="6.4 m/s, over the 3 m/s limit"):
+        seeds.get_eval_seeds(track="standard", split="test")
 
 
 def test_private_seed_cli_refuses_to_overwrite(tmp_path: Path) -> None:
@@ -765,7 +771,7 @@ def test_sweep_resume_requires_matching_fingerprints() -> None:
     assert "no configuration fingerprint" in resume_mismatch({"model": "m"}, fps)
 
     for change in ({"budget": 5}, {"mode": "one_shot", "budget": None}, {"model": "other"}, {"temperature": 0.0},
-                   {"no_python": True}, {"track": "storm"}, {"max_turns": 40}, {"noisy_sensors": True},
+                   {"no_python": True}, {"track": "thermal"}, {"max_turns": 40}, {"noisy_sensors": True},
                    {"starting_design": "blank"}):
         other = {**entry, **change}
         changed = expected_fingerprints(other, _entry_config(other))
@@ -871,9 +877,9 @@ def test_benchmark_version_is_a_condition_not_a_setting() -> None:
 
     from gliderbench.config import BENCHMARK_VERSION, condition_key, run_fingerprint
 
-    assert BENCHMARK_VERSION == 3
+    assert BENCHMARK_VERSION == 4
     rc = resolve_run_config()
-    assert rc.benchmark_version == BENCHMARK_VERSION and rc.conditions()["benchmark_version"] == 3
+    assert rc.benchmark_version == BENCHMARK_VERSION and rc.conditions()["benchmark_version"] == 4
     assert "benchmark_version" not in inspect.signature(resolve_run_config).parameters
     # a saved run's own conditions are returned as they were: an old run has no version, so it reads as 1
     old = {k: v for k, v in rc.conditions().items() if k != "benchmark_version"}

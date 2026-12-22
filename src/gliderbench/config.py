@@ -44,11 +44,13 @@ HARNESS_PROTOCOL_VERSION = 3
 # are version 1. Version 2: design v2 construction classes and the corrected v2 aerodynamics.
 # Version 3: a rewritten design reference and validator messages, which change how often an agent gets
 # a valid design at all. Scoring and flight are those of version 2.
-BENCHMARK_VERSION = 3
+# Version 4: the mean wind of the held-out seeds and practice profiles is at most 3 m/s (it was up to
+# 6.4 m/s), and the storm track is gone.
+BENCHMARK_VERSION = 4
 
-# The first version scored by today's rules and aerodynamics. The class reference gliders were measured under
+# The first version scored by today's rules, aerodynamics and winds. The class reference gliders were measured under
 # them, so they stay valid beside any run from this version on, archived or not.
-SCORING_SINCE_VERSION = 2
+SCORING_SINCE_VERSION = 4
 
 
 class ConfigError(ValueError):
@@ -280,9 +282,7 @@ def infer_conditions(summary: dict[str, Any], scorecard: dict[str, Any] | None =
     track, split = "standard", "val"
     if ids:
         lo = min(ids)
-        if lo >= 301:
-            track = "storm"
-        elif lo >= 201:
+        if lo >= 201:
             track = "thermal"
         elif lo >= 101:
             split = "test"

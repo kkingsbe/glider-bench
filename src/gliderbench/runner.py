@@ -140,7 +140,7 @@ def _generate_key_replays(
 def eval_cmd(
     design_path: Path = typer.Argument(..., help="Path to design.yaml or submitted workspace."),
     out: Path = typer.Option(Path("eval_out"), "--out", "-o", help="Output directory for scorecards & replays."),
-    track: str = typer.Option("standard", "--track", help="Environmental track: standard, thermal, or storm."),
+    track: str = typer.Option("standard", "--track", help="Environmental track: standard or thermal."),
     split: str = typer.Option("val", "--split", help="Seed split for standard track: val (20) or test (30)."),
     construction_class: str = typer.Option("open", "--class", help="Construction class. Design v2: open, chuck, built_up, foamie, or printed. Design v1: open, balsa_rib, foamboard, or printed_pla."),
     no_replays: bool = typer.Option(False, "--no-replays", help="Skip 3D HTML replay generation."),
@@ -215,7 +215,7 @@ def provision_cmd(
     workspace_dir: Path = typer.Argument(..., help="Target directory for the agent workspace."),
     mode: str = typer.Option("iterative", "--mode", "-m", help="Budget track: iterative (20), sample_efficient (5), or one_shot (0)."),
     budget: Optional[int] = typer.Option(None, "--budget", "-b", help="Override test-flight budget."),
-    track: str = typer.Option("standard", "--track", help="Environmental track: standard, thermal, or storm."),
+    track: str = typer.Option("standard", "--track", help="Environmental track: standard or thermal."),
     noisy_sensors: bool = typer.Option(False, "--noisy-sensors", help="Enable noisy IMU/baro/GPS/pitot logger hard mode."),
     ledger_dir: Optional[Path] = typer.Option(None, "--ledger-dir", help="External directory for budget ledger."),
     starter: Optional[Path] = typer.Option(None, "--starter", help="Optional starter design.yaml path."),
@@ -258,7 +258,7 @@ def provision_cmd(
 def compare_cmd(
     targets: list[Path] = typer.Argument(..., help="Two or more design.yaml files or workspace directories."),
     out: Path = typer.Option(Path("compare_out"), "--out", "-o", help="Output directory for leaderboard report."),
-    track: str = typer.Option("standard", "--track", help="Environmental track: standard, thermal, or storm."),
+    track: str = typer.Option("standard", "--track", help="Environmental track: standard or thermal."),
     split: str = typer.Option("val", "--split", help="Seed split for standard track: val (20) or test (30)."),
     construction_class: str = typer.Option("open", "--class", help="Construction class. Design v2: open, chuck, built_up, foamie, or printed. Design v1: open, balsa_rib, foamboard, or printed_pla."),
 ) -> None:
@@ -346,7 +346,7 @@ def run_agent_cmd(
     out: Path = typer.Option(Path("agent_runs/run_01"), "--out", "-o", help="Output directory for workspace, transcript, and 20-seed eval."),
     mode: str = typer.Option("iterative", "--mode", "-m", help="Budget track: iterative (20), sample_efficient (5), or one_shot (0)."),
     budget: Optional[int] = typer.Option(None, "--budget", "-b", help="Override test-flight budget."),
-    track: str = typer.Option("standard", "--track", help="Environmental track: standard, thermal, or storm."),
+    track: str = typer.Option("standard", "--track", help="Environmental track: standard or thermal."),
     split: str = typer.Option("val", "--split", help="Seed split for standard track: val (20) or test (30)."),
     noisy_sensors: bool = typer.Option(False, "--noisy-sensors", help="Enable noisy IMU/baro/GPS/pitot logger hard mode."),
     construction_class: str = typer.Option("open", "--class", help="Construction class. Design v2: open, chuck, built_up, foamie, or printed. Design v1: open, balsa_rib, foamboard, or printed_pla."),
@@ -576,7 +576,7 @@ def ghost_race_cmd(
         wf = get_wind_profile(wind)
         wlabel = wind
     else:
-        all_seeds = get_eval_seeds(track="standard", split="val") + get_eval_seeds(track="thermal") + get_eval_seeds(track="storm")
+        all_seeds = get_eval_seeds(track="standard", split="val") + get_eval_seeds(track="thermal")
         try:
             # Private test seeds can be raced only where the evaluator-side seed file exists.
             all_seeds += get_eval_seeds(track="standard", split="test")

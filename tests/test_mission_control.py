@@ -1077,10 +1077,11 @@ def test_paths_reference_follows_the_design_version_and_class(env):
 
     env.start()
     d = _make_paths_run(env.runs, with_scorecard=True)
-    v2 = {"design_version": 2, "track": "standard", "split": "val", "benchmark_version": 2}
-    chuck = {"name": "Chuck reference", "primary_score_m": 31.96}
+    v2 = {"design_version": 2, "track": "standard", "split": "val", "benchmark_version": BENCHMARK_VERSION}
+    chuck = {"name": "Chuck reference", "primary_score_m": 33.79}
     archived = {"design_version": 2, "track": "standard", "split": "val", "construction_class": "chuck"}
     assert _run_reference(d, {"conditions": archived}, {}) is None  # scored before the class references were measured
+    assert _run_reference(d, {"conditions": {**archived, "benchmark_version": 3}}, {}) is None  # in stronger winds
     assert _run_reference(d, {"conditions": {**v2, "construction_class": "chuck"}}, {}) == chuck
     assert _run_reference(d, {"conditions": v2}, {})["name"] == "Open reference"
     assert _run_reference(d, {"conditions": {**v2, "construction_class": "built_up", "split": "test"}}, {}) is None
@@ -1088,7 +1089,7 @@ def test_paths_reference_follows_the_design_version_and_class(env):
     assert _run_reference(d, {}, {}) == {"name": "classic_balsa", "primary_score_m": 29.33}  # no version recorded: v1
 
     # a run still in flight has no summary: the class comes from what it was queued with
-    wjson(d / "run.json", {"run_id": "pr", "params": {"design_version": 2, "construction_class": "chuck", "benchmark_version": 2}})
+    wjson(d / "run.json", {"run_id": "pr", "params": {"design_version": 2, "construction_class": "chuck", "benchmark_version": BENCHMARK_VERSION}})
     st, body = env.get("/api/run/pr/paths")
     assert st == 200 and body["reference"] == chuck
 
@@ -1429,11 +1430,11 @@ def test_default_command_passes_inherited_settings(tmp_path):
     from gliderbench.mission_control.launcher import default_command
 
     rj = {"params": {"base_url": "http://h/v1", "model": "m", "mode": "sample_efficient", "budget": None, "max_turns": 9,
-                     "temperature": 0.5, "max_tokens": 600, "track": "storm", "split": "val", "noisy_sensors": True,
+                     "temperature": 0.5, "max_tokens": 600, "track": "thermal", "split": "val", "noisy_sensors": True,
                      "construction_class": "foamboard", "python_sandbox": "docker"}}
     cmd = default_command(tmp_path, rj)
     assert cmd[cmd.index("--mode") + 1] == "sample_efficient"
-    assert cmd[cmd.index("--track") + 1] == "storm" and cmd[cmd.index("--split") + 1] == "val"
+    assert cmd[cmd.index("--track") + 1] == "thermal" and cmd[cmd.index("--split") + 1] == "val"
     assert "--noisy-sensors" in cmd and cmd[cmd.index("--class") + 1] == "foamboard"
     assert cmd[cmd.index("--python-sandbox") + 1] == "docker"
     rj["params"].update(noisy_sensors=False)
@@ -1483,7 +1484,7 @@ def test_classes_route(env):
     assert chuck["label"] == "Chuck" and chuck["intent"] == "Solid sheet balsa only, small, no ribs or covering."
     assert chuck["max_span_m"] == 0.6 and chuck["carbon_limit_g"] == 0.0
     assert chuck["rules"] == "Plate · span up to 0.60 m · no carbon"
-    assert chuck["reference"] == {"name": "reference_chuck_v2", "score_m": 31.96} and chuck["starter_score_m"] == 4.77
+    assert chuck["reference"] == {"name": "reference_chuck_v2", "score_m": 33.79} and chuck["starter_score_m"] == 5.93
     assert v2["built_up"]["label"] == "Built-up" and v2["built_up"]["carbon_limit_g"] == 20.0
     assert v2["open"]["carbon_limit_g"] is None and v2["open"]["rules"] is None
     v1 = {c["id"]: c for c in body["versions"]["1"]}

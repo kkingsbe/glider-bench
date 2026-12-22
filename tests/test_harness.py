@@ -302,9 +302,16 @@ def test_soarsim_fly_logs_structural_failure_to_events_json(tmp_path: Path) -> N
 
 
 def test_phase3_tracks_splits_and_thermal_physics(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
-    """Val (20) vs Test (30) splits are disjoint; thermal & storm tracks produce distinct realistic wind fields."""
+    """Val (20) vs Test (30) splits are disjoint; no seed is windier than the limit; the thermal track has updrafts."""
     import numpy as np
-    from gliderbench.seeds import PRIVATE_SEEDS_ENV, generate_private_test_seeds, get_eval_seeds, write_private_test_seeds
+    from gliderbench.seeds import (
+        MAX_MEAN_WIND_MPS,
+        PRIVATE_SEEDS_ENV,
+        generate_private_test_seeds,
+        get_eval_seeds,
+        write_private_test_seeds,
+    )
+    from soarsim.wind import DEV_WIND_PROFILES
 
     # The private test split is evaluator-side only: this test brings its own seed file.
     monkeypatch.setenv(PRIVATE_SEEDS_ENV, str(write_private_test_seeds(tmp_path / "private.json", generate_private_test_seeds())))
@@ -312,12 +319,16 @@ def test_phase3_tracks_splits_and_thermal_physics(tmp_path: Path, monkeypatch: p
     val_seeds = get_eval_seeds(track="standard", split="val")
     test_seeds = get_eval_seeds(track="standard", split="test")
     thermal_seeds = get_eval_seeds(track="thermal")
-    storm_seeds = get_eval_seeds(track="storm")
 
     assert len(val_seeds) == 20
     assert len(test_seeds) == 30
     assert len(thermal_seeds) == 12
-    assert len(storm_seeds) == 12
+    assert MAX_MEAN_WIND_MPS == 3.0
+    assert max(s.mean_speed_mps for s in val_seeds) == MAX_MEAN_WIND_MPS
+    assert max(s.mean_speed_mps for s in test_seeds + thermal_seeds) <= MAX_MEAN_WIND_MPS
+    assert max(w.mean_speed_mps for w in DEV_WIND_PROFILES.values()) <= MAX_MEAN_WIND_MPS
+    with pytest.raises(ValueError, match="Unknown track"):
+        get_eval_seeds(track="storm")
     assert set(s.seed for s in val_seeds).isdisjoint(set(s.seed for s in test_seeds))
     assert set(s.seed_id for s in val_seeds).isdisjoint(set(s.seed_id for s in test_seeds))
 
@@ -330,10 +341,6 @@ def test_phase3_tracks_splits_and_thermal_physics(tmp_path: Path, monkeypatch: p
     w_z = th_wf.sample(pts, t=0.0)[:, 2]
     assert float(np.max(w_z)) > 1.2
     assert float(np.min(w_z)) < -0.2
-
-    # Storm track produces strong headwinds (-x)
-    st_wf = storm_seeds[0].to_wind_field()
-    assert float(st_wf.sample(np.array([0.0, 0.0, 10.0]), t=0.0)[0]) < -3.0
 
 
 def test_phase3_sample_efficient_mode_and_noisy_sensors(tmp_path: Path) -> None:

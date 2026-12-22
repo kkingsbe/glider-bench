@@ -78,10 +78,10 @@ def test_group_seeds_regimes_reference_and_starter(runs):
     g = next(g for g in data["groups"] if g["conditions"]["design_version"] == 1 and g["conditions"]["track"] == "standard")
     assert len(g["seeds"]) == N_SEEDS and g["seeds"][0] == {"seed_id": 1, "name": "calm_dead_air", "regime": "calm"}
     assert g["regimes"][:4] == ["calm", "mild_axial", "crosswind", "gusty_turbulence"]
-    assert g["reference"] == {"name": "classic_balsa", "score_m": 29.33}
+    assert g["reference"] == {"name": "classic_balsa", "score_m": 32.27}
     assert g["starter"] == {"score_m": 18.2, "intact_score_m": 17.9}
     other = {g["conditions"]["design_version"]: g for g in data["groups"] if g["conditions"]["track"] == "standard"}
-    assert other[2]["reference"] == {"name": "reference_open_v2", "score_m": 46.88}  # the open class's own reference
+    assert other[2]["reference"] == {"name": "reference_open_v2", "score_m": 56.14}  # the open class's own reference
     assert next(g for g in data["groups"] if g["conditions"]["track"] == "thermal")["reference"] is None
     run = g["runs"][0]
     assert len(run["seed_scores_m"]) == N_SEEDS and len(run["seed_breaks"]) == N_SEEDS
@@ -218,7 +218,7 @@ def test_unfinished_runs_are_counted(runs):
     write_unfinished_run(runs, "u1", status="stopped", model=QWEN, model_config=QWEN_A, cond=it)
     write_unfinished_run(runs, "u2", status="failed", model=QWEN, model_config=QWEN_A, cond=it)
     write_unfinished_run(runs, "u3", status="stopped", model=QWEN, model_config=QWEN_B, cond=it)  # variant with no scored run
-    write_unfinished_run(runs, "u4", status="stopped", model=QWEN, model_config=QWEN_A, cond=conditions(track="storm"))
+    write_unfinished_run(runs, "u4", status="stopped", model=QWEN, model_config=QWEN_A, cond=conditions(track="thermal"))
     (runs / "u5").mkdir()
     (runs / "u5" / "run.json").write_text(json.dumps({"params": {}}), encoding="utf-8")  # queued, nothing known
     data = compare(runs)
@@ -419,9 +419,9 @@ def test_groups_carry_the_class_and_its_reference(runs):
     assert set(by_class) == {"chuck", "balsa_rib", "open"}
     chuck = by_class["chuck"]
     assert chuck["class_label"] == "Chuck" and by_class["balsa_rib"]["class_label"] == "Balsa rib"
-    assert chuck["reference"] == {"name": "reference_chuck_v2", "score_m": 31.96}
-    assert chuck["starter"] == {"score_m": 4.77, "intact_score_m": None}  # no scorecard gave one
-    assert by_class["balsa_rib"]["reference"] == {"name": "classic_balsa", "score_m": 29.33}  # v1 keeps what it had
+    assert chuck["reference"] == {"name": "reference_chuck_v2", "score_m": 33.79}
+    assert chuck["starter"] == {"score_m": 5.93, "intact_score_m": None}  # no scorecard gave one
+    assert by_class["balsa_rib"]["reference"] == {"name": "classic_balsa", "score_m": 32.27}
     assert by_class["balsa_rib"]["starter"] is None
     off_track = next(g for g in data["groups"] if g["conditions"]["track"] == "thermal")
     assert off_track["class_id"] == "foamie" and off_track["reference"] is None and off_track["starter"] is None
@@ -457,17 +457,20 @@ def test_benchmark_version_fields_and_separate_groups(runs):
 
 
 def test_a_group_has_a_class_reference_only_if_todays_rules_scored_it(runs):
-    """The class references were measured under the scoring in use since version 2. A version 1 group gets none. An
-    archived version 2 group keeps its own."""
+    """The class references were measured in the winds in use since version 4. An archived group gets none."""
     chuck = dict(design_version=2, construction_class="chuck")
-    for run_id, version, score in (("new", BENCHMARK_VERSION, 20.0), ("two", 2, 20.5), ("old", 1, 21.0)):
+    for run_id, version, score in (("new", BENCHMARK_VERSION, 20.0), ("three", 3, 20.5), ("old", 1, 21.0)):
         write_scored_run(runs, run_id, model=QWEN, model_config=QWEN_A, score=score,
                          cond=conditions(benchmark_version=version, **chuck))
-    by_version = {g["benchmark_version"]: g for g in build_compare(runs, None, now=NOW)["groups"]}
-    assert set(by_version) == {1, 2, BENCHMARK_VERSION}  # still three separate groups
-    for version in (2, BENCHMARK_VERSION):
-        assert by_version[version]["reference"]["name"] == "reference_chuck_v2"
-        assert by_version[version]["starter"] is not None
+    write_scored_run(runs, "v1", score=20.0, cond=conditions(benchmark_version=3))
+    by_version = {g["benchmark_version"]: g for g in build_compare(runs, None, now=NOW)["groups"] if g["class_id"] == "chuck"}
+    assert set(by_version) == {1, 3, BENCHMARK_VERSION}  # still three separate groups
+    assert by_version[BENCHMARK_VERSION]["reference"]["name"] == "reference_chuck_v2"
+    assert by_version[BENCHMARK_VERSION]["starter"] is not None
+    assert by_version[3]["reference"] is None and by_version[3]["starter"] is None
+    # a design v1 group has classic_balsa as it scored in its own winds
+    (v1,) = (g for g in build_compare(runs, None, now=NOW)["groups"] if g["class_id"] == "open")
+    assert v1["reference"] == {"name": "classic_balsa", "score_m": 29.33}
     assert by_version[1]["reference"] is None and by_version[1]["starter"] is None
 
 

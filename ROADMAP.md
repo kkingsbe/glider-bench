@@ -45,7 +45,7 @@
   - `iterative` ($N = 20$ flights): full scientific debugging loop.
 - [x] **Environmental challenge tracks:**
   - *Thermal / Soaring track:* Localized Mexican-hat updrafts & compensating sink rings (`--track thermal`, 12 seeds + `thermal` dev profile).
-  - *Storm / Headwind Penetration track:* Strong gusty headwinds (5.5–8.5 m/s) & high shear (`--track storm`, 12 seeds + `storm` dev profile).
+  - *Storm / Headwind Penetration track:* removed in benchmark version 4, with every other wind above 3 m/s.
   - *Noisy-sensor hard mode (optional):* Simulated MEMS IMU + pitot + baro + GPS noise/bias with blanked direct $\alpha/\beta$ (`--noisy-sensors`).
 - [x] **Public vs. private seed split:** Separate 20-seed `val` suite (`HELD_OUT_SEEDS`) from a 30-seed private `test` suite (`PRIVATE_TEST_SEEDS`, `--split test`).
 - [x] **Agent-facing schema and blank-slate runs:** Every workspace receives a generated `DESIGN_SCHEMA.md`; `--starting-design blank` runs the same benchmark without a pre-seeded `design.yaml`, kept as a separate experimental condition and leaderboard.

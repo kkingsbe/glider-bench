@@ -5,7 +5,7 @@
  */
 
 /** The newest benchmark version this build knows; the run page falls back to it when the server's own is not at hand. */
-export const KNOWN_BENCHMARK_VERSION = 3;
+export const KNOWN_BENCHMARK_VERSION = 4;
 
 export type BenchmarkView = "current" | "archive";
 

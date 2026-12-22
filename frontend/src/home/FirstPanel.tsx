@@ -1,7 +1,7 @@
 import { useMemo, useRef } from "react";
 import { useBox } from "../lib/useBox";
 import { PlotSvg } from "../lib/PlotSvg";
-import { firstPlot, FIRST_H, SCORE_NOTE } from "./signature";
+import { firstPlot, FIRST_H, REF_M, SCORE_NOTE } from "./signature";
 import { plotStyles } from "./styles";
 import s from "./Panels.module.css";
 
@@ -24,7 +24,7 @@ export function FirstPanel({ onNewRun }: { onNewRun: () => void }) {
       </div>
       <div className={s.firstFig}>
         <div className={s.firstPlate}>
-          <span className={s.firstRef}>classic_balsa 29.33 m</span>
+          <span className={s.firstRef}>classic_balsa {REF_M.toFixed(2)} m</span>
           <div ref={plateRef} className={s.firstSig} style={{ height: FIRST_H }}>
             <PlotSvg options={options} />
           </div>

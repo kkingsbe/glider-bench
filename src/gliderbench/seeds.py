@@ -7,10 +7,11 @@ Defines 20 diverse public wind environments across four aerodynamic challenge re
 - calm (2 seeds): near-still air to test baseline trim and glide efficiency
 - mild_axial (4 seeds): mild headwinds and tailwinds along the launch axis
 - crosswind (6 seeds): beam and quartering crosswinds testing lateral-directional stability
-- gusty_turbulence (8 seeds): moderate-to-strong winds with turbulence intensity up to 0.25 and vertical shear
+- gusty_turbulence (8 seeds): light winds with turbulence intensity up to 0.25 and vertical shear
 
-Standard-track turbulence intensity is capped at 0.25: above that, landing distance is set by
-the gust at the moment of release more than by the design. Harsher air belongs to the storm track.
+The mean wind never exceeds ``MAX_MEAN_WIND_MPS``. After the throw these gliders fly at 6 to 8 m/s, so in the
+headwinds of up to 6.2 m/s used before benchmark version 4 many landed behind the thrower. Turbulence intensity is
+capped at 0.25: above that, landing distance is set by the gust at the moment of release more than by the design.
 """
 
 from __future__ import annotations
@@ -28,9 +29,12 @@ from typing import TYPE_CHECKING, Literal, Sequence
 if TYPE_CHECKING:
     from soarsim.wind import WindField
 
-RegimeType = Literal["calm", "mild_axial", "crosswind", "gusty_turbulence", "thermal_soaring", "storm_headwind"]
-TrackType = Literal["standard", "thermal", "storm"]
+RegimeType = Literal["calm", "mild_axial", "crosswind", "gusty_turbulence", "thermal_soaring"]
+TrackType = Literal["standard", "thermal"]
 SplitType = Literal["val", "test"]
+
+# The fastest mean wind of any seed, at the reference height of 10 m.
+MAX_MEAN_WIND_MPS = 3.0
 
 
 @dataclass(frozen=True, slots=True)
@@ -171,7 +175,7 @@ HELD_OUT_SEEDS: tuple[WindSeed, ...] = (
         name="crosswind_quartering_head_right",
         regime="crosswind",
         seed=43003,
-        mean_speed_mps=3.4,
+        mean_speed_mps=2.7,
         heading_deg=135.0,
         turbulence_intensity=0.12,
         shear_exp=0.17,
@@ -182,7 +186,7 @@ HELD_OUT_SEEDS: tuple[WindSeed, ...] = (
         name="crosswind_quartering_head_left",
         regime="crosswind",
         seed=43004,
-        mean_speed_mps=3.4,
+        mean_speed_mps=2.7,
         heading_deg=225.0,
         turbulence_intensity=0.12,
         shear_exp=0.17,
@@ -193,7 +197,7 @@ HELD_OUT_SEEDS: tuple[WindSeed, ...] = (
         name="crosswind_quartering_tail",
         regime="crosswind",
         seed=43005,
-        mean_speed_mps=3.2,
+        mean_speed_mps=2.6,
         heading_deg=50.0,
         turbulence_intensity=0.12,
         shear_exp=0.16,
@@ -204,63 +208,63 @@ HELD_OUT_SEEDS: tuple[WindSeed, ...] = (
         name="crosswind_strong_beam",
         regime="crosswind",
         seed=43006,
-        mean_speed_mps=4.5,
+        mean_speed_mps=3.0,
         heading_deg=280.0,
         turbulence_intensity=0.14,
         shear_exp=0.18,
-        description="Strong 4.5 m/s beam crosswind testing roll/yaw coupling.",
+        description="The strongest beam crosswind, 3 m/s, testing roll/yaw coupling.",
     ),
-    # --- Regime 4: Moderate-to-Strong Gusty Turbulence & Shear (8) ---
+    # --- Regime 4: Gusty Turbulence & Shear (8) ---
     WindSeed(
         seed_id=13,
         name="gusty_head_moderate",
         regime="gusty_turbulence",
         seed=44001,
-        mean_speed_mps=4.0,
+        mean_speed_mps=1.9,
         heading_deg=185.0,
         turbulence_intensity=0.22,
         shear_exp=0.20,
-        description="Gusty 4 m/s headwind with strong longitudinal shear.",
+        description="Gusty 1.9 m/s headwind with strong longitudinal shear.",
     ),
     WindSeed(
         seed_id=14,
         name="gusty_tail_moderate",
         regime="gusty_turbulence",
         seed=44002,
-        mean_speed_mps=4.0,
+        mean_speed_mps=1.9,
         heading_deg=350.0,
         turbulence_intensity=0.22,
         shear_exp=0.19,
-        description="Gusty 4 m/s tailwind creating airspeed drops during climb.",
+        description="Gusty 1.9 m/s tailwind creating airspeed drops during climb.",
     ),
     WindSeed(
         seed_id=15,
         name="gusty_cross_left_strong",
         regime="gusty_turbulence",
         seed=44003,
-        mean_speed_mps=5.0,
+        mean_speed_mps=2.4,
         heading_deg=260.0,
         turbulence_intensity=0.25,
         shear_exp=0.21,
-        description="Strong 5 m/s gusty crosswind with asymmetric spanwise gusts.",
+        description="Gusty 2.4 m/s crosswind with asymmetric spanwise gusts.",
     ),
     WindSeed(
         seed_id=16,
         name="gusty_cross_right_strong",
         regime="gusty_turbulence",
         seed=44004,
-        mean_speed_mps=5.2,
+        mean_speed_mps=2.5,
         heading_deg=100.0,
         turbulence_intensity=0.25,
         shear_exp=0.22,
-        description="Strong 5.2 m/s gusty crosswind from opposite flank.",
+        description="Gusty 2.5 m/s crosswind from the opposite flank.",
     ),
     WindSeed(
         seed_id=17,
         name="gusty_quartering_high_shear",
         regime="gusty_turbulence",
         seed=44005,
-        mean_speed_mps=5.5,
+        mean_speed_mps=2.7,
         heading_deg=145.0,
         turbulence_intensity=0.24,
         shear_exp=0.26,
@@ -271,7 +275,7 @@ HELD_OUT_SEEDS: tuple[WindSeed, ...] = (
         name="gusty_convective_churn",
         regime="gusty_turbulence",
         seed=44006,
-        mean_speed_mps=3.5,
+        mean_speed_mps=1.7,
         heading_deg=205.0,
         turbulence_intensity=0.25,
         shear_exp=0.16,
@@ -279,25 +283,25 @@ HELD_OUT_SEEDS: tuple[WindSeed, ...] = (
     ),
     WindSeed(
         seed_id=19,
-        name="gusty_squall_head",
+        name="gusty_head_strong",
         regime="gusty_turbulence",
         seed=44007,
-        mean_speed_mps=6.2,
+        mean_speed_mps=3.0,
         heading_deg=175.0,
         turbulence_intensity=0.24,
         shear_exp=0.24,
-        description="Squally 6.2 m/s gusting headwind testing structural margins.",
+        description="The strongest gusting headwind, 3 m/s.",
     ),
     WindSeed(
         seed_id=20,
-        name="gusty_squall_cross",
+        name="gusty_cross_oblique",
         regime="gusty_turbulence",
         seed=44008,
-        mean_speed_mps=6.0,
+        mean_speed_mps=2.9,
         heading_deg=300.0,
         turbulence_intensity=0.25,
         shear_exp=0.24,
-        description="Squally 6.0 m/s oblique crosswind with severe roll gusts.",
+        description="Gusty 2.9 m/s oblique crosswind with roll gusts.",
     ),
 )
 
@@ -378,6 +382,12 @@ def load_private_test_seeds(path: str | Path | None = None) -> tuple[WindSeed, .
         raise PrivateSeedsUnavailable(f"The private test seed file {p} has duplicate seed_id values.")
     if any(s.seed_id in public_ids or s.seed in public_rng for s in seeds):
         raise PrivateSeedsUnavailable(f"The private test seed file {p} overlaps the public validation seeds.")
+    fastest = max(s.mean_speed_mps for s in seeds)
+    if fastest > MAX_MEAN_WIND_MPS:
+        raise PrivateSeedsUnavailable(
+            f"The private test seed file {p} has winds of up to {fastest:g} m/s, over the {MAX_MEAN_WIND_MPS:g} m/s limit. It was "
+            "probably drawn for an earlier benchmark version: draw a new set with `gliderbench private-seeds init --force`."
+        )
     _PRIVATE_CACHE[key] = (sig, seeds)
     return seeds
 
@@ -409,14 +419,14 @@ def generate_private_test_seeds(entropy: int | None = None) -> tuple[WindSeed, .
                 spd, hdg = rng.uniform(0.1, 0.9), round(rng.uniform(0.0, 360.0), 1)
                 turb, shear = rng.uniform(0.01, 0.05), rng.uniform(0.12, 0.14)
             elif regime == "mild_axial":
-                spd, hdg = rng.uniform(1.6, 3.4), around(180.0 if i % 2 == 0 else 0.0, 15.0)
+                spd, hdg = rng.uniform(1.6, MAX_MEAN_WIND_MPS), around(180.0 if i % 2 == 0 else 0.0, 15.0)
                 turb, shear = rng.uniform(0.05, 0.12), rng.uniform(0.15, 0.17)
             elif regime == "crosswind":
-                spd = rng.uniform(2.0, 4.7)
+                spd = rng.uniform(2.0, MAX_MEAN_WIND_MPS)
                 hdg = around((90.0, 270.0, 135.0, 225.0, 45.0, 315.0)[i % 6], 12.0)
                 turb, shear = rng.uniform(0.07, 0.15), rng.uniform(0.16, 0.19)
             else:
-                spd = rng.uniform(3.5, 6.5)
+                spd = rng.uniform(1.7, MAX_MEAN_WIND_MPS)
                 hdg = around((180.0, 0.0, 90.0, 270.0, 135.0, 225.0, 45.0, 315.0)[i % 8], 15.0)
                 turb, shear = rng.uniform(0.18, 0.25), rng.uniform(0.16, 0.26)
             idx = len(out)
@@ -463,7 +473,7 @@ def seed_set_fingerprint(seeds: Sequence[WindSeed]) -> str:
 
 
 # ---------------------------------------------------------------------------
-# Specialized Track 1: Thermal / Soaring Track (12 seeds)
+# Thermal / Soaring Track (12 seeds)
 # ---------------------------------------------------------------------------
 
 THERMAL_TRACK_SEEDS: tuple[WindSeed, ...] = tuple(
@@ -500,62 +510,25 @@ THERMAL_TRACK_SEEDS: tuple[WindSeed, ...] = tuple(
 )
 
 
-# ---------------------------------------------------------------------------
-# Specialized Track 2: Storm / Headwind Penetration Track (12 seeds)
-# ---------------------------------------------------------------------------
-
-STORM_TRACK_SEEDS: tuple[WindSeed, ...] = tuple(
-    WindSeed(
-        seed_id=301 + i,
-        name=f"storm_headwind_{i + 1:02d}",
-        regime="storm_headwind",
-        seed=71001 + i * 61,
-        mean_speed_mps=spd,
-        heading_deg=hdg,
-        turbulence_intensity=turb,
-        shear_exp=shear,
-        description=f"Storm penetration headwind {spd:.1f} m/s @ {hdg:.0f} deg, turb={turb:.2f}, shear={shear:.2f}.",
-    )
-    for i, (spd, hdg, turb, shear) in enumerate(
-        [
-            (5.5, 180.0, 0.26, 0.22),
-            (6.0, 172.0, 0.28, 0.24),
-            (6.2, 188.0, 0.29, 0.24),
-            (6.5, 165.0, 0.30, 0.25),
-            (6.8, 195.0, 0.31, 0.26),
-            (7.0, 180.0, 0.32, 0.26),
-            (7.2, 155.0, 0.33, 0.27),
-            (7.4, 205.0, 0.34, 0.27),
-            (7.6, 176.0, 0.35, 0.28),
-            (8.0, 184.0, 0.36, 0.29),
-            (8.2, 168.0, 0.38, 0.29),
-            (8.5, 190.0, 0.40, 0.30),
-        ]
-    )
-)
-
-
 def get_eval_seeds(
     regime: RegimeType | None = None,
     *,
     track: TrackType = "standard",
     split: SplitType = "val",
 ) -> list[WindSeed]:
-    """Return held-out evaluation seeds for the chosen track (`standard`, `thermal`, `storm`) and split (`val`, `test`).
+    """Return held-out evaluation seeds for the chosen track (`standard`, `thermal`) and split (`val`, `test`).
 
     The `test` split exists for the `standard` track only and is read from the evaluator-side
     seed file (see ``load_private_test_seeds``); it raises ``PrivateSeedsUnavailable`` without one.
     """
     if split not in ("val", "test"):
         raise ValueError(f"Unknown split {split!r}; expected 'val' or 'test'")
-    if track not in ("standard", "thermal", "storm"):
-        raise ValueError(f"Unknown track {track!r}; expected 'standard', 'thermal', or 'storm'")
+    if track not in ("standard", "thermal"):
+        raise ValueError(f"Unknown track {track!r}; expected 'standard' or 'thermal'")
     if split == "test" and track != "standard":
         raise ValueError(f"The '{track}' track has no private test split; use split='val'.")
     if track == "thermal":
         pool = list(THERMAL_TRACK_SEEDS)
-    elif track == "storm":
-        pool = list(STORM_TRACK_SEEDS)
     else:
         pool = list(HELD_OUT_SEEDS) if split == "val" else list(load_private_test_seeds())
 

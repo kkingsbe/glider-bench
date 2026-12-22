@@ -29,7 +29,7 @@ from gliderbench.run_groups import (
 from gliderbench.stats import paired_comparison
 
 from .classes import class_label
-from .runs import REFERENCE_DESIGN, _is_run_dir, derive_status, is_run_dir_name, resolve_run_dir
+from .runs import REFERENCE_DESIGN, REFERENCE_DESIGN_BEFORE_V4, _is_run_dir, derive_status, is_run_dir_name, resolve_run_dir
 
 PAIR_FIELDS = ("n_seeds", "mean_delta_m", "ci95_low_m", "ci95_high_m", "wins", "losses", "ties", "distinguishable")
 MIN_RUNS_FOR_CI = 3
@@ -257,7 +257,8 @@ def _build_group(g: dict[str, Any], unfinished: list[dict[str, Any]]) -> dict[st
     reference = None
     if on_standard_val and cond.get("design_version", 1) == 1:
         # The v1 reference design was measured on the validation seeds of the standard track.
-        reference = {"name": REFERENCE_DESIGN["name"], "score_m": REFERENCE_DESIGN["primary_score_m"]}
+        v1 = REFERENCE_DESIGN if _version_of(cond.get("benchmark_version")) >= 4 else REFERENCE_DESIGN_BEFORE_V4
+        reference = {"name": v1["name"], "score_m": v1["primary_score_m"]}
     elif on_standard_val and cond.get("design_version") == 2 and _version_of(cond.get("benchmark_version")) >= SCORING_SINCE_VERSION:
         # A v2 class has its own reference and starter, measured the same way (data/class_references.json)
         # under today's scoring: a group from before it was scored by other rules and has neither.

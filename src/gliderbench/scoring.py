@@ -269,7 +269,7 @@ def evaluate_design(
     seeds:
         Optional custom sequence of ``WindSeed`` instances (overrides ``track``/``split``).
     track:
-        Environmental challenge track: ``"standard"``, ``"thermal"``, or ``"storm"``.
+        Environmental challenge track: ``"standard"`` or ``"thermal"``.
     split:
         Seed split for ``"standard"`` track: ``"val"`` (20 seeds) or ``"test"`` (30 private seeds).
     allowed_construction:

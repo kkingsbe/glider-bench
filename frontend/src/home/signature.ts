@@ -16,7 +16,7 @@ import type { FlightPath, PathsData, Run, SeedLanding } from "./types";
 
 /* ---------------- constants ---------------- */
 
-export const REF_M = 29.33;
+export const REF_M = 32.27;
 /** The table footer's sentence, also the first-run plate's caption. */
 export const SCORE_NOTE =
   "Primary score is the mean landing distance over 20 held-out wind seeds, counting a backwards landing as 0 m.";
@@ -270,7 +270,7 @@ function triangle(
 
 /* ---------------- the field every plot shares ---------------- */
 
-/** Grid verticals at 10-40 m, the dashed 29.33 m reference, the ground line. */
+/** Grid verticals at 10-40 m, the dashed classic_balsa reference, the ground line. */
 export function fieldMarks(
   frame: Frame,
   o: {

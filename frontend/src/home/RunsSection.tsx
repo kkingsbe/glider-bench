@@ -29,7 +29,7 @@ import {
 import type { CacheEntry } from "./paths";
 import { PlotSvg } from "../lib/PlotSvg";
 import { RunRow } from "./RunRow";
-import { axisPlot, SCORE_NOTE } from "./signature";
+import { axisPlot, REF_M, SCORE_NOTE } from "./signature";
 import type { Run } from "./types";
 import s from "./RunsTable.module.css";
 
@@ -533,7 +533,7 @@ const Legend = memo(function Legend() {
         <svg width="8" height="10" aria-hidden="true">
           <path d="M4,0v10" stroke="var(--ink-3)" strokeDasharray="2 2" />
         </svg>
-        classic_balsa 29.33 m
+        classic_balsa {REF_M.toFixed(2)} m
       </span>
     </div>
   );

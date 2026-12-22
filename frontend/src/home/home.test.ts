@@ -316,7 +316,7 @@ describe("label slots", () => {
     expect(pick.b).toMatchObject({ side: "r", row: 0, a: 209 });
   });
   it("a score label that would run into the reference line goes to its left", () => {
-    const best = col(frame.px(25));
+    const best = col(frame.px(REF_M - 4.33));
     const pick = pickLabels({
       width: W,
       ref,

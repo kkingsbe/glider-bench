@@ -400,14 +400,14 @@ def test_the_stated_airfoil_limits_are_the_real_ones():
 
 # --- Workspace text and the CLI ------------------------------------------------------------------------------
 
-@pytest.mark.parametrize("track,extra", [("standard", None), ("thermal", "thermal"), ("storm", "storm")])
+@pytest.mark.parametrize("track,extra", [("standard", None), ("thermal", "thermal")])
 def test_the_readme_and_the_prompt_offer_the_same_wind_profiles(track, extra):
     readme = _build_readme(20, track=track)
     prompt = generate_task_prompt("/w", track=track)
     profiles = "`calm`, `light_breeze`, `crosswind`, `gusty`" + (f", `{extra}`" if extra else "")
     assert f"wind conditions ({profiles}):" in readme and f"(available profiles: {profiles})" in prompt
-    for other in {"thermal", "storm"} - {extra}:
-        assert f"`{other}`" not in readme
+    if extra is None:
+        assert "`thermal`" not in readme
 
 
 def test_build_methods_are_not_called_classes_in_a_v2_readme():

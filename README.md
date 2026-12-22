@@ -21,7 +21,7 @@ Unlike static Q&A or pass/fail coding benchmarks, GliderBench offers **continuou
 - **Two Starting Conditions:** `--starting-design starter` (default) seeds the starter `design.yaml`; `--starting-design blank` provides the schema and engineering brief but no `design.yaml`, so the glider is designed from scratch.
 - **Multi-Track Evaluation & Public/Private Splits:**
   - Budget tracks: `iterative` ($N=20$), `sample_efficient` ($N=5$), `one_shot` ($N=0$)
-  - Environmental tracks: `standard` (20-seed public `val` + 30-seed private `test` held evaluator-side, not in this package), `thermal` (12 soaring seeds), `storm` (12 severe headwind seeds), plus optional `--noisy-sensors` hard mode (noisy MEMS IMU/baro/GPS/pitot, no direct $\alpha/\beta$)
+  - Environmental tracks: `standard` (20-seed public `val` + 30-seed private `test` held evaluator-side, not in this package), `thermal` (12 soaring seeds), plus optional `--noisy-sensors` hard mode (noisy MEMS IMU/baro/GPS/pitot, no direct $\alpha/\beta$)
 - **Live Mission Control Web UI & 3D Ghost-Race Viewer:** Stream agent reasoning traces, outputs, tool calls, live-updating 3D glider geometry, and side-by-side multi-model 3D Ghost Races directly in your browser.
 
 ---
@@ -223,6 +223,8 @@ The 30 `test` seeds are not in the package. They are read from the file named by
 gliderbench private-seeds status          # is the split available here? (prints a fingerprint, never the seeds)
 gliderbench private-seeds init            # draw a fresh private split from OS randomness
 ```
+
+No held-out seed or practice profile has a mean wind above 3 m/s (measured at 10 m). A private seed file drawn before benchmark version 4 had winds of up to 6.5 m/s and is refused: draw a new one with `--force`.
 
 ### Scores
 

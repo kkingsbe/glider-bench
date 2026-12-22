@@ -23,6 +23,7 @@ import math
 import threading
 import time
 import urllib.parse
+from dataclasses import replace
 from http import HTTPStatus
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
@@ -282,6 +283,25 @@ def _euler_deg_to_flu_quat(roll_deg: float, pitch_deg: float, yaw_deg: float) ->
     return (w_n, x_n, -y_n, -z_n)
 
 
+# Mean speeds of the practice profiles that were slowed in benchmark version 4, as runs before it flew them.
+_PRACTICE_WIND_MPS_BEFORE_V4 = {"crosswind": 3.5, "gusty": 5.5}
+
+
+def _practice_wind(run_dir: Path, ledger: dict[str, Any], name: str) -> Any:
+    """The wind a run's test flight was flown in, or None for a profile this version doesn't have."""
+    if name not in DEV_WIND_PROFILES:
+        return None
+    wind = get_wind_profile(name)
+    if name not in _PRACTICE_WIND_MPS_BEFORE_V4:
+        return wind
+    summary, live = _read_json_safe(run_dir / "run_summary.json"), _read_json_safe(run_dir / "live_state.json")
+    conditions = summary.get("conditions") if isinstance(summary, dict) else None
+    params = read_run_json(run_dir).get("params")
+    version = _benchmark_version(conditions if isinstance(conditions, dict) else None, live if isinstance(live, dict) else {},
+                                 params if isinstance(params, dict) else {}, ledger)
+    return wind if version >= 4 else replace(wind, mean_speed_mps=_PRACTICE_WIND_MPS_BEFORE_V4[name])
+
+
 def _load_flight_replay_payload(run_dir: Path, flight_index: int) -> dict[str, Any] | None:
     ledger_path = _find_ledger_path(run_dir)
     if ledger_path is None:
@@ -304,7 +324,7 @@ def _load_flight_replay_payload(run_dir: Path, flight_index: int) -> dict[str, A
         return None
 
     wind_name = str(target_entry.get("wind", "calm"))
-    wind_field = get_wind_profile(wind_name) if wind_name in DEV_WIND_PROFILES else None
+    wind_field = _practice_wind(run_dir, ledger, wind_name)
 
     frames: list[dict[str, Any]] = []
     with csv_path.open("r", encoding="utf-8", newline="") as f:
@@ -835,7 +855,9 @@ def transcript_fingerprint(run_dir: Path) -> tuple[int, int]:
 # Flight paths for the runs table and the home plate
 # ---------------------------------------------------------------------------
 
-REFERENCE_DESIGN = {"name": "classic_balsa", "primary_score_m": 29.33}
+REFERENCE_DESIGN = {"name": "classic_balsa", "primary_score_m": 32.27}
+# The same glider in the stronger winds of the benchmark before version 4.
+REFERENCE_DESIGN_BEFORE_V4 = {"name": "classic_balsa", "primary_score_m": 29.33}
 MAX_PATH_POINTS = 48
 _PATHS_CACHE: dict[str, tuple[tuple[Any, ...], dict[str, Any]]] = {}
 _PATHS_CACHE_LOCK = threading.Lock()
@@ -928,12 +950,13 @@ def _run_reference(run_dir: Path, summary: dict[str, Any], ledger: dict[str, Any
     params = run_json.get("params") if isinstance(run_json.get("params"), dict) else {}
     version = _first_int(conditions.get("design_version"), live.get("design_version"), params.get("design_version"),
                          ledger.get("design_version"), default=1)
+    benchmark = _benchmark_version(conditions, live, params, ledger)
     if version != 2:
-        return dict(REFERENCE_DESIGN)
+        return dict(REFERENCE_DESIGN if benchmark >= 4 else REFERENCE_DESIGN_BEFORE_V4)
     from gliderbench.config import SCORING_SINCE_VERSION
 
-    if _benchmark_version(conditions, live, params, ledger) < SCORING_SINCE_VERSION:
-        return None  # scored by other rules than the class references were measured under
+    if benchmark < SCORING_SINCE_VERSION:
+        return None  # scored by other rules or winds than the class references were measured under
     track = conditions.get("track") or params.get("track") or "standard"
     split = conditions.get("split") or params.get("split") or "val"
     if track != "standard" or split != "val":

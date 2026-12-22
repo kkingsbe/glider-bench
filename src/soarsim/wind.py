@@ -267,13 +267,13 @@ DEV_WIND_PROFILES: dict[str, WindField] = {
     ),
     "crosswind": WindField(
         seed=103,
-        mean_speed_mps=3.5,
+        mean_speed_mps=2.5,
         heading_deg=90.0,
         turbulence_intensity=0.14,
     ),
     "gusty": WindField(
         seed=104,
-        mean_speed_mps=5.5,
+        mean_speed_mps=2.7,
         heading_deg=145.0,
         turbulence_intensity=0.25,
     ),
@@ -285,13 +285,6 @@ DEV_WIND_PROFILES: dict[str, WindField] = {
         thermal_strength_mps=2.4,
         thermal_count=6,
         thermal_radius_m=10.0,
-    ),
-    "storm": WindField(
-        seed=106,
-        mean_speed_mps=7.2,
-        heading_deg=175.0,
-        turbulence_intensity=0.34,
-        shear_exp=0.26,
     ),
 }
 
