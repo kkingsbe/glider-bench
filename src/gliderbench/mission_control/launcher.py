@@ -18,6 +18,7 @@ from gliderbench.config import BENCHMARK_VERSION
 
 from .endpoints import NAME_RE, ApiError, EndpointStore
 
+from .run_index import RunIndex
 from .runs import (
     BLOCKING_STATUSES,
     CAN_DELETE_STATUSES,
@@ -33,6 +34,8 @@ CommandFactory = Callable[[Path, dict[str, Any]], "list[str]"]
 
 
 _WRITE_RETRY_S = 5.0
+# The scheduler scans the runs about once a second; a listing takes its last scan if it is this recent.
+_LIST_MAX_AGE_S = 3.0
 
 
 def _atomic_write_json(path: Path, data: Any) -> None:
@@ -282,10 +285,16 @@ class RunLauncher:
         self.endpoints = endpoints
         self.command_factory = command_factory or default_command
         self.interval = interval
+        self.index = RunIndex(self.runs_dir)
         self._lock = threading.RLock()
         self._stop = threading.Event()
         self._thread: threading.Thread | None = None
         self._watchers: dict[str, threading.Thread] = {}
+
+    def list_runs(self) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+        """All runs in display order plus the queue. Scans the runs dir only when the scheduler has not just done so."""
+        scheduled = self._thread is not None and self._thread.is_alive()
+        return self.index.get(_LIST_MAX_AGE_S if scheduled else 0.0)
 
     # -- run creation -------------------------------------------------------
 
@@ -451,6 +460,8 @@ class RunLauncher:
                 for rid in created:  # all-or-nothing
                     shutil.rmtree(self.runs_dir / rid, ignore_errors=True)
                 raise
+            finally:
+                self.index.forget(*created)
         return created
 
     # -- stop ---------------------------------------------------------------
@@ -466,6 +477,7 @@ class RunLauncher:
                 if extras:
                     raise ApiError(409, f"Queued run has unexpected files: {', '.join(extras)}")
                 shutil.rmtree(run_dir)
+                self.index.forget(run_id)
                 return "removed"
             if status in BLOCKING_STATUSES:
                 (run_dir / "stop_requested").touch()
@@ -483,6 +495,7 @@ class RunLauncher:
                     }
                 )
                 _atomic_write_json(run_dir / "live_state.json", live)
+                self.index.forget(run_id)
                 return "stopped"
             raise ApiError(409, f"Run '{run_id}' is {status} and cannot be stopped")
 
@@ -529,6 +542,7 @@ class RunLauncher:
                     skip(run_id, "in use by another program" if isinstance(exc, PermissionError) else f"{type(exc).__name__}: {exc}")
                     continue
                 shutil.rmtree(gone, ignore_errors=True)
+                self.index.forget(run_id)
                 removed.append(run_id)
         return {"removed": removed, "skipped": skipped}
 
@@ -563,6 +577,7 @@ class RunLauncher:
                     skipped.append({"run_id": run_id, "reason": reason})
                     continue
                 self._watchers.pop(run_id, None)
+                self.index.forget(run_id)
                 deleted.append({"run_id": run_id, "trash_id": trash_id})
         return {"deleted": deleted, "skipped": skipped}
 
@@ -590,6 +605,7 @@ class RunLauncher:
                     reason = "in use by another program" if isinstance(exc, PermissionError) else f"{type(exc).__name__}: {exc}"
                     skipped.append({"trash_id": trash_id, "reason": reason})
                     continue
+                self.index.forget(run_id)
                 restored.append(run_id)
         return {"restored": restored, "skipped": skipped}
 
@@ -597,24 +613,20 @@ class RunLauncher:
 
     def tick(self) -> str | None:
         """Spawn the oldest queued run if nothing is active. Returns the spawned run_id."""
+        # Scanned without the lock, so queueing or stopping a run never waits for a slow disk.
+        _, queue = self.index.get()
+        if queue["active"] or not queue["queued"]:
+            return None
+        run_id = queue["queued"][0]
         with self._lock:
-            if not self.runs_dir.exists():
+            # It may have been stopped, or spawned by another tick, since the scan.
+            if derive_status(self.runs_dir / run_id) != "queued":
                 return None
-            queued: list[tuple[float, str]] = []
-            now = time.time()
-            for d in self.runs_dir.iterdir():
-                if not is_run_dir_name(d.name) or not d.is_dir():
-                    continue
-                status = derive_status(d, now)
-                if status in BLOCKING_STATUSES:
-                    return None
-                if status == "queued":
-                    queued.append((float(read_run_json(d).get("queued_at") or 0), d.name))
-            if not queued:
-                return None
-            _, run_id = min(queued)
-            self._spawn(self.runs_dir / run_id)
-            return run_id
+            try:
+                self._spawn(self.runs_dir / run_id)
+            finally:
+                self.index.forget(run_id)
+        return run_id
 
     def _fail(self, run_dir: Path, error: str) -> None:
         live = _read_json_safe(run_dir / "live_state.json")

@@ -652,7 +652,7 @@ def _list_item(d: Path, now: float) -> dict[str, Any]:
 
 
 def list_runs_with_queue(runs_dir: Path, now: float | None = None) -> tuple[list[dict[str, Any]], dict[str, Any]]:
-    """All runs (sorted: active, queued by queued_at, then the rest by updated_at desc) plus queue info."""
+    """All runs and the queue, read from disk. Mission Control serves them from `RunIndex` instead."""
     now = time.time() if now is None else now
     runs_dir = Path(runs_dir)
     if not runs_dir.exists():
@@ -664,6 +664,11 @@ def list_runs_with_queue(runs_dir: Path, now: float | None = None) -> tuple[list
                 items.append(_list_item(d, now))
         except OSError:
             continue
+    return sort_runs(items)
+
+
+def sort_runs(items: list[dict[str, Any]]) -> tuple[list[dict[str, Any]], dict[str, Any]]:
+    """Runs in display order (active, queued by queued_at, then the rest by updated_at desc) plus queue info."""
     active = sorted((r for r in items if r["status"] in BLOCKING_STATUSES), key=lambda r: -r["updated_at"])
     queued = sorted((r for r in items if r["status"] == "queued"), key=lambda r: (float(r["queued_at"] or 0), r["run_id"]))
     rest = sorted(

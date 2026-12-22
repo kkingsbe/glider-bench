@@ -31,7 +31,6 @@ from .runs import (
     build_run_state,
     design_fingerprint,
     flights_fingerprint,
-    list_runs_with_queue,
     read_messages,
     resolve_run_dir,
     transcript_fingerprint,
@@ -394,8 +393,12 @@ def _make_handler(
                 self._send_file(LANDING_DIR.resolve(), rel or "index.html")
                 return
 
+            if path == "/api/health":
+                # For the container's health check: answers without touching the disk.
+                self._send_json({"status": "ok"})
+                return
             if path == "/api/runs":
-                runs, queue = list_runs_with_queue(runs_dir)
+                runs, queue = launcher.list_runs()
                 self._send_json({"runs": runs, "queue": queue, "benchmark_version": BENCHMARK_VERSION})
                 return
             if path == "/api/compare":
