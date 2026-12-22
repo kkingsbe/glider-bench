@@ -38,6 +38,12 @@ EFFICIENCY_CHECKPOINTS: tuple[int, ...] = (1, 5, 10, 20)
 # Bump when the agent-facing protocol changes in a way the prompt hash does not capture.
 HARNESS_PROTOCOL_VERSION = 3
 
+# The benchmark's own version. Bump it when what an agent is asked to do or how a flight is scored
+# changes so that scores from before and after cannot be compared: every run records the version it
+# was made under, and runs of an older version stay viewable as an archive. Runs that recorded none
+# are version 1. Version 2: design v2 construction classes and the corrected v2 aerodynamics.
+BENCHMARK_VERSION = 2
+
 
 class ConfigError(ValueError):
     """A run configuration that contradicts itself or names something unknown."""
@@ -57,6 +63,7 @@ class RunConfig:
     max_turns: int
     starting_design: str = "starter"
     design_version: int = 2
+    benchmark_version: int = BENCHMARK_VERSION
 
     @property
     def flights_enabled(self) -> bool:

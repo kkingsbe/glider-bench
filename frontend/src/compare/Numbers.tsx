@@ -1,5 +1,6 @@
 import { fmtMetres } from "../lib/format";
 import { modelLabel } from "./labels";
+import { panelTitle } from "./panels";
 import { MEASURES } from "./measures";
 import { runHref } from "./runs";
 import type { Group } from "./types";
@@ -14,7 +15,7 @@ export function ImprovementNumbers({ groups }: { groups: Group[] }) {
       <summary>Numbers behind this chart</summary>
       {its.map((g) => (
         <table key={g.key} className={s.table}>
-          <caption>{g.label}: mean held-out score (m) after N test flights</caption>
+          <caption>{panelTitle(g)}: mean held-out score (m) after N test flights</caption>
           <thead>
             <tr>
               <th scope="col">Model group</th>
@@ -57,7 +58,7 @@ export function CostNumbers({ groups }: { groups: Group[] }) {
         const models = new Map(g.models.map((m) => [m.id, m]));
         return (
           <table key={g.key} className={s.table}>
-            <caption>{g.label}: every run</caption>
+            <caption>{panelTitle(g)}: every run</caption>
             <thead>
               <tr>
                 <th scope="col">Run</th>

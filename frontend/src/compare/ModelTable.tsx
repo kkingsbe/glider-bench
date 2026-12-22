@@ -5,6 +5,7 @@ import { ModelTag } from "./parts";
 import { unfinishedNote } from "./select";
 import type { Group } from "./types";
 import s from "./ModelTable.module.css";
+import { panelTitle } from "./panels";
 
 /** Exact numbers for a condition group: one row per model group. */
 export function ModelTable({ group }: { group: Group }) {
@@ -14,7 +15,7 @@ export function ModelTable({ group }: { group: Group }) {
   return (
     <div className={s.wrap}>
       <table className={s.table}>
-        <caption className={s.cap}>Exact numbers, {group.label}</caption>
+        <caption className={s.cap}>Exact numbers, {panelTitle(group)}</caption>
         <thead>
           <tr>
             <th scope="col">Model</th>

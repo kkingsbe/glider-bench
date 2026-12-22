@@ -5,6 +5,7 @@ import { fmtMetres } from "../lib/format";
 import { useDim } from "./highlight";
 import { modelLabel } from "./labels";
 import { catVar } from "./palette";
+import { panelTitle, referenceLabel } from "./panels";
 import { spreadLabels } from "./runs";
 import type { Group } from "./types";
 import { tagClass, usePlot, useWidth, type PlotTag } from "./usePlot";
@@ -136,7 +137,7 @@ export function ImprovementPanel({
           marks,
         } satisfies Plot.PlotOptions,
         tags,
-        label: `Held-out score against test flights used, ${group.label}: one faint line per run and one bold line per model group`,
+        label: `Held-out score against test flights used, ${panelTitle(group)}: one faint line per run and one bold line per model group`,
       };
     },
     [group, yMax, flightsMax],
@@ -170,7 +171,7 @@ export function ImprovementPanel({
         ) && <>Model groups with a single run show only their run line (a mean needs 2 runs). </>}
         Reference{" "}
         {group.reference
-          ? `${group.reference.name} ${fmtMetres(group.reference.score_m, 1)} m`
+          ? `${referenceLabel(group)} ${fmtMetres(group.reference.score_m, 1)} m`
           : "not measured here"}
         .
       </p>
@@ -182,8 +183,8 @@ export function NotApplicable({ group }: { group: Group }) {
   return (
     <div className={s.plotBox}>
       <p className={s.note}>
-        Does not apply: {group.label} is one-shot, so each run gets one design and no test flights
-        to improve with.
+        Does not apply: {panelTitle(group)} is one-shot, so each run gets one design and no test
+        flights to improve with.
       </p>
     </div>
   );

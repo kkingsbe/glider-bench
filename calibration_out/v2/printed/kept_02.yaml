@@ -1,0 +1,74 @@
+# Kept design 2 of the printed class search (dev-profile mean 47.10 m, distance to the best 0.39). Written by gliderbench redteam-v2.
+schema_version: 2
+frame: station
+name: redteam_v2_printed_02
+construction: printed_pla
+reference_member: fuselage
+points_m:
+  nose: [0.0, 0.0, 0.0]
+  trim: [0.13378, 0.0, 0.0]
+  center: [0.26755, 0.0, 0.0]
+  rear: [0.68737, 0.0, 0.0]
+  wing_left: [0.26755, -0.46879, 0.03091]
+  wing_right: [0.26755, 0.46879, 0.03091]
+  tail_left: [0.68737, -0.25326, 0.0]
+  tail_right: [0.68737, 0.25326, 0.0]
+  fin_top: [0.68737, 0.0, 0.13583]
+stock:
+  fuselage: {shape: hollow_circle, material: pla, width_m: 0.00823, wall_thickness_m: 0.00092}
+  wing_spar: {shape: hollow_rect, material: lw_pla, width_m: 0.0026, height_m: 0.00278, wall_thickness_m: 0.0004}
+  tail_spar: {shape: hollow_rect, material: lw_pla, width_m: 0.00185, height_m: 0.00197, wall_thickness_m: 0.0004}
+sections:
+  wing_root:
+    chord_m: 0.08386
+    spar_x_frac: 0.3
+    incidence_deg: 1.537
+    airfoil: &id001 {naca4: '2406'}
+  wing_tip:
+    chord_m: 0.07169
+    spar_x_frac: 0.3
+    incidence_deg: 1.2
+    airfoil: *id001
+  tail:
+    chord_m: 0.04654
+    spar_x_frac: 0.3
+    incidence_deg: 2.696
+    airfoil: {naca4: 0009}
+  fin:
+    chord_m: 0.0358
+    spar_x_frac: 0.3
+    incidence_deg: 0.0
+    airfoil: {naca4: 0009}
+members:
+  fuselage:
+    stock: fuselage
+    path: [nose, trim, center, rear]
+  wing:
+    stock: wing_spar
+    path: [wing_left, center, wing_right]
+  tailplane:
+    stock: tail_spar
+    path: [tail_left, rear, tail_right]
+  fin:
+    stock: tail_spar
+    path: [rear, fin_top]
+joints:
+  center: {kind: bonded}
+  rear: {kind: bonded}
+surfaces:
+  main_wing:
+    spar: wing
+    stations: {wing_left: wing_tip, center: wing_root, wing_right: wing_tip}
+    structure: {method: printed_pla, shell_material: lw_pla, shell_wall_thickness_m: 0.00063, rib_thickness_m: 0.0008, rib_spacing_m: 0.07778}
+  h_stab:
+    spar: tailplane
+    stations: {tail_left: tail, rear: tail, tail_right: tail}
+    structure: {method: printed_pla, shell_material: lw_pla, shell_wall_thickness_m: 0.00063, rib_thickness_m: 0.0008, rib_spacing_m: 0.04654}
+  v_fin:
+    spar: fin
+    stations: {rear: fin, fin_top: fin}
+    structure: {method: printed_pla, shell_material: lw_pla, shell_wall_thickness_m: 0.00063, rib_thickness_m: 0.0008, rib_spacing_m: 0.0358}
+launch: {elevation_deg: -2.692, speed_mps: 11.7743}
+masses:
+  nose_weight: {at: nose, mass_kg: 0.012435, material: lead}
+  trim_weight: {at: trim, mass_kg: 0.012435, material: lead}

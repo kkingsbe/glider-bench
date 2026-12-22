@@ -10,6 +10,12 @@
   gap: var(--s1);
   margin-bottom: var(--s5);
 }
+.headRow {
+  display: flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: var(--s3);
+}
 .head h1 {
   font-size: var(--fs-l);
   line-height: 24px;

@@ -1,0 +1,42 @@
+{
+  "track": "standard",
+  "split": "val",
+  "simulator_fingerprint": "295abbf917f150fa",
+  "classes": {
+    "open": {
+      "starter_score_m": 19.7,
+      "reference": {
+        "name": "reference_open_v2",
+        "score_m": 46.88
+      }
+    },
+    "chuck": {
+      "starter_score_m": 4.77,
+      "reference": {
+        "name": "reference_chuck_v2",
+        "score_m": 31.96
+      }
+    },
+    "built_up": {
+      "starter_score_m": 19.7,
+      "reference": {
+        "name": "reference_built_up_v2",
+        "score_m": 38.18
+      }
+    },
+    "foamie": {
+      "starter_score_m": 7.06,
+      "reference": {
+        "name": "reference_foamie_v2",
+        "score_m": 32.54
+      }
+    },
+    "printed": {
+      "starter_score_m": 23.77,
+      "reference": {
+        "name": "reference_printed_v2",
+        "score_m": 36.22
+      }
+    }
+  }
+}

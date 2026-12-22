@@ -1,6 +1,7 @@
 # Open-class reference glider (hand-built, not an optimum): 1.5 m span, balsa-rib wing on a 4 mm carbon-tube spar,
-# 8 mm carbon boom, 3 mm carbon-rod tail, 8%-thick 1%-cambered section, 120 g of lead in a 12 cm pod at the wing (plus 0.9 g of trim lead in the nose).
-# Launch is a flat throw at 99% of the speed limit; wing loading about 1.4 kg/m2 was the best found.
+# 8 mm carbon boom, 3 mm carbon-rod tail, 8%-thick 1%-cambered section, 120 g of lead in a 12 cm pod at the wing (plus 6.6 g of trim lead in the nose).
+# Launch is at the throw limit, 7 degrees down; wing loading about 1.4 kg/m2 was the best found.
+# Re-trimmed 2026-12-21 after the lifting-line correction: nose lead, tail incidence and launch only.
 schema_version: 2
 frame: station
 name: reference_open_v2
@@ -32,8 +33,8 @@ joints:
 sections:
   wing_root: {chord_m: 0.1, spar_x_frac: 0.30, incidence_deg: 0.0, airfoil: {naca4: "1408"}}
   wing_tip: {chord_m: 0.0800, spar_x_frac: 0.30, incidence_deg: 0.0, airfoil: {naca4: "1408"}}
-  tail_root: {chord_m: 0.075, spar_x_frac: 0.30, incidence_deg: 0.0, airfoil: {naca4: "0009"}}
-  tail_tip: {chord_m: 0.0600, spar_x_frac: 0.30, incidence_deg: 0.0, airfoil: {naca4: "0009"}}
+  tail_root: {chord_m: 0.075, spar_x_frac: 0.30, incidence_deg: -0.5, airfoil: {naca4: "0009"}}
+  tail_tip: {chord_m: 0.0600, spar_x_frac: 0.30, incidence_deg: -0.5, airfoil: {naca4: "0009"}}
   fin_root: {chord_m: 0.085, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {naca4: "0009"}}
   fin_tip: {chord_m: 0.0595, spar_x_frac: 0.30, incidence_deg: 0, airfoil: {naca4: "0009"}}
 bodies:
@@ -52,6 +53,6 @@ surfaces:
     stations: {rear: fin_root, fin_top: fin_tip}
     structure: {rib_thickness_m: 0.0012, rib_spacing_m: 0.05, le_width_m: 0.002, le_height_m: 0.002, te_width_m: 0.003, te_height_m: 0.0015, balsa_grade: balsa_light}
 masses:
-  nose_trim: {at: ballast, mass_kg: 0.00090, material: lead}
+  nose_trim: {at: ballast, mass_kg: 0.00664, material: lead}
   ballast_c: {at: center, mass_kg: 0.12, material: lead}
-launch: {elevation_deg: 3.0, speed_mps: 12.4}
+launch: {elevation_deg: -7.0, speed_mps: 12.446}

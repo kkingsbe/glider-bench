@@ -15,6 +15,9 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 from typing import Any
 
+from gliderbench.config import BENCHMARK_VERSION
+
+from .classes import build_classes
 from .compare import build_compare
 from .endpoints import ApiError, EndpointStore, list_models
 from .launcher import CommandFactory, RunLauncher
@@ -390,11 +393,14 @@ def _make_handler(
 
             if path == "/api/runs":
                 runs, queue = list_runs_with_queue(runs_dir)
-                self._send_json({"runs": runs, "queue": queue})
+                self._send_json({"runs": runs, "queue": queue, "benchmark_version": BENCHMARK_VERSION})
                 return
             if path == "/api/compare":
                 query = urllib.parse.parse_qs(parsed.query, keep_blank_values=True)
                 self._send_json(build_compare(runs_dir, (query.get("runs") or [None])[0]))
+                return
+            if path == "/api/classes":
+                self._send_json(build_classes())
                 return
             if path == "/api/endpoints":
                 self._send_json({"profiles": store.list_public(), "settings": store.settings()})

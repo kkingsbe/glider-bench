@@ -1,6 +1,7 @@
 # Reference glider for the `foamie` class (hand-built, design v2).
 # 0.8 m span xps-plate flying wing on a carbon-tube spar, 6 mm carbon boom, xps plate tail and fin
-# each stiffened by a taped-on 2 mm spruce rod, 11.8 g of lead in the nose, thrown at 17 m/s.
+# each stiffened by a taped-on 2 mm spruce rod, 13.9 g of lead in the nose, thrown at 17.5 m/s.
+# Re-trimmed 2026-12-21 after the lifting-line correction: nose lead, tail incidence and launch only.
 schema_version: 2
 frame: station
 name: reference_foamie_v2
@@ -46,5 +47,5 @@ surfaces:
     stations: {rear: fin, fin_top: fin}
     structure: {method: plate, plate_material: xps, plate_thickness_m: 0.004}
 masses:
-  nose_weight: {at: nose, mass_kg: 0.0118, material: lead}
-launch: {elevation_deg: 15, speed_mps: 17}
+  nose_weight: {at: nose, mass_kg: 0.01392, material: lead}
+launch: {elevation_deg: 17.5, speed_mps: 17.504}

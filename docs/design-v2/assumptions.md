@@ -123,7 +123,7 @@ None of these has a source for its number, except where the Why column names one
 | 61 | Airfoil polar blend into the post-stall model | cosine ramp 15 to 24 degrees, and -12 to -20 degrees | `airfoils.py`, `_build_polar` | airfoil lift and drag past stall | tuned |
 | 62 | Post-stall model | Viterna-Corrigan, plateau 1.32, lift factor 0.85, drag floor 0.01 | `airfoils.py`, `_viterna_corrigan` | post-stall airfoil forces | textbook form with tuned constants |
 | 63 | Polar drag floor | 0.002 | `airfoils.py`, `_build_polar` | profile drag of every airfoil | numerical |
-| 64 | Transition setting | `n_crit` = 5.5 for every airfoil | `airfoils.py` | every airfoil polar | choice: one setting for all, since the per-method values never reached the polar model and were removed |
+| 64 | Transition setting | `n_crit` = 5.5 for every airfoil | `airfoils.py` | every airfoil polar | choice: one setting for all, since the per-method values never reached the polar model and were removed. No measurement was found that settles the value for a small glider outdoors. It mostly moves the trim: at 9 the Printed and Built-up references recover their distance with the tailplane 0.5 to 1 degree lower, the Open reference recovers about 80 %. `soarsim validate` reports the launch trim for this reason |
 | 65 | Reynolds number floor | 1.5e4 | `aero.py`, `_eval_flat_strips`; `airfoils.py`, `_RE_GRID` | strip polars at low speed | numerical |
 | 66 | Vortex core | 2 % of the chord of the strip the flow is evaluated at, for the trailing legs and the bound segment | `aero.py`, `_build_influence` | the coupled lifting-surface solve | numerical |
 | 67 | Gain limit of the coupling | singular values of the lift system floored at 0.5 (the drag coupling is built from the limited solve) | `aero.py`, `_update_coupling` | near coincident wakes (a box wing, a tip fence) | numerical: caps the response at two near coincident wakes |
@@ -136,7 +136,7 @@ None of these has a source for its number, except where the Why column names one
 | 74 | Bare member drag | skin friction 0.015 on wetted area, 0.18 on frontal area, crossflow coefficient 1.5 (rectangular) or 1.05 (round) | `aero.py`, `_discretize_boom`, `evaluate_forces_and_moments` | drag of every member without a surface | textbook-style values, none cited |
 | 75 | Pod drag | skin friction `0.074 / Re^0.2`, Hoerner form factor `1 + 1.5 / f^1.5 + 7 / f^3` with fineness `f` at least 1.5, crossflow 0.45 | `aero.py`, `evaluate_forces_and_moments` | drag of every body | textbook: written from memory, none cited |
 | 76 | Body Reynolds number floor | 1e4 | same | pod skin friction | numerical |
-| 77 | Stability report constants | cruise CL 0.6, slopes fitted at 0, 2 and 4 degrees, 2 degrees of sideslip at 2 degrees of angle of attack, speed floor 3 m/s | `stability.py` | the figures `soarsim validate` reports. They do not change a flight | choice |
+| 77 | Stability report constants | cruise CL 0.6, slopes fitted at 0, 2 and 4 degrees, 2 degrees of sideslip at 2 degrees of angle of attack, speed floor 3 m/s; launch trim searched from -10 to 12 degrees | `stability.py` | the figures `soarsim validate` reports. They do not change a flight | choice |
 | 78 | Throw curve | 24 J of energy, 0.12 kg effective arm mass | `materials.py`, `THROW_ENERGY_J`, `ARM_EFFECTIVE_MASS_KG` | the launch speed limit | rule: one curve for every class |
 
 ## Not in the register

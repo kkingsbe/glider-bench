@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, useState } from "react";
 import { modeLabel, modelName, startingLabel } from "../lib/format";
+import { classToShow } from "../lib/classes";
 import type { Run } from "./types";
 import s from "./Panels.module.css";
 
@@ -130,7 +131,7 @@ export function QueueSlot({ queued, where, onRemove }: Props) {
           </h2>
           <ul>
             {queued.map((r, i) => {
-              const desc = `${r.model ? modelName(r.model) : "Auto-detect model"} · ${modeLabel(r.mode)} · ${startingLabel(r.starting_design)} · ${r.flight_budget} flight${r.flight_budget === 1 ? "" : "s"}`;
+              const desc = `${r.model ? modelName(r.model) : "Auto-detect model"} · ${classToShow(r.construction_class) ? `${classToShow(r.construction_class)} · ` : ""}${modeLabel(r.mode)} · ${startingLabel(r.starting_design)} · ${r.flight_budget} flight${r.flight_budget === 1 ? "" : "s"}`;
               return (
                 <li key={r.run_id}>
                   <b className="mono" title={r.run_id}>

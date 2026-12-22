@@ -6,8 +6,17 @@ import { DEFAULT_VARIANT, markDefaultLabels, modelLabel } from "./labels";
 import { paretoSteps } from "./pareto";
 import { spreadLabels } from "./runs";
 import { costDomain, logTicks, metreMax, metreTicks } from "./scale";
-import { compareHash, parseRuns, selectionNotes, serializeRuns, unfinishedNote } from "./select";
-import type { Group } from "./types";
+import {
+  compareHash,
+  filterByView,
+  parseRuns,
+  selectionNotes,
+  serializeRuns,
+  unfinishedNote,
+  versionCounts,
+} from "./select";
+import { groupClassId, orderByClass, panelTitle, referenceLabel } from "./panels";
+import type { CompareResponse, Group } from "./types";
 
 describe("selection in the URL", () => {
   it("parses, trims and de-duplicates", () => {
@@ -187,5 +196,109 @@ describe("model labels", () => {
     expect(modelLabel(b!).variant).toBe(DEFAULT_VARIANT);
     const [only] = withModels(["mg-x", "m2", null]);
     expect(modelLabel(only!).variant).toBe("");
+  });
+});
+
+describe("panels by class", () => {
+  const withClass = (id: string | undefined, key: string): Group => {
+    const g: Group = {
+      ...iterativeGroup,
+      key,
+      label: `design v2 · standard track · val split${id && id !== "open" ? ` · ${id} class` : ""}`,
+      conditions: { ...iterativeGroup.conditions, construction_class: id as string },
+    };
+    delete g.class_label;
+    if (id) g.class_id = id;
+    else delete g.class_id;
+    return g;
+  };
+  it("orders Open, Chuck, Built-up, Foamie, Printed, then the v1 classes, keeping the server's order within one", () => {
+    const groups = [
+      withClass("printed", "p"),
+      withClass("balsa_rib", "v1"),
+      withClass("chuck", "c1"),
+      withClass("open", "o1"),
+      withClass("foamie", "f"),
+      withClass("chuck", "c2"),
+      withClass("built_up", "b"),
+      withClass("open", "o2"),
+      withClass("mystery", "x"),
+    ];
+    expect(orderByClass(groups).map((g) => g.key)).toEqual([
+      "o1",
+      "o2",
+      "c1",
+      "c2",
+      "b",
+      "f",
+      "p",
+      "v1",
+      "x",
+    ]);
+    expect(groups[0]!.key).toBe("p"); // the input is not changed
+  });
+  it("reads the class from the conditions when the server sent none, and open when neither has one", () => {
+    expect(groupClassId(withClass(undefined, "k"))).toBe("open");
+    expect(
+      groupClassId({ ...withClass(undefined, "k"), conditions: { construction_class: "foamie" } }),
+    ).toBe("foamie");
+    expect(groupClassId({ conditions: {} })).toBe("open");
+  });
+  it("leads the heading with the class and says it once", () => {
+    expect(panelTitle({ ...withClass("built_up", "k"), class_label: "Built-up" })).toBe(
+      "Built-up · design v2 · standard track · val split",
+    );
+    expect(panelTitle(withClass("chuck", "k"))).toBe(
+      "Chuck · design v2 · standard track · val split",
+    );
+    expect(panelTitle(iterativeGroup)).toBe("Open · Iterative · 20 flights · standard track");
+  });
+  it("names a class reference by its class and leaves other names alone", () => {
+    const chuck = {
+      ...withClass("chuck", "k"),
+      reference: { name: "reference_chuck_v2", score_m: 32 },
+    };
+    expect(referenceLabel(chuck)).toBe("Chuck reference");
+    expect(referenceLabel({ ...chuck, class_id: "built_up", class_label: "Built-up" })).toBe(
+      "Built-up reference",
+    );
+    expect(referenceLabel(iterativeGroup)).toBe("classic_balsa");
+    expect(referenceLabel({ ...chuck, reference: null })).toBe("");
+  });
+});
+
+describe("benchmark version in the response", () => {
+  const archived: Group = { ...oneShotGroup, key: "old", benchmark_version: 1 };
+  const data: CompareResponse = {
+    ...sampleResponse,
+    benchmark_version: 2,
+    groups: [{ ...iterativeGroup, benchmark_version: 2 }, archived],
+    unfinished: [
+      { ...sampleResponse.unfinished[0]!, benchmark_version: 2 },
+      { ...sampleResponse.unfinished[1]!, benchmark_version: 1 },
+    ],
+  };
+  it("counts scored runs on each side", () => {
+    expect(versionCounts(data)).toEqual({
+      current: iterativeGroup.runs.length,
+      archive: oneShotGroup.runs.length,
+    });
+  });
+  it("filters groups and unfinished runs by version", () => {
+    const cur = filterByView(data, "current");
+    expect(cur.groups.map((g) => g.key)).toEqual([iterativeGroup.key]);
+    expect(cur.unfinished.map((u) => u.run_id)).toEqual([sampleResponse.unfinished[0]!.run_id]);
+    const old = filterByView(data, "archive");
+    expect(old.groups.map((g) => g.key)).toEqual(["old"]);
+    expect(old.unfinished.map((u) => u.run_id)).toEqual([sampleResponse.unfinished[1]!.run_id]);
+  });
+  it("treats everything as current when the server sends no version", () => {
+    expect(versionCounts(sampleResponse).archive).toBe(0);
+    expect(filterByView(sampleResponse, "current").groups).toHaveLength(
+      sampleResponse.groups.length,
+    );
+    expect(filterByView({ ...data, benchmark_version: undefined }, "current").groups).toHaveLength(
+      2,
+    );
   });
 });

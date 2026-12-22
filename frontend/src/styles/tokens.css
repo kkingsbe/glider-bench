@@ -39,6 +39,24 @@
   --cat-7: #1266a9;
   --cat-8: #c172b4;
 
+  /* What a glider is made of (3D view), in both themes (white boards are dimmed on the dark one, or the ink lines vanish on them). Kept clear of --live, --break and --ok (`materials.test.ts` checks);
+     the outlines drawn over the parts, not these colours, separate them from the plate. */
+  --mat-balsa-light: #e8d6b0;
+  --mat-balsa: #d9bf92;
+  --mat-balsa-hard: #c4a274;
+  --mat-basswood: #d5cbb8;
+  --mat-spruce: #a8704a;
+  --mat-bamboo: #aaa04e;
+  --mat-carbon: #5b6066;
+  --mat-xps: #8fc3e6;
+  --mat-foamboard: #c2c0b9;
+  --mat-pla: #8a4fd0;
+  --mat-lw-pla: #b9a2e6;
+  --mat-lead: #4f6079;
+  --mat-film: #cfe0ea;
+  --mat-paper: #c2c0b9;
+  --mat-tape: #b89a78;
+
   --font-ui: "Atkinson Hyperlegible Next", system-ui, sans-serif;
   --font-mono: "Atkinson Hyperlegible Mono", ui-monospace, monospace;
   --fs-xs: 12px; /* captions, axis labels, secondary meta */
@@ -92,6 +110,8 @@
   --cat-6: #9a78f2;
   --cat-7: #0f5aa8;
   --cat-8: #cc66b0;
+  --mat-foamboard: #f2f1ec;
+  --mat-paper: #f2f1ec;
   color-scheme: light;
 }
 

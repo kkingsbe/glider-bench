@@ -1,5 +1,6 @@
 import * as Plot from "@observablehq/plot";
 import { fmtMetres } from "../lib/format";
+import { referenceLabel } from "./panels";
 import type { Group } from "./types";
 
 /** Plot inherits type and colour from CSS; marks use CSS variables, so a theme change needs no redraw. */
@@ -20,7 +21,7 @@ export function refMarks(group: Group, anchorX: "x0" | "xEnd"): Plot.Markish[] {
   if (group.reference) {
     lines.push({
       y: group.reference.score_m,
-      text: `${group.reference.name} ${fmtMetres(group.reference.score_m, 1)} m`,
+      text: `${referenceLabel(group)} ${fmtMetres(group.reference.score_m, 1)} m`,
       dash: "2 3",
       dy: -5,
     });

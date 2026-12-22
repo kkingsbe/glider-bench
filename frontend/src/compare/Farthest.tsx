@@ -3,6 +3,7 @@ import { fmtMetres } from "../lib/format";
 import { useDim } from "./highlight";
 import { modelLabel, runSummary } from "./labels";
 import { catVar } from "./palette";
+import { panelTitle, referenceLabel } from "./panels";
 import { metres } from "./format";
 import { metreTicks } from "./scale";
 import { modelRows, runHref } from "./runs";
@@ -78,7 +79,7 @@ function Ruler({ group, max }: { group: Group; max: number }) {
           textAnchor={refLeft ? "end" : "start"}
           dx={refLeft ? -5 : 5}
         >
-          {ref.name} {fmtMetres(ref.score_m, 1)} m
+          {referenceLabel(group)} {fmtMetres(ref.score_m, 1)} m
         </text>
       )}
       {metreTicks(max).map((m) => (
@@ -246,7 +247,7 @@ export function FarthestPanel({
       <div
         className={s.chart}
         role="group"
-        aria-label={`Held-out landings per run, ${group.label}`}
+        aria-label={`Held-out landings per run, ${panelTitle(group)}`}
       >
         <div className={s.axis}>
           <span className={s.axisLab}>model group, run</span>

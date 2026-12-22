@@ -16,7 +16,7 @@ import typer
 from soarsim.airfoils import validate_airfoil
 from soarsim.classes import CLASS_RULES, carbon_stock_mass_kg
 from soarsim.schema import Design, body_to_frame, design_from_yaml, design_version, frame_axes_text
-from soarsim.stability import layout_report, stability_report
+from soarsim.stability import layout_report, stability_report, trim_report
 from soarsim.structure import ValidationResult, validate_design
 from soarsim.viewer import generate_replay_html
 from soarsim.wind import DEV_WIND_PROFILES, get_wind_profile
@@ -147,8 +147,14 @@ def _layout_and_stability_lines(design: Design, res: ValidationResult) -> list[s
             f"(MAC={layout.mac_m:.4f} m, MAC LE x={x_of(layout.mac_le_x_m):+.4f} m)"
         )
 
+    trim = None
     try:
-        stab = stability_report(design, res, layout)
+        from soarsim.aero import AeroModel
+
+        aero_model = AeroModel.from_design(design, res)
+        stab = stability_report(design, res, layout, aero_model)
+        if design_version(design) == 2:
+            trim = trim_report(design, res, aero_model)
     except Exception as exc:  # the aerodynamic model could not be built for this geometry
         lines.append(f"  Stability: not available ({type(exc).__name__}: {exc})")
         return lines
@@ -164,6 +170,13 @@ def _layout_and_stability_lines(design: Design, res: ValidationResult) -> list[s
     )
     lines.append(f"    pitch : static margin {stab.static_margin_frac_mac * 100:+.1f}% MAC ({pitch})")
     lines.append(f"    yaw   : Cn_beta {stab.cn_beta_per_rad:+.4f} /rad ({yaw})")
+    if trim is not None and trim.alpha_deg is None:
+        lines.append(f"  Trim     : at launch speed {trim.airspeed_mps:.1f} m/s, no stable trim in the attached-flow range")
+    elif trim is not None:
+        lines.append(
+            f"  Trim     : at launch speed {trim.airspeed_mps:.1f} m/s, angle of attack {trim.alpha_deg:+.1f} deg, "
+            f"lift {trim.lift_over_weight:+.2f} x weight"
+        )
     return lines
 
 

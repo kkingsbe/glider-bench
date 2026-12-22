@@ -28,12 +28,19 @@ SEED_IDS = [s.seed_id for s in SEEDS]
 
 
 def conditions(mode: str = "iterative", flight_budget: int | None = None, starting_design: str = "starter",
-               track: str = "standard", split: str = "val", design_version: int = 1) -> dict[str, Any]:
+               track: str = "standard", split: str = "val", design_version: int = 1,
+               construction_class: str = "open", benchmark_version: int = 2) -> dict[str, Any]:
+    """Conditions of a run; version 1 is a run saved before the benchmark version existed: no key at all."""
     budget = {"iterative": 20, "sample_efficient": 5, "one_shot": 0}[mode] if flight_budget is None else flight_budget
-    return RunConfig(
-        mode=mode, flight_budget=budget, track=track, split=split, noisy_sensors=False, construction_class="open",
+    cond = RunConfig(
+        mode=mode, flight_budget=budget, track=track, split=split, noisy_sensors=False, construction_class=construction_class,
         allow_python=True, max_turns=100, starting_design=starting_design, design_version=design_version,
     ).conditions()
+    if benchmark_version == 1:
+        cond.pop("benchmark_version")
+    elif benchmark_version != 2:
+        cond["benchmark_version"] = benchmark_version
+    return cond
 
 
 def _wjson(path: Path, data: Any) -> None:
@@ -126,6 +133,8 @@ def write_scored_run(
     sc = scorecard(name, rows, valid=valid, primary=None if rows else score, vs_starter=vs_starter)
     params = {"model": model, "mode": cond["mode"], "starting_design": cond["starting_design"],
               "design_version": cond["design_version"], "budget": cond["flight_budget"], "max_turns": 100}
+    if "benchmark_version" in cond:
+        params["benchmark_version"] = cond["benchmark_version"]
     if model_config:
         params["model_config"] = model_config
     _wjson(d / "run.json", {"run_id": name, "source": "ui", "queued_at": NOW - 4000, "started_at": NOW - 3900, "params": params})
@@ -153,6 +162,8 @@ def write_unfinished_run(root: Path, name: str, *, status: str = "stopped", mode
     params = {"model": model, "mode": cond["mode"], "starting_design": cond["starting_design"],
               "design_version": cond["design_version"], "budget": cond["flight_budget"], "max_turns": 100,
               "track": cond["track"], "split": cond["split"]}
+    if "benchmark_version" in cond:
+        params["benchmark_version"] = cond["benchmark_version"]
     if model_config:
         params["model_config"] = model_config
     _wjson(d / "run.json", {"run_id": name, "source": "ui", "queued_at": NOW - 5000, "started_at": NOW - 4900, "params": params})

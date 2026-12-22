@@ -80,7 +80,7 @@ def test_group_seeds_regimes_reference_and_starter(runs):
     assert g["reference"] == {"name": "classic_balsa", "score_m": 29.33}
     assert g["starter"] == {"score_m": 18.2, "intact_score_m": 17.9}
     other = {g["conditions"]["design_version"]: g for g in data["groups"] if g["conditions"]["track"] == "standard"}
-    assert other[2]["reference"] is None
+    assert other[2]["reference"] == {"name": "reference_open_v2", "score_m": 46.88}  # the open class's own reference
     assert next(g for g in data["groups"] if g["conditions"]["track"] == "thermal")["reference"] is None
     run = g["runs"][0]
     assert len(run["seed_scores_m"]) == N_SEEDS and len(run["seed_breaks"]) == N_SEEDS
@@ -405,3 +405,83 @@ def test_color_index_is_stable_across_selections(runs):
     for sel in ("b1,g1", "g2", "a1,b1"):
         sub = {m["id"]: m["color_index"] for g in compare(runs, sel)["groups"] for m in g["models"]}
         assert sub and all(full[k] == v for k, v in sub.items()), sel
+
+
+def test_groups_carry_the_class_and_its_reference(runs):
+    write_scored_run(runs, "c1", score=20.0, cond=conditions(design_version=2, construction_class="chuck"))
+    write_scored_run(runs, "f1", score=20.0, cond=conditions(design_version=2, construction_class="foamie", track="thermal"))
+    write_scored_run(runs, "b1", score=20.0, cond=conditions(construction_class="balsa_rib"))
+    write_scored_run(runs, "o1", score=20.0)
+    write_scored_run(runs, "old", score=20.0, no_cond=True)
+    data = compare(runs)
+    by_class = {g["class_id"]: g for g in data["groups"] if not g["legacy"] and g["conditions"]["track"] == "standard"}
+    assert set(by_class) == {"chuck", "balsa_rib", "open"}
+    chuck = by_class["chuck"]
+    assert chuck["class_label"] == "Chuck" and by_class["balsa_rib"]["class_label"] == "Balsa rib"
+    assert chuck["reference"] == {"name": "reference_chuck_v2", "score_m": 31.96}
+    assert chuck["starter"] == {"score_m": 4.77, "intact_score_m": None}  # no scorecard gave one
+    assert by_class["balsa_rib"]["reference"] == {"name": "classic_balsa", "score_m": 29.33}  # v1 keeps what it had
+    assert by_class["balsa_rib"]["starter"] is None
+    off_track = next(g for g in data["groups"] if g["conditions"]["track"] == "thermal")
+    assert off_track["class_id"] == "foamie" and off_track["reference"] is None and off_track["starter"] is None
+    legacy = next(g for g in data["groups"] if g["legacy"])
+    assert legacy["class_id"] == "open" and legacy["class_label"] == "Open"
+
+
+def test_scorecard_starter_wins_over_the_class_starter(runs):
+    vs = {"mean_delta_m": 3.0, "ci95_low_m": 1.0, "ci95_high_m": 5.0, "starter_score_m": 5.5, "starter_intact_score_m": 5.1}
+    write_scored_run(runs, "c1", score=20.0, vs_starter=vs, cond=conditions(design_version=2, construction_class="chuck"))
+    (g,) = compare(runs)["groups"]
+    assert g["starter"] == {"score_m": 5.5, "intact_score_m": 5.1}
+
+
+def test_benchmark_version_fields_and_separate_groups(runs):
+    new, old = conditions(), conditions(benchmark_version=1)
+    assert new["benchmark_version"] == 2 and "benchmark_version" not in old
+    write_scored_run(runs, "n1", model=QWEN, model_config=QWEN_A, score=20.0, cond=new)
+    write_scored_run(runs, "o1", model=QWEN, model_config=QWEN_A, score=21.0, cond=old)
+    write_scored_run(runs, "o2", model=QWEN, model_config=QWEN_A, score=22.0, cond=old, no_cond=True)  # saved with no conditions at all
+    write_unfinished_run(runs, "un", status="stopped", model=QWEN, model_config=QWEN_A, cond=new)
+    write_unfinished_run(runs, "uo", status="stopped", model=QWEN, model_config=QWEN_A, cond=old)
+    data = compare(runs)
+    assert data["benchmark_version"] == 2
+    versions = sorted((g["benchmark_version"], g["legacy"], sorted(r["run_id"] for r in g["runs"])) for g in data["groups"])
+    assert versions == [(1, False, ["o1"]), (1, True, ["o2"]), (2, False, ["n1"])]
+    by_id = {u["run_id"]: u for u in data["unfinished"]}
+    assert by_id["un"]["benchmark_version"] == 2 and by_id["uo"]["benchmark_version"] == 1
+    group_ver = {g["key"]: g["benchmark_version"] for g in data["groups"]}
+    assert group_ver[by_id["un"]["group_key"]] == 2  # a new unfinished run lands in the current group
+    assert group_ver[by_id["uo"]["group_key"]] == 1  # an old one never lands in it
+    assert by_id["uo"]["group_key"] != by_id["un"]["group_key"]
+
+
+def test_archived_v2_group_has_no_class_reference(runs):
+    """The class references were measured under the current benchmark version: an archived group gets none."""
+    chuck = dict(design_version=2, construction_class="chuck")
+    write_scored_run(runs, "new", model=QWEN, model_config=QWEN_A, score=20.0, cond=conditions(**chuck))
+    write_scored_run(runs, "old", model=QWEN, model_config=QWEN_A, score=21.0, cond=conditions(benchmark_version=1, **chuck))
+    by_version = {g["benchmark_version"]: g for g in build_compare(runs, None, now=NOW)["groups"]}
+    assert by_version[2]["reference"]["name"] == "reference_chuck_v2" and by_version[2]["starter"] is not None
+    assert by_version[1]["reference"] is None and by_version[1]["starter"] is None
+
+
+def test_unfinished_run_without_a_recorded_version_is_version_one(runs):
+    write_scored_run(runs, "n1", model=QWEN, model_config=QWEN_A, score=20.0)
+    write_scored_run(runs, "o1", model=QWEN, model_config=QWEN_A, score=21.0, cond=conditions(benchmark_version=1))
+    d = write_unfinished_run(runs, "q", model=QWEN, model_config=QWEN_A, cond=conditions(benchmark_version=1))
+    assert "benchmark_version" not in json.loads((d / "run.json").read_text())["params"]
+    (d / "live_state.json").unlink()
+    (d / "live_state.json").write_text(json.dumps({"status": "failed", "benchmark_version": 2}), encoding="utf-8")
+    only_live = {u["run_id"]: u for u in compare(runs)["unfinished"]}["q"]
+    assert only_live["benchmark_version"] == 2  # the live state counts when the queue record is silent
+    (d / "live_state.json").write_text(json.dumps({"status": "failed"}), encoding="utf-8")
+    data = compare(runs)
+    q = {u["run_id"]: u for u in data["unfinished"]}["q"]
+    assert q["benchmark_version"] == 1
+    assert {g["key"]: g["benchmark_version"] for g in data["groups"]}[q["group_key"]] == 1
+
+
+def test_http_compare_carries_the_server_version(server):
+    srv, runs_dir = server
+    st, data = http_get(srv, "/api/compare")
+    assert st == 200 and data["benchmark_version"] == 2 and data["groups"] == []

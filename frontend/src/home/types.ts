@@ -23,6 +23,9 @@ export interface Run {
   endpoint?: string | null;
   mode: string;
   design_version?: number;
+  /** The benchmark version the run was scored under; an older server sends none (then current). */
+  benchmark_version?: number;
+  construction_class?: string | null;
   starting_design?: string | null;
   turn: number;
   max_turns?: number | null;
@@ -45,6 +48,8 @@ export interface QueueState {
 }
 
 export interface RunsResponse {
+  /** The server's own benchmark version; an older server sends none. */
+  benchmark_version?: number;
   runs: Run[];
   queue: QueueState;
 }

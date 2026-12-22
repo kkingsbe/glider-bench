@@ -312,6 +312,60 @@
         "PYTHONPATH": "C:\\Users\\Kyle\\Documents\\code\\glider-bench\\.claude\\worktrees\\frontend-legacy\\src"
       },
       "port": 8809
+    },
+    {
+      "name": "mission-control-classes",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "./.pytest_tmp_claude/mc_classes/runs",
+        "--port",
+        "8811"
+      ],
+      "env": {
+        "GLIDERBENCH_HOME": "./.pytest_tmp_claude/mc_classes/home",
+        "GLIDERBENCH_DEFAULT_BASE_URL": "http://127.0.0.1:9/v1"
+      },
+      "port": 8811
+    },
+    {
+      "name": "mission-control-viewer",
+      "runtimeExecutable": ".venv/Scripts/python.exe",
+      "runtimeArgs": [
+        "-m",
+        "gliderbench.runner",
+        "ui",
+        "--runs-dir",
+        "./.pytest_tmp_claude/viewer/runs",
+        "--port",
+        "8812"
+      ],
+      "env": {
+        "GLIDERBENCH_HOME": "./.pytest_tmp_claude/viewer/home",
+        "GLIDERBENCH_DEFAULT_BASE_URL": "http://127.0.0.1:9/v1"
+      },
+      "port": 8812
+    },
+    {
+      "name": "frontend-viewer",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5174",
+        "--strictPort"
+      ],
+      "env": {
+        "MC_API_URL": "http://127.0.0.1:8812"
+      },
+      "port": 5174
     }
   ]
 }

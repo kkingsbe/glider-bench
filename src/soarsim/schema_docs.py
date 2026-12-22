@@ -248,7 +248,9 @@ _V2_RULES = f"""\
     "Run `soarsim validate design.yaml` after editing. Besides the checks above it reports, in the\n"
     "same station frame: where the nose, the tail and each surface sit, the CG as a percentage of\n"
     "the main wing's mean aerodynamic chord (MAC), the neutral point, the pitch static margin\n"
-    "(positive is stable) and the yaw stability derivative `Cn_beta` (positive is stable)."
+    "(positive is stable) and the yaw stability derivative `Cn_beta` (positive is stable). `Trim` is the\n"
+    "angle of attack at which the pitching moment is zero at the launch speed, and the lift there as a\n"
+    "multiple of the weight. Above 1 the flight path curves up after release, below 1 it curves down."
 )
 
 

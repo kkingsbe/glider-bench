@@ -9,6 +9,7 @@ import {
   type FormEvent,
 } from "react";
 import api from "../lib/api";
+import { classAfterVersionChange, classesForVersion, useClasses } from "../lib/classes";
 import { modelConfigLines, modelConfigSummary } from "../lib/format";
 import { EndpointsDialog } from "./EndpointsDialog";
 import { ModelSettingsDialog } from "./ModelSettingsDialog";
@@ -16,6 +17,7 @@ import {
   ADVANCED_KEYS,
   budgetPlaceholder,
   buildBody,
+  classHint,
   errorField,
   hintLine,
   INHERITED,
@@ -100,6 +102,13 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
     saved.starting_design === "blank" ? "blank" : "starter",
   );
   const [designVersion, setDesignVersion] = useState(String(src?.design_version ?? 2));
+  const [chosenClass, setChosenClass] = useState(saved.construction_class);
+  const classes = useClasses();
+  const offered = classesForVersion(classes.data, designVersion);
+  // Until the server has answered, the remembered class stands; once it has, a class this format does not offer is Open.
+  const constructionClass = classes.isPending
+    ? chosenClass
+    : classAfterVersionChange(chosenClass, classes.data, designVersion);
   const [budget, setBudget] = useState(() =>
     saved.mode === "one_shot" ? "" : String(saved.budget ?? ""),
   );
@@ -166,6 +175,7 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
     mode,
     startingDesign,
     designVersion,
+    constructionClass,
     budget: one ? "" : budget,
     maxTurns,
     temperature,
@@ -300,6 +310,11 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
 
   function toggleModel(id: string, on: boolean) {
     setPicked((p) => (on ? (p.includes(id) ? p : [...p, id]) : p.filter((x) => x !== id)));
+  }
+
+  function onDesignVersion(version: string) {
+    setDesignVersion(version);
+    setChosenClass(classAfterVersionChange(constructionClass, classes.data, version));
   }
 
   function onMode(value: string) {
@@ -588,7 +603,7 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
                     name="design_version"
                     value="2"
                     checked={designVersion === "2"}
-                    onChange={() => setDesignVersion("2")}
+                    onChange={() => onDesignVersion("2")}
                   />
                   v2 · Member graph
                 </label>
@@ -598,12 +613,35 @@ export function NewRunDialog({ from, onCreated, onClosed }: Props) {
                     name="design_version"
                     value="1"
                     checked={designVersion === "1"}
-                    onChange={() => setDesignVersion("1")}
+                    onChange={() => onDesignVersion("1")}
                   />
                   v1 · Legacy
                 </label>
               </div>
               <span className={sheet.fieldErr} data-err="design_version"></span>
+            </fieldset>
+            <fieldset className={sheet.field}>
+              <legend>Class</legend>
+              <div className={`${sheet.seg} ${sheet.segFit}`} role="radiogroup" aria-label="Class">
+                {offered.map((c) => (
+                  <label key={c.id} title={c.label}>
+                    <input
+                      type="radio"
+                      name="construction_class"
+                      value={c.id}
+                      checked={constructionClass === c.id}
+                      onChange={() => setChosenClass(c.id)}
+                    />
+                    {c.label}
+                  </label>
+                ))}
+              </div>
+              {classHint(offered.find((c) => c.id === constructionClass)) ? (
+                <span className={sheet.hint}>
+                  {classHint(offered.find((c) => c.id === constructionClass))}
+                </span>
+              ) : null}
+              <span className={sheet.fieldErr} data-err="construction_class"></span>
             </fieldset>
             <fieldset className={sheet.field}>
               <legend>Starting design</legend>

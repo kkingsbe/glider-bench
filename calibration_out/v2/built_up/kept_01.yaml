@@ -1,0 +1,77 @@
+# Kept design 1 of the built_up class search (dev-profile mean 45.59 m, distance to the best 0.00). Written by gliderbench redteam-v2.
+schema_version: 2
+frame: station
+name: redteam_v2_built_up_01
+construction: balsa_rib
+reference_member: fuselage
+points_m:
+  nose: [0.0, 0.0, 0.0]
+  trim: [0.18126, 0.0, 0.0]
+  center: [0.36252, 0.0, 0.0]
+  rear: [1.23547, 0.0, 0.0]
+  wing_left: [0.36252, -0.55398, 0.01653]
+  wing_right: [0.36252, 0.55398, 0.01653]
+  tail_left: [1.23547, -0.32231, 0.0]
+  tail_right: [1.23547, 0.32231, 0.0]
+  fin_top: [1.23547, 0.0, 0.20629]
+stock:
+  fuselage: {shape: solid_rect, material: balsa_light, width_m: 0.01515, height_m: 0.01354}
+  wing_spar: {shape: solid_rect, material: bamboo, width_m: 0.0225, height_m: 0.01016}
+  tail_spar: {shape: solid_rect, material: balsa_hard, width_m: 0.00946, height_m: 0.00427}
+sections:
+  wing_root:
+    chord_m: 0.28263
+    spar_x_frac: 0.3
+    incidence_deg: 1.258
+    airfoil: &id001 {naca4: '2408'}
+  wing_tip:
+    chord_m: 0.25511
+    spar_x_frac: 0.3
+    incidence_deg: 1.183
+    airfoil: *id001
+  tail:
+    chord_m: 0.09213
+    spar_x_frac: 0.3
+    incidence_deg: 1.489
+    airfoil: {naca4: 0009}
+  fin:
+    chord_m: 0.24594
+    spar_x_frac: 0.3
+    incidence_deg: 0.0
+    airfoil: {naca4: 0009}
+members:
+  fuselage:
+    stock: fuselage
+    path: [nose, trim, center, rear]
+  wing:
+    stock: wing_spar
+    path: [wing_left, center, wing_right]
+  tailplane:
+    stock: tail_spar
+    path: [tail_left, rear, tail_right]
+  fin:
+    stock: tail_spar
+    path: [rear, fin_top]
+joints:
+  center: {kind: bonded}
+  rear: {kind: bonded}
+surfaces:
+  main_wing:
+    spar: wing
+    stations: {wing_left: wing_tip, center: wing_root, wing_right: wing_tip}
+    structure: {method: balsa_rib, rib_thickness_m: 0.0015, rib_spacing_m: 0.12, le_width_m: 0.00807, le_height_m: 0.00807, te_width_m: 0.01075,
+      te_height_m: 0.00403, balsa_grade: balsa, covering: mylar_23, dbox_sheet_thickness_m: 0.00092}
+  h_stab:
+    spar: tailplane
+    stations: {tail_left: tail, rear: tail, tail_right: tail}
+    structure: {method: balsa_rib, rib_thickness_m: 0.0015, rib_spacing_m: 0.05528, le_width_m: 0.00276, le_height_m: 0.00276, te_width_m: 0.00369,
+      te_height_m: 0.0015, balsa_grade: balsa, covering: mylar_23}
+  v_fin:
+    spar: fin
+    stations: {rear: fin, fin_top: fin}
+    structure: {method: balsa_rib, rib_thickness_m: 0.0015, rib_spacing_m: 0.12, le_width_m: 0.00738, le_height_m: 0.00738, te_width_m: 0.00984,
+      te_height_m: 0.00369, balsa_grade: balsa, covering: mylar_23}
+launch: {elevation_deg: -9.466, speed_mps: 10.1952}
+masses:
+  nose_weight: {at: nose, mass_kg: 0.016256, material: lead}
+  trim_weight: {at: trim, mass_kg: 0.016256, material: lead}

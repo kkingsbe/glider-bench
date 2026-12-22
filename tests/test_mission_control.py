@@ -13,6 +13,7 @@ from pathlib import Path
 
 import pytest
 
+from gliderbench.config import BENCHMARK_VERSION
 from gliderbench.mission_control import create_mission_control_server
 from gliderbench.mission_control.runs import derive_status, list_runs, list_runs_with_queue
 
@@ -305,7 +306,7 @@ def test_create_run_writes_run_json_and_queues(env):
     assert rj["started_at"] is None and rj["pid"] is None and isinstance(rj["queued_at"], float)
     assert rj["params"] == {
         "endpoint": "ep1", "base_url": "http://127.0.0.1:9/v1", "model": "org/Some-Model", "mode": "one_shot",
-        "starting_design": "starter", "design_version": 2, "budget": 0, "max_turns": 7, "temperature": 0.2, "max_tokens": 512,
+        "starting_design": "starter", "design_version": 2, "benchmark_version": 2, "budget": 0, "max_turns": 7, "temperature": 0.2, "max_tokens": 512,
         "allow_python": False, "stream": False,
     }
     assert "sk-secret-123" not in json.dumps(rj)
@@ -835,6 +836,7 @@ def test_state_route_has_new_meta_fields(env):
     assert meta["status"] == "queued" and meta["can_stop"] is True and meta["source"] == "ui"
     assert meta["endpoint"] == "local" and meta["params"]["mode"] == "iterative" and meta["error"] is None
     assert set(state) == {"meta", "design", "messages", "flights", "scorecard", "eval_replays"}
+    assert meta["construction_class"] == "open"
     assert env.get("/api/run/zzz/state")[0] == 404
 
 
@@ -897,6 +899,27 @@ def test_paths_shape_downsample_and_breaks(env):
         {"name": "calm_dead_air", "regime": "calm", "x_land_m": 29.1, "structural_failure": False},
         {"name": "gusty_head", "regime": "gusty", "x_land_m": 3.0, "structural_failure": True},
     ]
+
+
+def test_paths_reference_follows_the_design_version_and_class(env):
+    from gliderbench.mission_control.runs import _run_reference
+
+    env.start()
+    d = _make_paths_run(env.runs, with_scorecard=True)
+    v2 = {"design_version": 2, "track": "standard", "split": "val", "benchmark_version": 2}
+    chuck = {"name": "Chuck reference", "primary_score_m": 31.96}
+    archived = {"design_version": 2, "track": "standard", "split": "val", "construction_class": "chuck"}
+    assert _run_reference(d, {"conditions": archived}, {}) is None  # scored before the class references were measured
+    assert _run_reference(d, {"conditions": {**v2, "construction_class": "chuck"}}, {}) == chuck
+    assert _run_reference(d, {"conditions": v2}, {})["name"] == "Open reference"
+    assert _run_reference(d, {"conditions": {**v2, "construction_class": "built_up", "split": "test"}}, {}) is None
+    assert _run_reference(d, {"conditions": {"design_version": 1}}, {}) == {"name": "classic_balsa", "primary_score_m": 29.33}
+    assert _run_reference(d, {}, {}) == {"name": "classic_balsa", "primary_score_m": 29.33}  # no version recorded: v1
+
+    # a run still in flight has no summary: the class comes from what it was queued with
+    wjson(d / "run.json", {"run_id": "pr", "params": {"design_version": 2, "construction_class": "chuck", "benchmark_version": 2}})
+    st, body = env.get("/api/run/pr/paths")
+    assert st == 200 and body["reference"] == chuck
 
 
 def test_paths_without_scorecard_and_cache_invalidation(env):
@@ -1247,3 +1270,126 @@ def test_default_command_passes_inherited_settings(tmp_path):
         del rj["params"][k]
     cmd = default_command(tmp_path, rj)
     assert not {"--track", "--split", "--noisy-sensors", "--class", "--python-sandbox"} & set(cmd)
+
+
+# ---------------------------------------------------------------------------
+# construction classes
+# ---------------------------------------------------------------------------
+
+def test_runs_and_state_name_the_construction_class(env):
+    env.start()
+    make_run(env.runs, "from_conditions", run_json={"queued_at": 1.0, "params": {"construction_class": "open"}},
+             live={"status": "completed", "updated_at": 5.0},
+             summary={"conditions": {"construction_class": "foamie", "design_version": 2}})
+    make_run(env.runs, "from_params", run_json={"queued_at": 2.0, "params": {"construction_class": "chuck"}})
+    make_run(env.runs, "from_live", live={"status": "completed", "updated_at": 4.0, "construction_class": "printed"})
+    make_run(env.runs, "none_recorded", live={"status": "completed", "updated_at": 3.0})
+    st, listing = env.get("/api/runs")
+    assert st == 200
+    got = {r["run_id"]: r["construction_class"] for r in listing["runs"]}
+    assert got == {"from_conditions": "foamie", "from_params": "chuck", "from_live": "printed", "none_recorded": "open"}
+    assert listing["queue"]["queued"] == ["from_params"]  # a queued run is an item of `runs` too
+    for rid, cls in got.items():
+        st, state = env.get(f"/api/run/{rid}/state")
+        assert st == 200 and state["meta"]["construction_class"] == cls
+
+
+def test_a_queued_ui_run_keeps_its_class(env):
+    env.start()
+    rid = env.post("/api/runs", {"endpoint": "local", "name": "ch", "construction_class": "chuck"})[1]["run_ids"][0]
+    assert {r["run_id"]: r for r in env.get("/api/runs")[1]["runs"]}[rid]["construction_class"] == "chuck"
+    assert env.get(f"/api/run/{rid}/state")[1]["meta"]["construction_class"] == "chuck"
+
+
+def test_classes_route(env):
+    env.start()
+    st, body = env.get("/api/classes")
+    assert st == 200
+    assert body["default_design_version"] == 2 and list(body["versions"]) == ["2", "1"]
+    v2 = {c["id"]: c for c in body["versions"]["2"]}
+    assert list(v2) == ["open", "chuck", "built_up", "foamie", "printed"]
+    chuck = v2["chuck"]
+    assert chuck["label"] == "Chuck" and chuck["intent"] == "Solid sheet balsa only, small, no ribs or covering."
+    assert chuck["max_span_m"] == 0.6 and chuck["carbon_limit_g"] == 0.0
+    assert chuck["rules"] == "Plate · span up to 0.60 m · no carbon"
+    assert chuck["reference"] == {"name": "reference_chuck_v2", "score_m": 31.96} and chuck["starter_score_m"] == 4.77
+    assert v2["built_up"]["label"] == "Built-up" and v2["built_up"]["carbon_limit_g"] == 20.0
+    assert v2["open"]["carbon_limit_g"] is None and v2["open"]["rules"] is None
+    v1 = {c["id"]: c for c in body["versions"]["1"]}
+    assert list(v1) == ["open", "balsa_rib", "foamboard", "printed_pla"]
+    assert v1["balsa_rib"]["label"] == "Balsa rib" and v1["printed_pla"]["label"] == "Printed PLA"
+    for c in v1.values():
+        assert c["rules"] is None and c["max_span_m"] == 1.5 and c["carbon_limit_g"] is None
+        assert c["reference"] is None and c["starter_score_m"] is None and c["intent"]
+
+
+def test_classes_without_a_references_file(env, monkeypatch):
+    from gliderbench import redteam_v2
+
+    monkeypatch.setattr(redteam_v2, "CLASS_REFERENCES_PATH", env.runs / "missing.json")
+    redteam_v2.load_class_references.cache_clear()
+    try:
+        env.start()
+        body = env.get("/api/classes")[1]
+        assert all(c["reference"] is None and c["starter_score_m"] is None for c in body["versions"]["2"])
+    finally:
+        redteam_v2.load_class_references.cache_clear()
+
+
+def test_queued_run_reports_the_benchmark_version(env):
+    env.start()
+    assert env.post("/api/runs", {"endpoint": "local", "name": "bv_new"})[0] == 201
+    params = json.loads((env.runs / "bv_new" / "run.json").read_text())["params"]
+    assert params["benchmark_version"] == BENCHMARK_VERSION == 2
+    st, listing = env.get("/api/runs")
+    assert listing["benchmark_version"] == 2
+    assert [r["benchmark_version"] for r in listing["runs"]] == [2]
+    assert env.get("/api/run/bv_new/state")[1]["meta"]["benchmark_version"] == 2
+
+
+def test_run_benchmark_version_resolution_and_default(env):
+    env.start()
+    # a run that recorded nothing (an old run, or a CLI run on an old checkout) is version 1
+    (env.runs / "bv_none").mkdir(parents=True)
+    (env.runs / "bv_none" / "run.json").write_text(json.dumps({"run_id": "bv_none", "params": {"mode": "iterative"}}), encoding="utf-8")
+    # live state alone says 2; saved conditions win over it
+    (env.runs / "bv_live").mkdir()
+    (env.runs / "bv_live" / "live_state.json").write_text(json.dumps({"run_id": "bv_live", "status": "failed", "benchmark_version": 2}), encoding="utf-8")
+    (env.runs / "bv_cond").mkdir()
+    (env.runs / "bv_cond" / "live_state.json").write_text(json.dumps({"run_id": "bv_cond", "status": "completed", "benchmark_version": 2}), encoding="utf-8")
+    (env.runs / "bv_cond" / "run_summary.json").write_text(json.dumps({"conditions": {"mode": "iterative", "benchmark_version": 1}}), encoding="utf-8")
+    st, listing = env.get("/api/runs")
+    assert st == 200 and listing["benchmark_version"] == 2
+    by_id = {r["run_id"]: r["benchmark_version"] for r in listing["runs"]}
+    assert by_id == {"bv_none": 1, "bv_live": 2, "bv_cond": 1}
+    assert env.get("/api/run/bv_none/state")[1]["meta"]["benchmark_version"] == 1
+    assert env.get("/api/run/bv_live/state")[1]["meta"]["benchmark_version"] == 2
+
+
+# ---------------------------------------------------------------------------
+# Airframe parts in the design snapshot
+# ---------------------------------------------------------------------------
+
+@pytest.mark.parametrize("name", ["classic_balsa.yaml", "reference_built_up_v2.yaml"])
+def test_design_mesh_carries_parts(name):
+    from gliderbench.mission_control.runs import _load_design_snapshot
+
+    mesh = _load_design_snapshot(Path(__file__).resolve().parents[1] / "examples" / name)["mesh"]
+    assert mesh["parts"] and mesh["outlines"]
+    # The strobes and the camera framing still use these.
+    assert mesh["booms"] and mesh["panels"] and len(mesh["cg_m"]) == 3
+    assert len(json.dumps(mesh)) < 60_000
+
+
+def test_design_survives_a_drawing_failure(tmp_path, monkeypatch):
+    from gliderbench.mission_control import runs
+
+    def broken(design, validation):
+        raise RuntimeError("no idea what this looks like")
+
+    monkeypatch.setattr(runs, "describe_airframe", broken)
+    path = tmp_path / "design.yaml"
+    path.write_bytes((Path(__file__).resolve().parents[1] / "examples/reference_printed_v2.yaml").read_bytes())
+    snapshot = runs._load_design_snapshot(path)
+    assert snapshot["valid"] and not snapshot["errors"] and snapshot["mass_kg"] > 0
+    assert snapshot["mesh"]["panels"] and "parts" not in snapshot["mesh"]

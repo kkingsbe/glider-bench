@@ -39,6 +39,7 @@ from gliderbench.cost import (
     summarize_cost,
 )
 from gliderbench.config import (
+    BENCHMARK_VERSION,
     EFFICIENCY_CHECKPOINTS,
     RunConfig,
     evaluation_fingerprint,
@@ -890,6 +891,7 @@ def run_openai_agent(
                 "construction_class": allowed_construction or "open",
                 "starting_design": starting_design,
                 "design_version": design_version,
+                "benchmark_version": BENCHMARK_VERSION,
                 "python_sandbox": python_sandbox,
                 "model_config": model_config,
             },
@@ -934,6 +936,7 @@ def run_openai_agent(
             "mode": mode_cur,
             "starting_design": starting_cur,
             "design_version": design_version,
+            "benchmark_version": BENCHMARK_VERSION,
             "flight_budget": budget_cur,
             "flights_used": flights_used,
             "submitted": submitted_now,

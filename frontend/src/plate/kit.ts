@@ -54,7 +54,7 @@ export class PlateKit {
   applyPalette(): void {
     for (const m of this.roleMats) {
       const r = m.userData.role as Role | undefined;
-      if (r && this.pal[r]) m.color.set(this.pal[r]);
+      if (r && this.pal[r]) this.tint(m, r);
     }
     for (const set of this.arrowSets)
       for (const a of set) a.setColor(new THREE.Color(this.pal.ink2));
@@ -62,19 +62,25 @@ export class PlateKit {
 
   /** Give a material its colour role: it takes the palette's colour now and after every theme change. */
   reg<T extends RoleMaterial>(m: T, role: Role): T {
-    m.userData.role = role;
     this.roleMats.add(m);
-    m.color.set(this.pal[role]);
+    this.setRole(m, role);
     return m;
   }
   setRole(m: RoleMaterial, role: Role): void {
     m.userData.role = role;
-    m.color.set(this.pal[role]);
+    this.tint(m, role);
+  }
+  private tint(m: RoleMaterial, role: Role): void {
+    m.color.set(this.pal[role]).multiplyScalar((m.userData.gain as number | undefined) ?? 1);
   }
   basicMat = (role: Role, opts: THREE.MeshBasicMaterialParameters = {}) =>
     this.reg(new THREE.MeshBasicMaterial(opts), role);
-  lambertMat = (role: Role, opts: THREE.MeshLambertMaterialParameters = {}) =>
-    this.reg(new THREE.MeshLambertMaterial(opts), role);
+  /** `gain` scales the colour before it is lit. */
+  lambertMat = (role: Role, opts: THREE.MeshLambertMaterialParameters = {}, gain = 1) => {
+    const m = new THREE.MeshLambertMaterial(opts);
+    m.userData.gain = gain;
+    return this.reg(m, role);
+  };
   lineMat = (role: Role, opts: THREE.LineBasicMaterialParameters = {}) =>
     this.reg(new THREE.LineBasicMaterial(opts), role);
   fatMat(role: Role, linewidth: number, opts: Record<string, unknown> = {}): LineMaterial {

@@ -3,6 +3,7 @@ termination states, private seeds, paired statistics, sweep resume and leaderboa
 
 from __future__ import annotations
 
+import dataclasses
 import json
 import os
 import subprocess
@@ -863,3 +864,24 @@ def test_mission_control_reads_break_events_from_real_flight_logs(tmp_path: Path
     s = _summarize_flight_dir(ws_dir, {"run_index": 13, "wind": "gusty", "out_dir": "runs/r13"})
     assert s["structural_failure"] is True and s["break_component"] == "surface:v_fin:single"
     assert s["x_land_m"] == 0.561 and s["termination"] == "ground_contact" and s["has_airframe_record"] is False
+
+
+def test_benchmark_version_is_a_condition_not_a_setting() -> None:
+    import inspect
+
+    from gliderbench.config import BENCHMARK_VERSION, condition_key, run_fingerprint
+
+    assert BENCHMARK_VERSION == 2
+    rc = resolve_run_config()
+    assert rc.benchmark_version == BENCHMARK_VERSION and rc.conditions()["benchmark_version"] == 2
+    assert "benchmark_version" not in inspect.signature(resolve_run_config).parameters
+    # a saved run's own conditions are returned as they were: an old run has no version, so it reads as 1
+    old = {k: v for k, v in rc.conditions().items() if k != "benchmark_version"}
+    assert infer_conditions({"conditions": old}) == old
+    assert infer_conditions({"conditions": old}).get("benchmark_version", 1) == 1
+    assert "benchmark_version" not in infer_conditions({"mode": "iterative"}, {"seed_results": [{"seed_id": 1}]})
+    assert condition_key(old) != condition_key(rc.conditions())
+    assert condition_label(old) == condition_label(rc.conditions())  # the label does not change
+    # a sweep must not reuse a result from an older benchmark
+    kw = dict(model="m", base_url="http://x", temperature=0.6, max_tokens=4096, prompt_fingerprint="p")
+    assert run_fingerprint(rc, **kw) != run_fingerprint(dataclasses.replace(rc, benchmark_version=1), **kw)

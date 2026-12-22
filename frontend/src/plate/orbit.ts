@@ -46,9 +46,9 @@ export function orbitPosition(o: Orbit, target: Vec3): Vec3 {
   ];
 }
 
-/** Zoom range in metres of camera distance. */
+/** Zoom range in metres of camera distance. The model inspector goes close enough for an airfoil to fill the view. */
 export const distRange = (view: PlateView): [number, number] =>
-  view === "exposure" ? [0.6, 120] : view === "replay" ? [3, 40] : [0.6, 40];
+  view === "exposure" ? [0.6, 120] : view === "replay" ? [3, 40] : [0.15, 40];
 
 /**
  * Same feel as three's OrbitControls (what the old viewer used): grab the scene and turn it with the pointer, one full turn per viewport height.

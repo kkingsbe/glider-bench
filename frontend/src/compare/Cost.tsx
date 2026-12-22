@@ -4,6 +4,7 @@ import { useNavigate } from "react-router";
 import { fmtMetres } from "../lib/format";
 import { useDim } from "./highlight";
 import { modelLabel } from "./labels";
+import { panelTitle } from "./panels";
 import { lackReason, measureDef, runsLacking } from "./measures";
 import { catVar } from "./palette";
 import { paretoSteps, type CostPoint } from "./pareto";
@@ -158,7 +159,7 @@ export function CostPanel({
           marks,
         } satisfies Plot.PlotOptions,
         tags,
-        label: `Held-out score against ${def.axis.toLowerCase()}, ${group.label}. Dots are runs, rings are model-group means, the step line is the cost-score frontier.`,
+        label: `Held-out score against ${def.axis.toLowerCase()}, ${panelTitle(group)}. Dots are runs, rings are model-group means, the step line is the cost-score frontier.`,
       };
     },
     [group, measure, domain, yMax, def, placeable],

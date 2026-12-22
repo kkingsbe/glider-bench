@@ -119,7 +119,12 @@ export interface Conditions {
 export interface Group {
   key: string;
   label: string;
+  /** The group's construction class; missing from an older server (then `conditions.construction_class`, else open). */
+  class_id?: string;
+  class_label?: string;
   conditions: Conditions;
+  /** Missing from an older server (then current). */
+  benchmark_version?: number;
   legacy: boolean;
   iterative: boolean;
   seeds: SeedInfo[];
@@ -138,6 +143,7 @@ export interface UnfinishedRun {
   model: string;
   model_group: string | null;
   group_key: string | null;
+  benchmark_version?: number;
 }
 
 export interface Pair {
@@ -156,6 +162,8 @@ export interface Pair {
 }
 
 export interface CompareResponse {
+  /** The server's own benchmark version; an older server sends none. */
+  benchmark_version?: number;
   generated_at: number;
   selection: Selection;
   groups: Group[];

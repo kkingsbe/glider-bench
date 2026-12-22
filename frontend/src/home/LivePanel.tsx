@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from "react";
 import api from "../lib/api";
+import { classToShow } from "../lib/classes";
 import { fmtDuration, fmtMass, fmtMm, modeLabel, modelName, startingLabel } from "../lib/format";
 import { LIVE_STATUSES } from "../lib/status";
 import { PlateMount } from "../plate/PlateMount";
@@ -177,7 +178,7 @@ export function LivePanel({ id, run, queued, onRemove, onStop, refresh, toast, h
     m.max_turns && m.max_turns > 0
       ? Math.min(100, Math.max(0, ((m.turn ?? 0) / m.max_turns) * 100)).toFixed(1)
       : "";
-  const who = `${m.model ? modelName(m.model) : "Auto-detect model"} · ${modeLabel(m.mode)} · ${startingLabel(m.starting_design)}`;
+  const who = `${m.model ? modelName(m.model) : "Auto-detect model"} · ${classToShow(m.construction_class) ? `${classToShow(m.construction_class)} · ` : ""}${modeLabel(m.mode)} · ${startingLabel(m.starting_design)}`;
   const act = activityText(m);
   const d = design;
   const cg = d?.cg_frame_m ?? d?.cg_m;

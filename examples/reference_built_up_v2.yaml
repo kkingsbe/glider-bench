@@ -1,6 +1,7 @@
 # Reference glider for the built_up class (hand-built, balsa rib and covering with a sheeted D-box).
 # 0.9 m span spruce-spar wing, 1.0 mm balsa D-box, mylar_12 covering, balsa spine, lead in the nose.
-# Launched flat at 14 m/s: heavy for its area on purpose (see the trial log in the report).
+# Launched at the throw limit (14.79 m/s), 1.25 degrees down: heavy for its area on purpose.
+# Re-trimmed 2026-12-21 after the lifting-line correction: nose lead, tail incidence and launch only.
 schema_version: 2
 frame: station
 name: reference_built_up_v2
@@ -49,5 +50,5 @@ surfaces:
     stations: {rear: fin_root, fin_top: fin_tip}
     structure: {rib_thickness_m: 0.0015, rib_spacing_m: 0.055, le_width_m: 0.003, le_height_m: 0.003, te_width_m: 0.004, te_height_m: 0.0015, covering: mylar_12}
 masses:
-  nose_trim: {at: trim, mass_kg: 0.031, material: lead}
-launch: {elevation_deg: 0, speed_mps: 14}
+  nose_trim: {at: trim, mass_kg: 0.03293, material: lead}
+launch: {elevation_deg: -1.25, speed_mps: 14.79}

@@ -14,6 +14,8 @@ export interface RunMeta {
   base_url?: string | null;
   mode?: string | null;
   design_version?: number | null;
+  benchmark_version?: number | null;
+  construction_class?: string | null;
   starting_design?: string | null;
   copied_from?: string | null;
   copied_from_exists?: boolean;

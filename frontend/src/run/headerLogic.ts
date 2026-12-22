@@ -9,6 +9,8 @@ import {
   modelName,
   startingLabel,
 } from "../lib/format";
+import { isArchivedRun } from "../lib/benchmark";
+import { classToShow } from "../lib/classes";
 import type { Flight, Reference, RunMeta, Scorecard } from "./types";
 
 /** The strip's line while the run is in flight. */
@@ -36,7 +38,7 @@ export function activityText(m: RunMeta, stopRequested: boolean): string {
 
 /** One part of the who-line after the model. `keep`: how long it stays as the header runs out of room (0 stays longest). */
 export interface WhoPart {
-  cls: "cfg" | "mode" | "start" | "ep" | "from";
+  cls: "cfg" | "mode" | "start" | "archive" | "ep" | "from";
   text: string;
   keep: number;
   /** A run id this part links to. */
@@ -56,7 +58,7 @@ export interface Who {
 
 /**
  * The who-line after the model, in display order, each with how long it stays. As the header runs out of room whole parts are hidden
- * in this order: endpoint, re-run link, model settings, starting design, mode; the model goes after them and the id is the last to shorten.
+ * in this order: endpoint, re-run link, model settings, archive, starting design, mode; the model goes after them and the id is the last to shorten.
  */
 export function whoLine(m: RunMeta, runId: string): Who {
   const idText = m.run_id || runId;
@@ -68,10 +70,14 @@ export function whoLine(m: RunMeta, runId: string): Who {
     { cls: "mode", text: modeLabel(m.mode), keep: 0, linkTo: null },
     {
       cls: "start",
-      text: `v${m.design_version ?? 1} · ${startingLabel(m.starting_design)}`,
+      text: `v${m.design_version ?? 1} · ${classToShow(m.construction_class) ? `${classToShow(m.construction_class)} · ` : ""}${startingLabel(m.starting_design)}`,
       keep: 1,
       linkTo: null,
     },
+    // scored under an older benchmark version: kept for reading, not comparable with current runs
+    isArchivedRun(m.benchmark_version)
+      ? { cls: "archive", text: "Archive", keep: 1.5, linkTo: null }
+      : null,
     {
       cls: "ep",
       text: m.endpoint ? `endpoint ${m.endpoint}` : m.base_url || "",

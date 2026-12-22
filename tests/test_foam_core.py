@@ -50,15 +50,15 @@ def layer(b, name):
 
 # --- Additivity: designs that do not use the new fields keep their numbers ----------------------
 
-# Mass (kg), peak stress ratio and distance (m) in calm air. Re-captured when the lift solve became Weissinger's method
-# (distances before: 25.40, 12.24, 9.36, 9.06, 11.95, 8.92 m).
+# Mass (kg), peak stress ratio and distance (m) in calm air. Re-captured when the lift solve became Weissinger's method with at
+# least 8 strips per panel (distances before: 25.40, 12.24, 9.36, 9.06, 11.95, 8.92 m).
 BEFORE = {
-    "starter_balsa": (0.08891418904604378, 0.12918390384106843, 25.145255546154623),
-    "starter_foamboard": (0.15002900851695267, 0.057132063853708656, 11.596875894286523),
-    "starter_printed": (0.26677030150975944, 0.039612217747663166, 9.004065501591098),
-    "box_wing": (0.09922876187162373, 0.029766325678996987, 8.551201466310582),
-    "foam_plate": (0.0781053753409679, 0.2315234255054456, 12.135986883393102),
-    "chuck": (0.022095646764295027, 0.031253836714584905, 8.795575217368333),
+    "starter_balsa": (0.08891418904604378, 0.12903483087510667, 25.090494351696893),
+    "starter_foamboard": (0.15002900851695267, 0.057028994883206854, 11.382321060677501),
+    "starter_printed": (0.26677030150975944, 0.04068424784470545, 8.87226168215992),
+    "box_wing": (0.09922876187162373, 0.029925240884406148, 8.549743901680916),
+    "foam_plate": (0.0781053753409679, 0.21604588101508998, 12.194542944193568),
+    "chuck": (0.022095646764295027, 0.030587178638642104, 8.88106496773468),
 }
 
 

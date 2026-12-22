@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import csv
 import json
+import logging
 import math
 import threading
 import time
@@ -31,6 +32,7 @@ import numpy as np
 
 from gliderbench.cost import cost_brief
 from gliderbench.ledger_paths import recorded_path
+from gliderbench.mission_control.airframe import describe_airframe
 from soarsim.schema import body_to_frame, load_design
 from soarsim.structure import validate_design
 from soarsim.viewer import _extract_from_structural_model, _extract_mesh_from_sim_or_design
@@ -41,6 +43,7 @@ from soarsim.wind import DEV_WIND_PROFILES, get_wind_profile
 # Cached design & flight loaders
 # ---------------------------------------------------------------------------
 
+_LOG = logging.getLogger(__name__)
 _DESIGN_CACHE: dict[str, tuple[tuple[int, int], dict[str, Any]]] = {}
 _DESIGN_CACHE_LOCK = threading.Lock()
 
@@ -139,6 +142,11 @@ def _load_design_snapshot(design_path: Path) -> dict[str, Any]:
         result["v_max_mps"] = round(float(val.max_launch_speed_mps), 3) if val.max_launch_speed_mps else None
         if val.structural_model is not None:
             result["mesh"] = _extract_from_structural_model(design.name, val.structural_model)
+            try:
+                result["mesh"].update(describe_airframe(design, val))
+            except Exception:
+                # Only the drawing gets plainer: the design and its checks are still right.
+                _LOG.exception("Could not describe the parts of %s", design_path)
         elif result["design_version"] == 1:
             result["mesh"] = _extract_mesh_from_sim_or_design(design, None)
     except Exception as exc:
@@ -560,6 +568,23 @@ def _run_cost(live: dict[str, Any], summary: dict[str, Any]) -> dict[str, Any] |
     return None
 
 
+def _construction_class(conditions: dict[str, Any] | None, live: dict[str, Any], params: dict[str, Any],
+                        ledger: dict[str, Any]) -> str:
+    """The run's construction class, resolved like `design_version`; `open` when none was recorded."""
+    for src in (conditions or {}, live, params, ledger):
+        value = src.get("construction_class")
+        if isinstance(value, str) and value:
+            return value
+    return "open"
+
+
+def _benchmark_version(conditions: dict[str, Any] | None, live: dict[str, Any], params: dict[str, Any],
+                       ledger: dict[str, Any]) -> int:
+    """The benchmark version the run was made under, resolved like `design_version`; 1 when none was recorded."""
+    return _first_int((conditions or {}).get("benchmark_version"), live.get("benchmark_version"),
+                      params.get("benchmark_version"), ledger.get("benchmark_version"), default=1)
+
+
 def _list_item(d: Path, now: float) -> dict[str, Any]:
     live_raw = _read_json_safe(d / "live_state.json")
     live = live_raw if isinstance(live_raw, dict) else {}
@@ -600,6 +625,8 @@ def _list_item(d: Path, now: float) -> dict[str, Any]:
             or ledger.get("starting_design")
             or "starter"
         ),
+        "construction_class": _construction_class(conditions, live, params, ledger),
+        "benchmark_version": _benchmark_version(conditions, live, params, ledger),
         "source": run_json.get("source") or "cli",
         "batch_id": run_json.get("batch_id"),
         "turn": int(live.get("turn") or summary.get("turns_used") or 0),
@@ -721,6 +748,8 @@ def build_meta(run_dir: Path, run_id: str, now: float | None = None) -> dict[str
             or ledger.get("starting_design")
             or "starter"
         ),
+        "construction_class": _construction_class(conditions, live, params, ledger),
+        "benchmark_version": _benchmark_version(conditions, live, params, ledger),
         "phase": phase,
         "turn": turns_used,
         "max_turns": int(live.get("max_turns") or params.get("max_turns") or 100),
@@ -881,6 +910,40 @@ def paths_fingerprint(run_dir: Path) -> tuple[Any, ...]:
     return flights_fingerprint(run_dir) + (_sig(run_dir / "workspace" / "runs"),)
 
 
+def _run_reference(run_dir: Path, summary: dict[str, Any], ledger: dict[str, Any]) -> dict[str, Any] | None:
+    """The reference design a run's score is read against, or None when its conditions have none.
+
+    A design v1 run has `classic_balsa`. A design v2 run of the current benchmark version has its
+    class's hand-built reference glider (`data/class_references.json`), measured on the standard
+    track's validation seeds."""
+    conditions = summary.get("conditions") if isinstance(summary.get("conditions"), dict) else {}
+    live = _read_json_safe(run_dir / "live_state.json")
+    live = live if isinstance(live, dict) else {}
+    run_json = read_run_json(run_dir)
+    params = run_json.get("params") if isinstance(run_json.get("params"), dict) else {}
+    version = _first_int(conditions.get("design_version"), live.get("design_version"), params.get("design_version"),
+                         ledger.get("design_version"), default=1)
+    if version != 2:
+        return dict(REFERENCE_DESIGN)
+    from gliderbench.config import BENCHMARK_VERSION
+
+    if _benchmark_version(conditions, live, params, ledger) != BENCHMARK_VERSION:
+        return None  # an archived design v2 run: the class references were measured under the current rules
+    track = conditions.get("track") or params.get("track") or "standard"
+    split = conditions.get("split") or params.get("split") or "val"
+    if track != "standard" or split != "val":
+        return None
+    from gliderbench.redteam_v2 import load_class_references
+
+    from .classes import class_label
+
+    cls = _construction_class(conditions, live, params, ledger)
+    ref = (load_class_references().get(cls) or {}).get("reference")
+    if not ref:
+        return None
+    return {"name": f"{class_label(cls)} reference", "primary_score_m": ref["score_m"]}
+
+
 def build_paths(runs_dir: Path, run_id: str) -> dict[str, Any] | None:
     """Flight paths and held-out landings for one run, cached on the flights fingerprint."""
     run_dir = resolve_run_dir(runs_dir, run_id)
@@ -917,7 +980,7 @@ def build_paths(runs_dir: Path, run_id: str) -> dict[str, Any] | None:
     primary = scorecard.get("primary_score_m") if valid else None
     result = {
         "run_id": run_id,
-        "reference": dict(REFERENCE_DESIGN),
+        "reference": _run_reference(run_dir, summary, ledger),
         "primary_score_m": primary,
         "flights": flights,
         "seeds": seeds,

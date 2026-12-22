@@ -1,6 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState, useSyncExternalStore } from "react";
+import { useSearchParams } from "react-router";
 import api from "../lib/api";
+import {
+  effectiveView,
+  parseView,
+  splitByVersion,
+  withView,
+  type BenchmarkView,
+} from "../lib/benchmark";
 import { HOME_TITLE } from "../lib/routes";
 import { useShell } from "../shell/ShellContext";
 import { RUNS_KEY, useRuns } from "./api";
@@ -41,7 +49,7 @@ export default function HomePage() {
   const { ctx } = useShell();
   const queryClient = useQueryClient();
   const q = useRuns();
-  const runs = q.data?.runs ?? NO_RUNS;
+  const allRuns = q.data?.runs ?? NO_RUNS;
   const queue = q.data?.queue ?? NO_QUEUE;
   const loaded = q.data !== undefined;
   const error = q.error?.message ?? null;
@@ -50,7 +58,17 @@ export default function HomePage() {
     document.title = HOME_TITLE;
   }, []);
 
-  const byId = useMemo(() => new Map(runs.map((r) => [r.run_id, r])), [runs]);
+  // current and archived runs: the table, its count and the field panel show one set; the live panel and the queue are about current runs
+  const [params, setParams] = useSearchParams();
+  const split = useMemo(
+    () => splitByVersion(allRuns, q.data?.benchmark_version),
+    [allRuns, q.data?.benchmark_version],
+  );
+  const view = effectiveView(parseView(params.get("view")), split.archive.length);
+  const runs = view === "archive" ? split.archive : split.current;
+  const setView = useCallback((v: BenchmarkView) => setParams((p) => withView(p, v)), [setParams]);
+
+  const byId = useMemo(() => new Map(allRuns.map((r) => [r.run_id, r])), [allRuns]);
 
   /* ---- paths: lazy per row, and every run's for the idle plate ---- */
   const [loader] = useState(() => new PathLoader((id) => api.paths(id)));
@@ -86,7 +104,7 @@ export default function HomePage() {
   );
 
   const activeRun = queue.active ? byId.get(queue.active) : undefined;
-  const kind = !loaded ? "loading" : runs.length === 0 ? "first" : activeRun ? "live" : "idle";
+  const kind = !loaded ? "loading" : allRuns.length === 0 ? "first" : activeRun ? "live" : "idle";
   // every row the table shows, and (idle) every run: the plate is all of their flights, fetched once per key at three a time
   useEffect(() => {
     for (const r of runs) if (kind === "idle" || loader.isVisible(r.run_id)) loader.ensure(r);
@@ -200,9 +218,13 @@ export default function HomePage() {
       <div id="panel" ref={panelRef}>
         {panel}
       </div>
-      {runs.length > 0 && (
+      {allRuns.length > 0 && (
         <RunsSection
           runs={runs}
+          view={view}
+          nCurrent={split.current.length}
+          nArchive={split.archive.length}
+          onView={setView}
           nextId={queue.queued[0]}
           cache={cache}
           fresh={fresh}

@@ -63,6 +63,27 @@ describe("whoLine", () => {
       "r1\nQwen4-35B · Iterative · v2 · Blank-slate · endpoint studio · re-run of old_run",
     );
   });
+  it("adds an Archive chip after the starting design for a run of an older benchmark version", () => {
+    const parts = (o: Partial<RunMeta>) => whoLine(meta(o), "r1").parts.map((p) => p.cls);
+    expect(parts({ benchmark_version: 1 })).toEqual(["mode", "start", "archive"]);
+    expect(whoLine(meta({ benchmark_version: 1 }), "r1").parts[2]).toMatchObject({
+      text: "Archive",
+      keep: 1.5,
+    });
+    expect(parts({ benchmark_version: 2 })).toEqual(["mode", "start"]);
+    expect(parts({})).toEqual(["mode", "start"]);
+  });
+  it("names the class after the version unless it is Open", () => {
+    const start = (c: string | null | undefined) =>
+      whoLine(
+        meta({ design_version: 2, construction_class: c, starting_design: "starter" }),
+        "r1",
+      ).parts.find((p) => p.cls === "start")?.text;
+    expect(start("built_up")).toBe("v2 · Built-up · Starter");
+    expect(start("open")).toBe("v2 · Starter");
+    expect(start(null)).toBe("v2 · Starter");
+    expect(start(undefined)).toBe("v2 · Starter");
+  });
   it("names the model when none was detected, and falls back to the base url", () => {
     const w = whoLine(meta({ model: null, base_url: "http://x/v1" }), "r1");
     expect(w.modelText).toBe("model not detected");

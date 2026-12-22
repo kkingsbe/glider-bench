@@ -215,6 +215,13 @@ describe("orbit", () => {
     expect(o.pan[0]).toBeLessThan(0);
     expect(o.pan[1]).toBe(0);
   });
+  it("lets the model inspector go close enough to read an airfoil", () => {
+    const o = newOrbits().model;
+    for (let i = 0; i < 60; i++) wheelOrbit(o, -1, "model");
+    expect(o.dist).toBeCloseTo(0.15);
+    for (let i = 0; i < 60; i++) wheelOrbit(o, -1, "exposure");
+    expect(o.dist).toBeCloseTo(0.6);
+  });
   it("resets the current view's orbit and every pan", () => {
     const orbits = newOrbits();
     orbits.exposure.fit = false;

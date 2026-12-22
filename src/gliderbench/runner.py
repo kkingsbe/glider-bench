@@ -527,7 +527,7 @@ def redteam_v2_cmd(
     max_minutes: float = typer.Option(0.0, "--max-minutes", help="Stop after the generation in which this wall time is used up (0: no limit)."),
     keep: int = typer.Option(5, "--keep", help="How many designs to keep: the best, then the best that differ clearly from it."),
     min_distance: float = typer.Option(0.3, "--min-distance", help="Least distance between kept designs (0 to 1, RMS over the variables)."),
-    seed_from: list[Path] = typer.Option([], "--seed-from", help="report.json of an earlier search of this class; its kept designs join the initial population. Repeatable."),
+    seed_from: list[Path] = typer.Option([], "--seed-from", help="report.json of an earlier search, of this class or another; its kept designs join the initial population. Repeatable."),
 ) -> None:
     """Search one v2 class for its best designs and audit them for exploits (dev profiles, then 20 validation seeds)."""
     if construction_class not in V2_CLASSES:

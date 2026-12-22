@@ -11,7 +11,8 @@ import time
 from pathlib import Path
 from typing import Any
 
-from gliderbench.config import DEFAULT_BUDGET_BY_MODE
+from gliderbench.config import BENCHMARK_VERSION, DEFAULT_BUDGET_BY_MODE
+from gliderbench.redteam_v2 import load_class_references
 from gliderbench.run_groups import (
     group_by_conditions,
     group_key,
@@ -27,6 +28,7 @@ from gliderbench.run_groups import (
 )
 from gliderbench.stats import paired_comparison
 
+from .classes import class_label
 from .runs import REFERENCE_DESIGN, _is_run_dir, derive_status, is_run_dir_name, resolve_run_dir
 
 PAIR_FIELDS = ("n_seeds", "mean_delta_m", "ci95_low_m", "ci95_high_m", "wins", "losses", "ties", "distinguishable")
@@ -49,6 +51,14 @@ def _rd(v: Any, nd: int = 4) -> Any:
     return round(float(v), nd) if isinstance(v, (int, float)) and not isinstance(v, bool) else v
 
 
+def _version_of(value: Any) -> int:
+    return value if isinstance(value, int) and not isinstance(value, bool) and value >= 1 else 1
+
+
+def _first_version(params: dict[str, Any], live: dict[str, Any]) -> int:
+    return _version_of(params.get("benchmark_version") or live.get("benchmark_version"))
+
+
 def _unfinished_conditions(params: dict[str, Any]) -> dict[str, Any] | None:
     """What a run that never finished says about its conditions (only the keys it states)."""
     mode = params.get("mode")
@@ -63,6 +73,8 @@ def _unfinished_conditions(params: dict[str, Any]) -> dict[str, Any] | None:
         if params.get(key) is not None:
             known[key] = params[key]
     known.setdefault("starting_design", "starter")
+    # A run queued before the benchmark recorded its version is version 1.
+    known["benchmark_version"] = params.get("benchmark_version") or 1
     return known
 
 
@@ -72,7 +84,8 @@ def _match_group(known: dict[str, Any] | None, groups: list[dict[str, Any]]) -> 
         return None
     fits = [
         g["key"] for g in groups
-        if all(k not in g["conditions"] or g["conditions"][k] == v for k, v in known.items())
+        if g["conditions"].get("benchmark_version", 1) == known.get("benchmark_version", 1)
+        and all(k not in g["conditions"] or g["conditions"][k] == v for k, v in known.items() if k != "benchmark_version")
     ]
     return fits[0] if len(fits) == 1 else None
 
@@ -89,13 +102,18 @@ def _unfinished_record(d: Path, now: float) -> dict[str, Any]:
     model = model or (str(live["model"]) if live.get("model") else None)
     if cfg is None and not params and isinstance(live.get("model_config"), dict):
         cfg = normalized_model_config(live["model_config"])
+    version = _first_version(params, live)
+    known = _unfinished_conditions(params)
+    if known:
+        known["benchmark_version"] = version
     return {
         "run_id": d.name,
         "status": derive_status(d, now),
         "model": model,
         "model_group": model_group_id(model, cfg) if model else None,
         "group_key": None,
-        "_known": _unfinished_conditions(params),
+        "benchmark_version": version,
+        "_known": known,
     }
 
 
@@ -234,16 +252,26 @@ def _build_group(g: dict[str, Any], unfinished: list[dict[str, Any]]) -> dict[st
         if vs.get("starter_score_m") is not None:
             starter = {"score_m": vs["starter_score_m"], "intact_score_m": vs.get("starter_intact_score_m")}
             break
-    # The reference design was measured on the validation seeds of the standard track under design v1.
-    reference = (
-        {"name": REFERENCE_DESIGN["name"], "score_m": REFERENCE_DESIGN["primary_score_m"]}
-        if cond.get("track") == "standard" and cond.get("split", "val") == "val" and cond.get("design_version", 1) == 1
-        else None
-    )
+    class_id = cond.get("construction_class") or "open"
+    on_standard_val = cond.get("track") == "standard" and cond.get("split", "val") == "val"
+    reference = None
+    if on_standard_val and cond.get("design_version", 1) == 1:
+        # The v1 reference design was measured on the validation seeds of the standard track.
+        reference = {"name": REFERENCE_DESIGN["name"], "score_m": REFERENCE_DESIGN["primary_score_m"]}
+    elif on_standard_val and cond.get("design_version") == 2 and _version_of(cond.get("benchmark_version")) == BENCHMARK_VERSION:
+        # A v2 class has its own reference and starter, measured the same way (data/class_references.json)
+        # under the current benchmark version: an archived group was scored by other rules and has neither.
+        known = load_class_references().get(class_id) or {}
+        reference = known.get("reference")
+        if starter is None and known.get("starter_score_m") is not None:
+            starter = {"score_m": known["starter_score_m"], "intact_score_m": None}
     return {
         "key": g["key"],
         "label": g["label"],
+        "class_id": class_id,
+        "class_label": class_label(class_id),
         "conditions": cond,
+        "benchmark_version": _version_of(cond.get("benchmark_version")),
         "legacy": g["legacy"],
         "iterative": cond.get("mode") != "one_shot",
         "seeds": seeds,
@@ -348,6 +376,7 @@ def build_compare(runs_dir: Path, runs_param: str | None = None, now: float | No
     return {
         "generated_at": now,
         "selection": {"requested": requested, "missing": missing, "unscored": unscored},
+        "benchmark_version": BENCHMARK_VERSION,
         "groups": groups,
         "unfinished": sorted(unfinished, key=lambda u: u["run_id"]),
         "pair": pair,

@@ -236,6 +236,12 @@ table:global(.data).runsTable th {
     inset 0 -1px 0 var(--live);
   pointer-events: none;
 }
+.archiveNote {
+  margin: 0 0 var(--s2);
+  color: var(--ink-2);
+  font-size: var(--fs-xs);
+  max-width: 90ch;
+}
 .emptyNote {
   color: var(--ink-2);
   padding: var(--s4) var(--s2);

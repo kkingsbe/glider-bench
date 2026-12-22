@@ -1,5 +1,13 @@
 import { useEffect, useMemo, useRef, useState, type FocusEvent, type PointerEvent } from "react";
 import { Link, useSearchParams } from "react-router";
+import {
+  ARCHIVE_NOTE,
+  effectiveView,
+  parseView,
+  withView,
+  type BenchmarkView,
+} from "../lib/benchmark";
+import { ViewSwitch } from "../lib/ViewSwitch";
 import { useCompare } from "./api";
 import { CostPanel } from "./Cost";
 import { Legend, FarthestPanel } from "./Farthest";
@@ -13,13 +21,14 @@ import {
 import { ImprovementPanel, NotApplicable } from "./Improvement";
 import { defaultMeasure, MEASURES, measureCount, measureDef } from "./measures";
 import { CostNumbers, ImprovementNumbers } from "./Numbers";
+import { orderByClass, panelTitle } from "./panels";
 import { PairReadout } from "./Pair";
 import { colorsRepeat, modelIndex } from "./palette";
 import { Readout } from "./Readout";
 import { RegimePanel } from "./RegimeGrid";
 import { indexRuns } from "./runs";
 import { costDomain, flightsMax, metreMax } from "./scale";
-import { parseRuns, selectionNotes } from "./select";
+import { filterByView, parseRuns, selectionNotes, versionCounts } from "./select";
 import type { CompareResponse, Group, MeasureKey } from "./types";
 import s from "./ComparePage.module.css";
 
@@ -53,7 +62,7 @@ function PanelHead({ group }: { group: Group }) {
   const n = group.runs.length;
   return (
     <header className={s.panelHead}>
-      <h3>{group.label}</h3>
+      <h3>{panelTitle(group)}</h3>
       <span className={s.meta}>
         {n} {n === 1 ? "run" : "runs"} · {group.models.length} model{" "}
         {group.models.length === 1 ? "group" : "groups"}
@@ -90,10 +99,20 @@ function Panels({
   );
 }
 
-function Body({ data, ids }: { data: CompareResponse; ids: string[] | null }) {
+function Body({
+  data,
+  ids,
+  view,
+  bar,
+}: {
+  data: CompareResponse;
+  ids: string[] | null;
+  view: BenchmarkView;
+  bar: React.ReactNode;
+}) {
   const [hl, setHl] = useState<Highlight>(NO_HIGHLIGHT);
   const [picked, setPicked] = useState<MeasureKey | null>(null);
-  const groups = data.groups;
+  const groups = useMemo(() => orderByClass(data.groups), [data.groups]);
   const runs = useMemo(() => indexRuns(data), [data]);
   const models = useMemo(() => modelIndex(groups), [groups]);
   const max = useMemo(() => metreMax(groups), [groups]);
@@ -135,11 +154,15 @@ function Body({ data, ids }: { data: CompareResponse; ids: string[] | null }) {
         <Readout hl={hl} runs={runs} models={models} />
         <div className={s.page}>
           <header className={s.head}>
-            <h1>Compare</h1>
+            <div className={s.headRow}>
+              <h1>Compare</h1>
+              {bar}
+            </div>
+            {view === "archive" && !ids && <p className={s.dim}>{ARCHIVE_NOTE}</p>}
             <p className={s.summary}>
               {ids
                 ? `${total} selected ${total === 1 ? "run" : "runs"}`
-                : `Every scored run: ${total}`}{" "}
+                : `Every ${view === "archive" ? "archived " : ""}scored run: ${total}`}{" "}
               · {groups.length} {groups.length === 1 ? "set of conditions" : "sets of conditions"} ·{" "}
               {models.size} model {models.size === 1 ? "group" : "groups"}. Runs are only compared
               within their own conditions, and nothing is averaged across them.
@@ -257,17 +280,30 @@ function Body({ data, ids }: { data: CompareResponse; ids: string[] | null }) {
   );
 }
 
-function Empty({ title, children }: { title: string; children: React.ReactNode }) {
+function Empty({
+  title,
+  children,
+  bar = null,
+  back = "/",
+}: {
+  title: string;
+  children: React.ReactNode;
+  bar?: React.ReactNode;
+  back?: string;
+}) {
   return (
     <div className={s.page}>
       <header className={s.head}>
-        <h1>Compare</h1>
+        <div className={s.headRow}>
+          <h1>Compare</h1>
+          {bar}
+        </div>
       </header>
       <div className={s.empty}>
         <h2>{title}</h2>
         {children}
         <p>
-          <Link to="/">Back to runs</Link>
+          <Link to={back}>Back to runs</Link>
         </p>
       </div>
     </div>
@@ -278,6 +314,25 @@ export default function ComparePage() {
   const [params] = useSearchParams();
   const ids = useMemo(() => parseRuns(params.get("runs")), [params]);
   const q = useCompare(ids);
+  const [, setParams] = useSearchParams();
+  const wanted = parseView(params.get("view"));
+  // named runs are drawn whatever their version, and then there is no switch
+  const counts = useMemo(() => (q.data && !ids ? versionCounts(q.data) : null), [q.data, ids]);
+  const view = counts ? effectiveView(wanted, counts.archive) : "current";
+  const data = useMemo(
+    () => (q.data && !ids ? filterByView(q.data, view) : q.data),
+    [q.data, ids, view],
+  );
+  const bar =
+    counts && counts.archive > 0 ? (
+      <ViewSwitch
+        view={view}
+        nCurrent={counts.current}
+        nArchive={counts.archive}
+        label="scored runs"
+        onChange={(v) => setParams((p) => withView(p, v))}
+      />
+    ) : null;
 
   if (q.isPending)
     return (
@@ -294,11 +349,22 @@ export default function ComparePage() {
       </Empty>
     );
   }
-  const data = q.data;
+  if (!data) return null;
+  const archived = counts?.archive ?? 0;
   if (data.groups.length === 0) {
     const notes = selectionNotes(data.selection);
     return (
-      <Empty title={ids ? "None of the selected runs has a score" : "No scored runs yet"}>
+      <Empty
+        title={
+          ids
+            ? "None of the selected runs has a score"
+            : archived > 0
+              ? "No current scored runs yet"
+              : "No scored runs yet"
+        }
+        bar={bar}
+        back={view === "archive" ? "/?view=archive" : "/"}
+      >
         {notes.map((n) => (
           <p key={n} className={s.warn}>
             {n}
@@ -310,6 +376,13 @@ export default function ComparePage() {
             ? `${data.unfinished.length} run${data.unfinished.length === 1 ? " is" : "s are"} still without one.`
             : "Finish a run and it appears here."}
         </p>
+        {archived > 0 && view === "current" && (
+          <p>
+            Runs scored before the construction classes and the corrected aerodynamics are in the
+            archive: {archived} scored {archived === 1 ? "run" : "runs"}.{" "}
+            <Link to="/compare?view=archive">Show the archive</Link>
+          </p>
+        )}
         {ids && (
           <p>
             <Link to="/compare">Show every scored run</Link>
@@ -318,5 +391,5 @@ export default function ComparePage() {
       </Empty>
     );
   }
-  return <Body data={data} ids={ids} />;
+  return <Body data={data} ids={ids} view={view} bar={bar} />;
 }

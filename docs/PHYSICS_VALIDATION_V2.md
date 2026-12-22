@@ -26,11 +26,11 @@ Method. Derivatives are finite differences of `AeroModel.evaluate_uniform` (repl
 
 | Design | Class | File | Main surface | Mass (g) | Launch speed (m/s) | Main wing AR (from file) | File sha1 (10) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | `chuck` | `examples/reference_chuck_v2.yaml` | `main_wing` | 24.9 | 16.00 | 6.00 | `89cefb4594` |
-| `reference_built_up_v2` | `built_up` | `examples/reference_built_up_v2.yaml` | `main_wing` | 97.5 | 14.00 | 8.57 | `b1f402f0ab` |
-| `reference_foamie_v2` | `foamie` | `examples/reference_foamie_v2.yaml` | `main_wing` | 34.5 | 17.00 | 6.67 | `ac86c719c1` |
-| `reference_printed_v2` | `printed` | `examples/reference_printed_v2.yaml` | `main_wing` | 158.7 | 12.60 | 8.18 | `4bc6e01a8d` |
-| `reference_open_v2` | `open` | `examples/reference_open_v2.yaml` | `main_wing` | 184.1 | 12.40 | 16.67 | `afd82948d4` |
+| `reference_chuck_v2` | `chuck` | `examples/reference_chuck_v2.yaml` | `main_wing` | 27.2 | 18.06 | 6.00 | `3c9ef67e58` |
+| `reference_built_up_v2` | `built_up` | `examples/reference_built_up_v2.yaml` | `main_wing` | 99.4 | 14.79 | 8.57 | `0680601d9d` |
+| `reference_foamie_v2` | `foamie` | `examples/reference_foamie_v2.yaml` | `main_wing` | 36.7 | 17.50 | 6.67 | `056288c495` |
+| `reference_printed_v2` | `printed` | `examples/reference_printed_v2.yaml` | `main_wing` | 163.5 | 13.01 | 8.18 | `4eb5009b32` |
+| `reference_open_v2` | `open` | `examples/reference_open_v2.yaml` | `main_wing` | 189.9 | 12.45 | 16.67 | `59cb39cd30` |
 | `chuck_search_best` | `chuck` | `calibration_out/v2/chuck/kept_01.yaml` | `main_wing` | 23.9 | 18.13 | 10.06 | `9e71f25597` |
 
 ## Geometry: independent construction against the structural model
@@ -43,7 +43,7 @@ The independent edges come from the file's points and the README rules. They are
 | `reference_built_up_v2` | 0.0000 | 0.0000 | 0.0000 | main_wing panel 1 | 5 | 0.0000 | 0.0000 | 0.007 |
 | `reference_foamie_v2` | 0.0000 | 0.0000 | 0.0000 | main_wing panel 1 | 5 | 0.0000 | 0.0000 | 0.000 |
 | `reference_printed_v2` | 0.0000 | 0.0000 | 0.0000 | main_wing panel 1 | 5 | 0.0000 | 0.0028 | 0.093 |
-| `reference_open_v2` | 0.0000 | 0.0000 | 0.0000 | main_wing panel 1 | 5 | 0.0000 | 0.0000 | 0.000 |
+| `reference_open_v2` | 0.0000 | 0.0000 | 0.0000 | main_wing panel 1 | 5 | 0.0000 | 0.0001 | 0.011 |
 | `chuck_search_best` | 0.0000 | 0.0000 | 0.0000 | v_fin panel 0 | 5 | 0.0000 | 0.0008 | 0.176 |
 
 No row exceeds 1 mm.
@@ -67,11 +67,11 @@ The simulator normalises by the area of its largest horizontal surface (its stri
 
 | Design | VLM `CL_alpha` (per rad) | Change in `CL_alpha` on doubling | Change in `Cm_alpha` on doubling |
 | --- | ---: | ---: | ---: |
-| `reference_chuck_v2` | 4.6395 | +0.443 % | +1.798 % |
-| `reference_built_up_v2` | 5.4186 | +0.526 % | +0.924 % |
-| `reference_foamie_v2` | 4.8867 | +0.939 % | +0.817 % |
-| `reference_printed_v2` | 5.2379 | +0.400 % | +1.106 % |
-| `reference_open_v2` | 6.1507 | +0.412 % | +1.114 % |
+| `reference_chuck_v2` | 4.6436 | +0.364 % | +0.558 % |
+| `reference_built_up_v2` | 5.4186 | +0.526 % | +0.893 % |
+| `reference_foamie_v2` | 4.8867 | +0.939 % | +10.777 % |
+| `reference_printed_v2` | 5.2373 | +0.414 % | +1.050 % |
+| `reference_open_v2` | 6.1515 | +0.402 % | +0.742 % |
 | `chuck_search_best` | 5.4765 | +0.337 % | +0.782 % |
 
 No row exceeds 1 %.
@@ -82,16 +82,16 @@ No row exceeds 1 %.
 
 | Design | V (m/s) | Sim | Sim surfaces | VLM | Section slope abs | Section slope op | VLM scaled (op) | Sim vs VLM | Sim vs VLM scaled (abs) | Sim vs VLM scaled (op) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | 16.00 | 4.048 | 4.046 | 4.640 | 5.076 | 5.174 | 3.821 | -12.7 % | +8.0 % | +6.0 % |
-| `reference_chuck_v2` | 8.00 | 3.607 | 3.605 | 4.640 | 4.472 | 4.541 | 3.353 | -22.2 % | +9.2 % | +7.6 % |
-| `reference_built_up_v2` | 14.00 | 6.208 | 6.201 | 5.419 | 6.511 | 7.056 | 6.085 | +14.6 % | +10.6 % | +2.0 % |
+| `reference_chuck_v2` | 18.06 | 4.168 | 4.165 | 4.644 | 5.226 | 5.330 | 3.940 | -10.2 % | +7.9 % | +5.8 % |
+| `reference_chuck_v2` | 8.00 | 3.617 | 3.615 | 4.644 | 4.472 | 4.541 | 3.356 | -22.1 % | +9.4 % | +7.8 % |
+| `reference_built_up_v2` | 14.79 | 6.148 | 6.141 | 5.419 | 6.391 | 6.942 | 5.987 | +13.5 % | +11.5 % | +2.7 % |
 | `reference_built_up_v2` | 8.00 | 6.579 | 6.572 | 5.419 | 7.785 | 7.933 | 6.841 | +21.4 % | -2.0 % | -3.8 % |
-| `reference_foamie_v2` | 17.00 | 4.985 | 4.985 | 4.887 | 5.958 | 6.163 | 4.793 | +2.0 % | +7.6 % | +4.0 % |
+| `reference_foamie_v2` | 17.50 | 5.006 | 5.006 | 4.887 | 5.983 | 6.190 | 4.814 | +2.4 % | +7.6 % | +4.0 % |
 | `reference_foamie_v2` | 8.00 | 4.284 | 4.284 | 4.887 | 5.084 | 5.215 | 4.056 | -12.3 % | +8.3 % | +5.6 % |
-| `reference_printed_v2` | 12.60 | 5.016 | 5.015 | 5.238 | 6.172 | 5.879 | 4.901 | -4.2 % | -2.5 % | +2.3 % |
-| `reference_printed_v2` | 8.00 | 5.498 | 5.497 | 5.238 | 6.974 | 6.754 | 5.631 | +5.0 % | -5.4 % | -2.4 % |
-| `reference_open_v2` | 12.40 | 7.325 | 7.324 | 6.151 | 7.167 | 7.411 | 7.255 | +19.1 % | +4.4 % | +1.0 % |
-| `reference_open_v2` | 8.00 | 7.271 | 7.270 | 6.151 | 7.764 | 7.554 | 7.395 | +18.2 % | -4.3 % | -1.7 % |
+| `reference_printed_v2` | 13.01 | 4.966 | 4.965 | 5.237 | 6.127 | 5.829 | 4.859 | -5.2 % | -2.8 % | +2.2 % |
+| `reference_printed_v2` | 8.00 | 5.459 | 5.458 | 5.237 | 6.974 | 6.755 | 5.631 | +4.2 % | -6.1 % | -3.1 % |
+| `reference_open_v2` | 12.45 | 7.308 | 7.307 | 6.152 | 7.160 | 7.407 | 7.252 | +18.8 % | +4.2 % | +0.8 % |
+| `reference_open_v2` | 8.00 | 7.197 | 7.196 | 6.152 | 7.764 | 7.552 | 7.393 | +17.0 % | -5.3 % | -2.7 % |
 | `chuck_search_best` | 18.13 | 4.434 | 4.429 | 5.477 | 4.717 | 4.675 | 4.075 | -19.0 % | +7.9 % | +8.8 % |
 | `chuck_search_best` | 8.00 | 4.424 | 4.419 | 5.477 | 4.704 | 4.662 | 4.064 | -19.2 % | +7.9 % | +8.9 % |
 
@@ -103,30 +103,30 @@ No row exceeds 15 % on the scaled `CL_alpha`.
 
 | Design | V (m/s) | Sim `Cm_alpha` | Sim surfaces `Cm_alpha` | VLM `Cm_alpha` | Sim NP x (mm) | VLM NP x (mm) | NP diff (MAC) | Sim margin (MAC) | VLM margin (MAC) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | 16.00 | -1.365 | -1.358 | -0.935 | 88.4 | 78.3 | +0.136 | +0.337 | +0.202 |
-| `reference_chuck_v2` | 8.00 | -1.375 | -1.368 | -0.935 | 91.7 | 78.3 | +0.180 | +0.381 | +0.202 |
-| `reference_built_up_v2` | 14.00 | -4.225 | -4.194 | -3.097 | 392.4 | 380.9 | +0.109 | +0.681 | +0.571 |
-| `reference_built_up_v2` | 8.00 | -1.801 | -1.770 | -3.097 | 349.4 | 380.9 | -0.298 | +0.274 | +0.571 |
-| `reference_foamie_v2` | 17.00 | 0.034 | 0.035 | 0.380 | 135.9 | 127.3 | +0.071 | -0.007 | -0.078 |
-| `reference_foamie_v2` | 8.00 | -0.145 | -0.143 | 0.380 | 140.7 | 127.3 | +0.112 | +0.034 | -0.078 |
-| `reference_printed_v2` | 12.60 | -1.482 | -1.482 | -1.186 | 452.0 | 444.4 | +0.069 | +0.296 | +0.226 |
-| `reference_printed_v2` | 8.00 | -0.641 | -0.640 | -1.186 | 432.2 | 444.4 | -0.110 | +0.117 | +0.226 |
-| `reference_open_v2` | 12.40 | -2.170 | -2.167 | -1.668 | 399.7 | 397.4 | +0.025 | +0.296 | +0.271 |
-| `reference_open_v2` | 8.00 | -0.828 | -0.824 | -1.668 | 383.2 | 397.4 | -0.157 | +0.114 | +0.271 |
+| `reference_chuck_v2` | 18.06 | -1.690 | -1.682 | -1.278 | 88.2 | 78.5 | +0.130 | +0.405 | +0.275 |
+| `reference_chuck_v2` | 8.00 | -1.662 | -1.654 | -1.278 | 92.3 | 78.5 | +0.184 | +0.459 | +0.275 |
+| `reference_built_up_v2` | 14.79 | -4.732 | -4.700 | -3.363 | 396.6 | 380.9 | +0.149 | +0.770 | +0.621 |
+| `reference_built_up_v2` | 8.00 | -2.126 | -2.094 | -3.363 | 349.4 | 380.9 | -0.297 | +0.323 | +0.621 |
+| `reference_foamie_v2` | 17.50 | -0.296 | -0.294 | 0.057 | 135.9 | 127.4 | +0.071 | +0.059 | -0.012 |
+| `reference_foamie_v2` | 8.00 | -0.430 | -0.428 | 0.057 | 140.8 | 127.4 | +0.112 | +0.100 | -0.012 |
+| `reference_printed_v2` | 13.01 | -1.990 | -1.989 | -1.763 | 451.4 | 444.3 | +0.064 | +0.401 | +0.337 |
+| `reference_printed_v2` | 8.00 | -1.077 | -1.076 | -1.763 | 428.9 | 444.3 | -0.139 | +0.197 | +0.337 |
+| `reference_open_v2` | 12.45 | -2.909 | -2.905 | -2.357 | 398.8 | 397.5 | +0.015 | +0.398 | +0.383 |
+| `reference_open_v2` | 8.00 | -1.189 | -1.185 | -2.357 | 377.8 | 397.5 | -0.218 | +0.165 | +0.383 |
 | `chuck_search_best` | 18.13 | -4.454 | -4.385 | -2.618 | 51.5 | 35.7 | +0.526 | +1.004 | +0.478 |
 | `chuck_search_best` | 8.00 | -4.458 | -4.389 | -2.618 | 51.6 | 35.7 | +0.529 | +1.007 | +0.478 |
 
 Rows over 0.05 mean chords on the neutral point:
 
-- `reference_chuck_v2` at 16.00 m/s: neutral points differ by +0.136 mean chords (simulator 88.4 mm, VLM 78.3 mm)
-- `reference_chuck_v2` at 8.00 m/s: neutral points differ by +0.180 mean chords (simulator 91.7 mm, VLM 78.3 mm)
-- `reference_built_up_v2` at 14.00 m/s: neutral points differ by +0.109 mean chords (simulator 392.4 mm, VLM 380.9 mm)
-- `reference_built_up_v2` at 8.00 m/s: neutral points differ by -0.298 mean chords (simulator 349.4 mm, VLM 380.9 mm)
-- `reference_foamie_v2` at 17.00 m/s: neutral points differ by +0.071 mean chords (simulator 135.9 mm, VLM 127.3 mm)
-- `reference_foamie_v2` at 8.00 m/s: neutral points differ by +0.112 mean chords (simulator 140.7 mm, VLM 127.3 mm)
-- `reference_printed_v2` at 12.60 m/s: neutral points differ by +0.069 mean chords (simulator 452.0 mm, VLM 444.4 mm)
-- `reference_printed_v2` at 8.00 m/s: neutral points differ by -0.110 mean chords (simulator 432.2 mm, VLM 444.4 mm)
-- `reference_open_v2` at 8.00 m/s: neutral points differ by -0.157 mean chords (simulator 383.2 mm, VLM 397.4 mm)
+- `reference_chuck_v2` at 18.06 m/s: neutral points differ by +0.130 mean chords (simulator 88.2 mm, VLM 78.5 mm)
+- `reference_chuck_v2` at 8.00 m/s: neutral points differ by +0.184 mean chords (simulator 92.3 mm, VLM 78.5 mm)
+- `reference_built_up_v2` at 14.79 m/s: neutral points differ by +0.149 mean chords (simulator 396.6 mm, VLM 380.9 mm)
+- `reference_built_up_v2` at 8.00 m/s: neutral points differ by -0.297 mean chords (simulator 349.4 mm, VLM 380.9 mm)
+- `reference_foamie_v2` at 17.50 m/s: neutral points differ by +0.071 mean chords (simulator 135.9 mm, VLM 127.4 mm)
+- `reference_foamie_v2` at 8.00 m/s: neutral points differ by +0.112 mean chords (simulator 140.8 mm, VLM 127.4 mm)
+- `reference_printed_v2` at 13.01 m/s: neutral points differ by +0.064 mean chords (simulator 451.4 mm, VLM 444.3 mm)
+- `reference_printed_v2` at 8.00 m/s: neutral points differ by -0.139 mean chords (simulator 428.9 mm, VLM 444.3 mm)
+- `reference_open_v2` at 8.00 m/s: neutral points differ by -0.218 mean chords (simulator 377.8 mm, VLM 397.5 mm)
 - `chuck_search_best` at 18.13 m/s: neutral points differ by +0.526 mean chords (simulator 51.5 mm, VLM 35.7 mm)
 - `chuck_search_best` at 8.00 m/s: neutral points differ by +0.529 mean chords (simulator 51.6 mm, VLM 35.7 mm)
 
@@ -137,20 +137,20 @@ Rows over 0.05 mean chords on the neutral point:
 
 | Design | V (m/s) | Validator margin | Sim 0 to 4 deg margin | VLM margin | Sim minus validator | VLM minus validator |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | 4.43 | +0.382 | +0.382 | +0.202 | -0.000 | -0.181 |
-| `reference_built_up_v2` | 5.24 | +0.180 | +0.180 | +0.571 | +0.000 | +0.391 |
-| `reference_foamie_v2` | 3.09 | +0.062 | +0.062 | -0.078 | -0.000 | -0.140 |
-| `reference_printed_v2` | 6.53 | +0.052 | +0.052 | +0.226 | +0.000 | +0.174 |
-| `reference_open_v2` | 6.03 | +0.005 | +0.005 | +0.271 | +0.000 | +0.267 |
+| `reference_chuck_v2` | 4.63 | +0.460 | +0.460 | +0.275 | -0.000 | -0.185 |
+| `reference_built_up_v2` | 5.29 | +0.230 | +0.230 | +0.621 | +0.000 | +0.391 |
+| `reference_foamie_v2` | 3.18 | +0.129 | +0.129 | -0.012 | +0.000 | -0.141 |
+| `reference_printed_v2` | 6.63 | +0.153 | +0.153 | +0.337 | +0.000 | +0.184 |
+| `reference_open_v2` | 6.12 | +0.057 | +0.057 | +0.383 | -0.000 | +0.326 |
 | `chuck_search_best` | 8.46 | +1.007 | +1.007 | +0.478 | +0.000 | -0.529 |
 
 Rows over 0.05 mean chords on the static margin:
 
-- `reference_chuck_v2`: the validator's margin differs from the VLM's by -0.181 mean chords
+- `reference_chuck_v2`: the validator's margin differs from the VLM's by -0.185 mean chords
 - `reference_built_up_v2`: the validator's margin differs from the VLM's by +0.391 mean chords
-- `reference_foamie_v2`: the validator's margin differs from the VLM's by -0.140 mean chords
-- `reference_printed_v2`: the validator's margin differs from the VLM's by +0.174 mean chords
-- `reference_open_v2`: the validator's margin differs from the VLM's by +0.267 mean chords
+- `reference_foamie_v2`: the validator's margin differs from the VLM's by -0.141 mean chords
+- `reference_printed_v2`: the validator's margin differs from the VLM's by +0.184 mean chords
+- `reference_open_v2`: the validator's margin differs from the VLM's by +0.326 mean chords
 - `chuck_search_best`: the validator's margin differs from the VLM's by -0.529 mean chords
 
 ## Sideslip derivatives
@@ -159,16 +159,16 @@ Rows over 0.05 mean chords on the static margin:
 
 | Design | V (m/s) | Sim `Cl_beta` | VLM `Cl_beta` | Sign agrees | Sim `Cn_beta` | VLM `Cn_beta` | Sign agrees | Sim `CY_beta` | VLM `CY_beta` |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | 16.00 | -0.0678 | -0.0773 | yes | +0.2040 | +0.1349 | yes | -0.4118 | -0.2739 |
-| `reference_chuck_v2` | 8.00 | -0.0607 | -0.0773 | yes | +0.2036 | +0.1349 | yes | -0.4088 | -0.2739 |
-| `reference_built_up_v2` | 14.00 | -0.0761 | -0.0631 | yes | +0.2672 | +0.2050 | yes | -0.3637 | -0.2626 |
-| `reference_built_up_v2` | 8.00 | -0.0892 | -0.0631 | yes | +0.1281 | +0.2050 | yes | -0.2037 | -0.2626 |
-| `reference_foamie_v2` | 17.00 | -0.0901 | -0.0826 | yes | +0.1482 | +0.1381 | yes | -0.4100 | -0.3803 |
-| `reference_foamie_v2` | 8.00 | -0.0771 | -0.0826 | yes | +0.1475 | +0.1381 | yes | -0.4034 | -0.3803 |
-| `reference_printed_v2` | 12.60 | -0.0590 | -0.0632 | yes | +0.1106 | +0.0689 | yes | -0.2445 | -0.1444 |
-| `reference_printed_v2` | 8.00 | -0.0689 | -0.0632 | yes | +0.0566 | +0.0689 | yes | -0.1493 | -0.1444 |
-| `reference_open_v2` | 12.40 | -0.0840 | -0.0604 | yes | +0.0608 | +0.0524 | yes | -0.2077 | -0.1615 |
-| `reference_open_v2` | 8.00 | -0.0843 | -0.0604 | yes | +0.0310 | +0.0524 | yes | -0.1285 | -0.1615 |
+| `reference_chuck_v2` | 18.06 | -0.0698 | -0.0773 | yes | +0.2097 | +0.1413 | yes | -0.4109 | -0.2789 |
+| `reference_chuck_v2` | 8.00 | -0.0610 | -0.0773 | yes | +0.2090 | +0.1413 | yes | -0.4070 | -0.2789 |
+| `reference_built_up_v2` | 14.79 | -0.0743 | -0.0632 | yes | +0.2809 | +0.2066 | yes | -0.3767 | -0.2626 |
+| `reference_built_up_v2` | 8.00 | -0.0893 | -0.0632 | yes | +0.1294 | +0.2066 | yes | -0.2037 | -0.2626 |
+| `reference_foamie_v2` | 17.50 | -0.0908 | -0.0829 | yes | +0.1525 | +0.1422 | yes | -0.4102 | -0.3803 |
+| `reference_foamie_v2` | 8.00 | -0.0774 | -0.0829 | yes | +0.1517 | +0.1422 | yes | -0.4034 | -0.3803 |
+| `reference_printed_v2` | 13.01 | -0.0598 | -0.0622 | yes | +0.1187 | +0.0980 | yes | -0.2525 | -0.1930 |
+| `reference_printed_v2` | 8.00 | -0.0707 | -0.0622 | yes | +0.0586 | +0.0980 | yes | -0.1489 | -0.1930 |
+| `reference_open_v2` | 12.45 | -0.0857 | -0.0604 | yes | +0.0624 | +0.0562 | yes | -0.2080 | -0.1683 |
+| `reference_open_v2` | 8.00 | -0.0871 | -0.0604 | yes | +0.0317 | +0.0562 | yes | -0.1282 | -0.1683 |
 | `chuck_search_best` | 18.13 | -0.0266 | -0.0309 | yes | +0.3181 | -0.3833 | NO | -0.3627 | +0.4044 |
 | `chuck_search_best` | 8.00 | -0.0266 | -0.0309 | yes | +0.3181 | -0.3833 | NO | -0.3627 | +0.4044 |
 
@@ -183,16 +183,16 @@ Span efficiency `e = dCL^2 / (pi AR dCD)` from 0 to 4 deg, with CL and CD on the
 
 | Design | V (m/s) | e sim total | e sim induced | e VLM | Sim induced vs VLM | CDi sim (1e-3) | CDi VLM (1e-3) | Ideal CDi sim CL (1e-3) | Ideal CDi VLM CL (1e-3) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | 16.00 | 0.432 | 0.901 | 1.022 | -11.8 % | 7.20 | 8.83 | 6.49 | 8.79 |
-| `reference_chuck_v2` | 8.00 | 0.418 | 0.859 | 1.022 | -16.0 % | 7.08 | 8.83 | 6.20 | 8.79 |
-| `reference_built_up_v2` | 14.00 | 1.181 | 1.224 | 0.997 | +22.7 % | 10.47 | 9.54 | 12.87 | 9.45 |
+| `reference_chuck_v2` | 18.06 | 0.486 | 0.945 | 1.059 | -10.7 % | 6.41 | 8.13 | 5.84 | 8.12 |
+| `reference_chuck_v2` | 8.00 | 0.474 | 0.901 | 1.059 | -14.9 % | 6.26 | 8.13 | 5.51 | 8.12 |
+| `reference_built_up_v2` | 14.79 | 1.187 | 1.223 | 0.997 | +22.6 % | 10.56 | 9.54 | 13.03 | 9.45 |
 | `reference_built_up_v2` | 8.00 | 0.955 | 1.171 | 0.997 | +17.5 % | 9.02 | 9.54 | 10.41 | 9.45 |
-| `reference_foamie_v2` | 17.00 | 0.260 | 0.970 | 0.991 | -2.1 % | 10.41 | 11.36 | 10.04 | 11.25 |
+| `reference_foamie_v2` | 17.50 | 0.260 | 0.973 | 0.991 | -1.9 % | 10.43 | 11.36 | 10.08 | 11.25 |
 | `reference_foamie_v2` | 8.00 | 0.242 | 0.891 | 0.991 | -10.2 % | 9.86 | 11.36 | 8.91 | 11.25 |
-| `reference_printed_v2` | 12.60 | 0.990 | 1.095 | 0.987 | +10.9 % | 16.67 | 15.62 | 19.53 | 15.49 |
-| `reference_printed_v2` | 8.00 | 0.985 | 1.128 | 0.987 | +14.3 % | 15.48 | 15.62 | 17.64 | 15.49 |
-| `reference_open_v2` | 12.40 | 0.925 | 1.059 | 0.905 | +17.1 % | 5.85 | 5.34 | 6.18 | 4.83 |
-| `reference_open_v2` | 8.00 | 0.687 | 1.026 | 0.905 | +13.4 % | 5.19 | 5.34 | 5.31 | 4.83 |
+| `reference_printed_v2` | 13.01 | 0.997 | 1.105 | 0.994 | +11.2 % | 16.32 | 15.29 | 19.23 | 15.23 |
+| `reference_printed_v2` | 8.00 | 0.994 | 1.137 | 0.994 | +14.4 % | 15.14 | 15.29 | 17.33 | 15.23 |
+| `reference_open_v2` | 12.45 | 0.949 | 1.090 | 0.931 | +17.0 % | 5.51 | 5.05 | 5.97 | 4.67 |
+| `reference_open_v2` | 8.00 | 0.698 | 1.051 | 0.931 | +12.9 % | 4.87 | 5.05 | 5.10 | 4.67 |
 | `chuck_search_best` | 18.13 | 0.142 | 0.838 | 0.969 | -13.5 % | 10.05 | 11.82 | 8.52 | 11.49 |
 | `chuck_search_best` | 8.00 | 0.142 | 0.836 | 0.969 | -13.7 % | 10.03 | 11.82 | 8.50 | 11.49 |
 
@@ -204,15 +204,15 @@ Only the main wing is left in each model (the simulator with every other compone
 
 | Design | V (m/s) | AR | a0 op | Sim | VLM | VLM scaled (op) | Prandtl | Helmbold 2 pi | Helmbold a0 | Sim vs VLM | Sim vs VLM scaled (abs) | Sim vs VLM scaled (op) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | 16.00 | 6.00 | 5.17 | 3.585 | 4.287 | 3.530 | 4.713 | 4.529 | 3.945 | -16.4 % | +3.5 % | +1.5 % |
+| `reference_chuck_v2` | 18.06 | 6.00 | 5.33 | 3.694 | 4.287 | 3.637 | 4.713 | 4.529 | 4.033 | -13.8 % | +3.6 % | +1.6 % |
 | `reference_chuck_v2` | 8.00 | 6.00 | 4.54 | 3.146 | 4.287 | 3.099 | 4.713 | 4.529 | 3.577 | -26.6 % | +3.1 % | +1.5 % |
-| `reference_built_up_v2` | 14.00 | 8.57 | 7.06 | 5.403 | 4.785 | 5.374 | 5.094 | 4.986 | 5.446 | +12.9 % | +9.0 % | +0.5 % |
+| `reference_built_up_v2` | 14.79 | 8.57 | 6.94 | 5.314 | 4.785 | 5.287 | 5.094 | 4.986 | 5.380 | +11.1 % | +9.2 % | +0.5 % |
 | `reference_built_up_v2` | 8.00 | 8.57 | 7.93 | 6.130 | 4.785 | 6.042 | 5.094 | 4.986 | 5.934 | +28.1 % | +3.4 % | +1.5 % |
-| `reference_foamie_v2` | 17.00 | 6.67 | 6.17 | 4.387 | 4.403 | 4.321 | 4.833 | 4.675 | 4.612 | -0.4 % | +5.1 % | +1.5 % |
+| `reference_foamie_v2` | 17.50 | 6.67 | 6.19 | 4.406 | 4.403 | 4.340 | 4.833 | 4.675 | 4.627 | +0.1 % | +5.1 % | +1.5 % |
 | `reference_foamie_v2` | 8.00 | 6.67 | 5.22 | 3.713 | 4.403 | 3.656 | 4.833 | 4.675 | 4.077 | -15.7 % | +4.2 % | +1.5 % |
-| `reference_printed_v2` | 12.60 | 8.18 | 5.88 | 4.411 | 4.708 | 4.407 | 5.049 | 4.932 | 4.688 | -6.3 % | -4.6 % | +0.1 % |
+| `reference_printed_v2` | 13.01 | 8.18 | 5.83 | 4.371 | 4.708 | 4.369 | 5.049 | 4.932 | 4.656 | -7.1 % | -4.8 % | +0.1 % |
 | `reference_printed_v2` | 8.00 | 8.18 | 6.76 | 5.084 | 4.708 | 5.064 | 5.049 | 4.932 | 5.212 | +8.0 % | -2.7 % | +0.4 % |
-| `reference_open_v2` | 12.40 | 16.67 | 7.42 | 6.430 | 5.393 | 6.367 | 5.610 | 5.574 | 6.441 | +19.2 % | +4.5 % | +1.0 % |
+| `reference_open_v2` | 12.45 | 16.67 | 7.41 | 6.425 | 5.393 | 6.362 | 5.610 | 5.574 | 6.437 | +19.1 % | +4.5 % | +1.0 % |
 | `reference_open_v2` | 8.00 | 16.67 | 7.55 | 6.584 | 5.393 | 6.482 | 5.610 | 5.574 | 6.541 | +22.1 % | -1.2 % | +1.6 % |
 | `chuck_search_best` | 18.13 | 10.06 | 4.68 | 3.781 | 4.970 | 3.699 | 5.242 | 5.157 | 4.035 | -23.9 % | +1.3 % | +2.2 % |
 | `chuck_search_best` | 8.00 | 10.06 | 4.66 | 3.770 | 4.970 | 3.689 | 5.242 | 5.157 | 4.026 | -24.1 % | +1.3 % | +2.2 % |
@@ -225,21 +225,21 @@ One surface at a time in each model, at the launch speed, the others removed (de
 
 | Design | Role | Surface | AR | a0 op | Sim | VLM | VLM scaled (op) | Helmbold a0 | Sim vs VLM | Sim vs VLM scaled (abs) | Sim vs VLM scaled (op) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | main | `main_wing` | 6.00 | 5.17 | 3.585 | 4.287 | 3.530 | 3.945 | -16.4 % | +3.5 % | +1.5 % |
-| `reference_chuck_v2` | tail | `h_stab` | 3.50 | 7.30 | 4.063 | 3.444 | 4.002 | 3.916 | +18.0 % | +11.7 % | +1.5 % |
-| `reference_chuck_v2` | fin | `v_fin` | 1.08 | 8.36 | 2.346 | 1.618 | 2.152 | 1.636 | +44.9 % | +33.7 % | +9.0 % |
-| `reference_built_up_v2` | main | `main_wing` | 8.57 | 7.06 | 5.403 | 4.785 | 5.374 | 5.446 | +12.9 % | +9.0 % | +0.5 % |
-| `reference_built_up_v2` | tail | `h_stab` | 4.57 | 7.74 | 4.962 | 3.928 | 4.840 | 4.622 | +26.3 % | +13.7 % | +2.5 % |
-| `reference_built_up_v2` | fin | `v_fin` | 1.52 | 7.71 | 2.728 | 2.086 | 2.559 | 2.191 | +30.8 % | +17.6 % | +6.6 % |
-| `reference_foamie_v2` | main | `main_wing` | 6.67 | 6.17 | 4.387 | 4.403 | 4.321 | 4.612 | -0.4 % | +5.1 % | +1.5 % |
-| `reference_foamie_v2` | tail | `h_stab` | 4.00 | 7.04 | 4.162 | 3.677 | 4.119 | 4.125 | +13.2 % | +2.3 % | +1.1 % |
-| `reference_foamie_v2` | fin | `v_fin` | 1.22 | 8.40 | 2.579 | 1.793 | 2.397 | 1.829 | +43.8 % | +26.8 % | +7.6 % |
-| `reference_printed_v2` | main | `main_wing` | 8.18 | 5.88 | 4.411 | 4.708 | 4.407 | 4.688 | -6.3 % | -4.6 % | +0.1 % |
-| `reference_printed_v2` | tail | `h_stab` | 4.62 | 7.55 | 4.800 | 3.927 | 4.717 | 4.580 | +22.2 % | +10.3 % | +1.8 % |
-| `reference_printed_v2` | fin | `v_fin` | 1.48 | 6.37 | 2.227 | 2.052 | 2.082 | 2.079 | +8.5 % | -2.1 % | +6.9 % |
-| `reference_open_v2` | main | `main_wing` | 16.67 | 7.42 | 6.430 | 5.393 | 6.367 | 6.441 | +19.2 % | +4.5 % | +1.0 % |
-| `reference_open_v2` | tail | `h_stab` | 6.22 | 7.26 | 5.175 | 4.368 | 5.048 | 5.048 | +18.5 % | +6.9 % | +2.5 % |
-| `reference_open_v2` | fin | `v_fin` | 1.38 | 6.82 | 2.267 | 1.973 | 2.141 | 1.989 | +14.9 % | +3.7 % | +5.9 % |
+| `reference_chuck_v2` | main | `main_wing` | 6.00 | 5.33 | 3.694 | 4.287 | 3.637 | 4.033 | -13.8 % | +3.6 % | +1.6 % |
+| `reference_chuck_v2` | tail | `h_stab` | 3.50 | 8.04 | 4.497 | 3.492 | 4.466 | 4.080 | +28.8 % | +21.0 % | +0.7 % |
+| `reference_chuck_v2` | fin | `v_fin` | 1.08 | 8.37 | 2.347 | 1.618 | 2.154 | 1.637 | +45.0 % | +32.4 % | +8.9 % |
+| `reference_built_up_v2` | main | `main_wing` | 8.57 | 6.94 | 5.314 | 4.785 | 5.287 | 5.380 | +11.1 % | +9.2 % | +0.5 % |
+| `reference_built_up_v2` | tail | `h_stab` | 4.57 | 7.88 | 5.043 | 3.928 | 4.927 | 4.665 | +28.4 % | +15.4 % | +2.4 % |
+| `reference_built_up_v2` | fin | `v_fin` | 1.52 | 8.05 | 2.851 | 2.086 | 2.674 | 2.205 | +36.7 % | +22.7 % | +6.6 % |
+| `reference_foamie_v2` | main | `main_wing` | 6.67 | 6.19 | 4.406 | 4.403 | 4.340 | 4.627 | +0.1 % | +5.1 % | +1.5 % |
+| `reference_foamie_v2` | tail | `h_stab` | 4.00 | 7.06 | 4.178 | 3.677 | 4.134 | 4.133 | +13.6 % | +2.4 % | +1.1 % |
+| `reference_foamie_v2` | fin | `v_fin` | 1.22 | 8.40 | 2.580 | 1.793 | 2.398 | 1.829 | +43.9 % | +26.4 % | +7.6 % |
+| `reference_printed_v2` | main | `main_wing` | 8.18 | 5.83 | 4.371 | 4.708 | 4.369 | 4.656 | -7.1 % | -4.8 % | +0.1 % |
+| `reference_printed_v2` | tail | `h_stab` | 4.62 | 7.49 | 4.768 | 3.922 | 4.675 | 4.561 | +21.6 % | +9.8 % | +2.0 % |
+| `reference_printed_v2` | fin | `v_fin` | 1.48 | 6.64 | 2.321 | 2.052 | 2.170 | 2.096 | +13.1 % | +2.0 % | +6.9 % |
+| `reference_open_v2` | main | `main_wing` | 16.67 | 7.41 | 6.425 | 5.393 | 6.362 | 6.437 | +19.1 % | +4.5 % | +1.0 % |
+| `reference_open_v2` | tail | `h_stab` | 6.22 | 7.21 | 5.149 | 4.374 | 5.017 | 5.024 | +17.7 % | +6.3 % | +2.6 % |
+| `reference_open_v2` | fin | `v_fin` | 1.38 | 6.85 | 2.277 | 1.973 | 2.150 | 1.990 | +15.4 % | +4.1 % | +5.9 % |
 | `chuck_search_best` | main | `main_wing` | 10.06 | 4.68 | 3.781 | 4.970 | 3.699 | 4.035 | -23.9 % | +1.3 % | +2.2 % |
 | `chuck_search_best` | tail | `h_stab` | 4.84 | 6.71 | 4.283 | 3.959 | 4.229 | 4.372 | +8.2 % | +2.9 % | +1.3 % |
 | `chuck_search_best` | fin | `v_fin` | 2.75 | 8.18 | 4.245 | 3.099 | 4.033 | 3.522 | +37.0 % | +30.3 % | +5.3 % |
@@ -252,21 +252,21 @@ The factor by which a surface's three-dimensional lifting surface reduces the se
 
 | Design | Role | AR | Sim | VLM | Prandtl | Helmbold 2 pi | Sim vs VLM | Sim vs Prandtl | a0 op x sim factor | Sim slope | Product vs sim slope |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | main | 6.00 | 0.695 | 0.682 | 0.750 | 0.721 | +1.8 % | -7.4 % | 3.595 | 3.585 | +0.3 % |
-| `reference_chuck_v2` | tail | 3.50 | 0.560 | 0.548 | 0.636 | 0.580 | +2.2 % | -11.9 % | 4.092 | 4.063 | +0.7 % |
-| `reference_chuck_v2` | fin | 1.08 | 0.278 | 0.258 | 0.351 | 0.253 | +7.9 % | -20.9 % | 2.322 | 2.346 | -1.0 % |
-| `reference_built_up_v2` | main | 8.57 | 0.772 | 0.762 | 0.811 | 0.794 | +1.4 % | -4.7 % | 5.451 | 5.403 | +0.9 % |
-| `reference_built_up_v2` | tail | 4.57 | 0.638 | 0.625 | 0.696 | 0.654 | +2.0 % | -8.3 % | 4.939 | 4.962 | -0.5 % |
-| `reference_built_up_v2` | fin | 1.52 | 0.354 | 0.332 | 0.431 | 0.336 | +6.7 % | -17.9 % | 2.731 | 2.728 | +0.1 % |
-| `reference_foamie_v2` | main | 6.67 | 0.716 | 0.701 | 0.769 | 0.744 | +2.1 % | -6.9 % | 4.413 | 4.387 | +0.6 % |
-| `reference_foamie_v2` | tail | 4.00 | 0.596 | 0.585 | 0.667 | 0.618 | +1.9 % | -10.6 % | 4.195 | 4.162 | +0.8 % |
-| `reference_foamie_v2` | fin | 1.22 | 0.305 | 0.285 | 0.379 | 0.281 | +6.8 % | -19.7 % | 2.558 | 2.579 | -0.8 % |
-| `reference_printed_v2` | main | 8.18 | 0.761 | 0.749 | 0.804 | 0.785 | +1.6 % | -5.3 % | 4.476 | 4.411 | +1.5 % |
-| `reference_printed_v2` | tail | 4.62 | 0.637 | 0.625 | 0.698 | 0.657 | +1.9 % | -8.7 % | 4.806 | 4.800 | +0.1 % |
-| `reference_printed_v2` | fin | 1.48 | 0.349 | 0.327 | 0.426 | 0.330 | +6.7 % | -18.1 % | 2.222 | 2.227 | -0.2 % |
-| `reference_open_v2` | main | 16.67 | 0.870 | 0.858 | 0.893 | 0.887 | +1.3 % | -2.6 % | 6.453 | 6.430 | +0.4 % |
-| `reference_open_v2` | tail | 6.22 | 0.710 | 0.695 | 0.757 | 0.729 | +2.1 % | -6.2 % | 5.154 | 5.175 | -0.4 % |
-| `reference_open_v2` | fin | 1.38 | 0.333 | 0.314 | 0.409 | 0.312 | +6.1 % | -18.5 % | 2.273 | 2.267 | +0.3 % |
+| `reference_chuck_v2` | main | 6.00 | 0.695 | 0.682 | 0.750 | 0.721 | +1.8 % | -7.4 % | 3.704 | 3.694 | +0.3 % |
+| `reference_chuck_v2` | tail | 3.50 | 0.562 | 0.556 | 0.636 | 0.580 | +1.0 % | -11.8 % | 4.513 | 4.497 | +0.4 % |
+| `reference_chuck_v2` | fin | 1.08 | 0.278 | 0.258 | 0.351 | 0.253 | +7.9 % | -20.9 % | 2.324 | 2.347 | -1.0 % |
+| `reference_built_up_v2` | main | 8.57 | 0.772 | 0.762 | 0.811 | 0.794 | +1.4 % | -4.7 % | 5.363 | 5.314 | +0.9 % |
+| `reference_built_up_v2` | tail | 4.57 | 0.638 | 0.625 | 0.696 | 0.654 | +2.0 % | -8.3 % | 5.028 | 5.043 | -0.3 % |
+| `reference_built_up_v2` | fin | 1.52 | 0.354 | 0.332 | 0.431 | 0.336 | +6.7 % | -17.9 % | 2.854 | 2.851 | +0.1 % |
+| `reference_foamie_v2` | main | 6.67 | 0.716 | 0.701 | 0.769 | 0.744 | +2.1 % | -6.9 % | 4.433 | 4.406 | +0.6 % |
+| `reference_foamie_v2` | tail | 4.00 | 0.596 | 0.585 | 0.667 | 0.618 | +1.9 % | -10.6 % | 4.211 | 4.178 | +0.8 % |
+| `reference_foamie_v2` | fin | 1.22 | 0.305 | 0.285 | 0.379 | 0.281 | +6.8 % | -19.7 % | 2.559 | 2.580 | -0.8 % |
+| `reference_printed_v2` | main | 8.18 | 0.761 | 0.749 | 0.804 | 0.785 | +1.6 % | -5.3 % | 4.437 | 4.371 | +1.5 % |
+| `reference_printed_v2` | tail | 4.62 | 0.637 | 0.624 | 0.698 | 0.657 | +2.0 % | -8.8 % | 4.768 | 4.768 | -0.0 % |
+| `reference_printed_v2` | fin | 1.48 | 0.349 | 0.327 | 0.426 | 0.330 | +6.7 % | -18.1 % | 2.316 | 2.321 | -0.2 % |
+| `reference_open_v2` | main | 16.67 | 0.870 | 0.858 | 0.893 | 0.887 | +1.3 % | -2.6 % | 6.448 | 6.425 | +0.4 % |
+| `reference_open_v2` | tail | 6.22 | 0.710 | 0.696 | 0.757 | 0.729 | +2.0 % | -6.2 % | 5.116 | 5.149 | -0.6 % |
+| `reference_open_v2` | fin | 1.38 | 0.333 | 0.314 | 0.409 | 0.312 | +6.1 % | -18.5 % | 2.283 | 2.277 | +0.3 % |
 | `chuck_search_best` | main | 10.06 | 0.807 | 0.791 | 0.834 | 0.821 | +2.0 % | -3.3 % | 3.774 | 3.781 | -0.2 % |
 | `chuck_search_best` | tail | 4.84 | 0.643 | 0.630 | 0.707 | 0.669 | +2.1 % | -9.1 % | 4.316 | 4.283 | +0.8 % |
 | `chuck_search_best` | fin | 2.75 | 0.516 | 0.493 | 0.579 | 0.510 | +4.7 % | -10.9 % | 4.222 | 4.245 | -0.6 % |
@@ -279,26 +279,26 @@ A surface aft of the CG should give a negative `Cm_alpha`. A fin aft of the CG s
 
 | Design | Role | Surface | Aft of CG (mm) | Derivative | Sim | VLM | Sign agrees |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | tail | `h_stab` | 243 | `Cm_alpha` | -2.0985 | -1.7521 | yes |
-| `reference_chuck_v2` | fin | `v_fin` | 249 | `Cn_beta` | +0.1496 | +0.1015 | yes |
-| `reference_chuck_v2` | fin | `v_fin` | 249 | `CY_beta` | -0.2700 | -0.1862 | yes |
-| `reference_chuck_v2` | fin | `v_fin` | 249 | `Cl_beta` | -0.0181 | -0.0124 | yes |
-| `reference_built_up_v2` | tail | `h_stab` | 730 | `Cm_alpha` | -7.9390 | -6.2356 | yes |
-| `reference_built_up_v2` | fin | `v_fin` | 740 | `Cn_beta` | +0.1937 | +0.1469 | yes |
-| `reference_built_up_v2` | fin | `v_fin` | 740 | `CY_beta` | -0.2297 | -0.1756 | yes |
-| `reference_built_up_v2` | fin | `v_fin` | 740 | `Cl_beta` | -0.0127 | -0.0102 | yes |
-| `reference_foamie_v2` | tail | `h_stab` | 327 | `Cm_alpha` | -2.2088 | -1.9168 | yes |
-| `reference_foamie_v2` | fin | `v_fin` | 334 | `Cn_beta` | +0.1091 | +0.0745 | yes |
-| `reference_foamie_v2` | fin | `v_fin` | 334 | `CY_beta` | -0.2647 | -0.1840 | yes |
-| `reference_foamie_v2` | fin | `v_fin` | 334 | `Cl_beta` | -0.0157 | -0.0109 | yes |
-| `reference_printed_v2` | tail | `h_stab` | 480 | `Cm_alpha` | -3.9687 | -3.2187 | yes |
-| `reference_printed_v2` | fin | `v_fin` | 487 | `Cn_beta` | +0.0830 | +0.0758 | yes |
-| `reference_printed_v2` | fin | `v_fin` | 487 | `CY_beta` | -0.1515 | -0.1396 | yes |
-| `reference_printed_v2` | fin | `v_fin` | 487 | `Cl_beta` | -0.0067 | -0.0065 | yes |
-| `reference_open_v2` | tail | `h_stab` | 563 | `Cm_alpha` | -6.5921 | -5.5214 | yes |
-| `reference_open_v2` | fin | `v_fin` | 564 | `Cn_beta` | +0.0462 | +0.0398 | yes |
-| `reference_open_v2` | fin | `v_fin` | 564 | `CY_beta` | -0.1211 | -0.1054 | yes |
-| `reference_open_v2` | fin | `v_fin` | 564 | `Cl_beta` | -0.0037 | -0.0034 | yes |
+| `reference_chuck_v2` | tail | `h_stab` | 249 | `Cm_alpha` | -2.3679 | -1.8189 | yes |
+| `reference_chuck_v2` | fin | `v_fin` | 254 | `Cn_beta` | +0.1532 | +0.1038 | yes |
+| `reference_chuck_v2` | fin | `v_fin` | 254 | `CY_beta` | -0.2701 | -0.1862 | yes |
+| `reference_chuck_v2` | fin | `v_fin` | 254 | `Cl_beta` | -0.0183 | -0.0126 | yes |
+| `reference_built_up_v2` | tail | `h_stab` | 735 | `Cm_alpha` | -8.1280 | -6.2813 | yes |
+| `reference_built_up_v2` | fin | `v_fin` | 745 | `Cn_beta` | +0.2041 | +0.1480 | yes |
+| `reference_built_up_v2` | fin | `v_fin` | 745 | `CY_beta` | -0.2401 | -0.1756 | yes |
+| `reference_built_up_v2` | fin | `v_fin` | 745 | `Cl_beta` | -0.0134 | -0.0102 | yes |
+| `reference_foamie_v2` | tail | `h_stab` | 335 | `Cm_alpha` | -2.2732 | -1.9662 | yes |
+| `reference_foamie_v2` | fin | `v_fin` | 342 | `Cn_beta` | +0.1118 | +0.0764 | yes |
+| `reference_foamie_v2` | fin | `v_fin` | 342 | `CY_beta` | -0.2647 | -0.1840 | yes |
+| `reference_foamie_v2` | fin | `v_fin` | 342 | `Cl_beta` | -0.0159 | -0.0111 | yes |
+| `reference_printed_v2` | tail | `h_stab` | 492 | `Cm_alpha` | -4.0479 | -3.2991 | yes |
+| `reference_printed_v2` | fin | `v_fin` | 499 | `Cn_beta` | +0.0888 | +0.0778 | yes |
+| `reference_printed_v2` | fin | `v_fin` | 499 | `CY_beta` | -0.1579 | -0.1396 | yes |
+| `reference_printed_v2` | fin | `v_fin` | 499 | `Cl_beta` | -0.0070 | -0.0065 | yes |
+| `reference_open_v2` | tail | `h_stab` | 573 | `Cm_alpha` | -6.6827 | -5.6309 | yes |
+| `reference_open_v2` | fin | `v_fin` | 574 | `Cn_beta` | +0.0473 | +0.0405 | yes |
+| `reference_open_v2` | fin | `v_fin` | 574 | `CY_beta` | -0.1217 | -0.1054 | yes |
+| `reference_open_v2` | fin | `v_fin` | 574 | `Cl_beta` | -0.0037 | -0.0034 | yes |
 | `chuck_search_best` | tail | `h_stab` | 265 | `Cm_alpha` | -6.7623 | -6.1636 | yes |
 | `chuck_search_best` | fin | `v_fin` | 264 | `Cn_beta` | +0.2579 | +0.1880 | yes |
 | `chuck_search_best` | fin | `v_fin` | 264 | `CY_beta` | -0.2779 | -0.2029 | yes |
@@ -312,16 +312,16 @@ No row exceeds a sign disagreement or an unphysical sign for a single surface.
 
 | Design | Model | `Cm_alpha` whole | Main alone | Tail alone | Fin alone | Interaction | `CL_alpha` whole | `CL_alpha` interaction |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | sim | -1.365 | +0.079 | -2.099 | -0.004 | +0.658 | 4.048 | -0.194 |
-| `reference_chuck_v2` | VLM | -0.935 | +0.134 | -1.752 | +0.000 | +0.683 | 4.640 | -0.201 |
-| `reference_built_up_v2` | sim | -4.225 | +1.236 | -7.939 | -0.007 | +2.485 | 6.208 | -0.355 |
-| `reference_built_up_v2` | VLM | -3.097 | +1.160 | -6.236 | +0.000 | +1.979 | 5.419 | -0.284 |
-| `reference_foamie_v2` | sim | +0.034 | +1.564 | -2.209 | -0.003 | +0.682 | 4.985 | -0.224 |
-| `reference_foamie_v2` | VLM | +0.380 | +1.575 | -1.917 | +0.000 | +0.722 | 4.887 | -0.242 |
-| `reference_printed_v2` | sim | -1.482 | +1.038 | -3.969 | -0.003 | +1.452 | 5.016 | -0.328 |
-| `reference_printed_v2` | VLM | -1.186 | +0.979 | -3.219 | +0.000 | +1.054 | 5.238 | -0.231 |
-| `reference_open_v2` | sim | -2.170 | +3.173 | -6.592 | -0.004 | +1.252 | 7.325 | -0.181 |
-| `reference_open_v2` | VLM | -1.668 | +2.771 | -5.521 | +0.000 | +1.082 | 6.151 | -0.150 |
+| `reference_chuck_v2` | sim | -1.690 | -0.181 | -2.368 | -0.004 | +0.864 | 4.168 | -0.255 |
+| `reference_chuck_v2` | VLM | -1.278 | -0.170 | -1.819 | +0.000 | +0.711 | 4.644 | -0.205 |
+| `reference_built_up_v2` | sim | -4.732 | +0.971 | -8.128 | -0.007 | +2.432 | 6.148 | -0.345 |
+| `reference_built_up_v2` | VLM | -3.363 | +0.925 | -6.281 | +0.000 | +1.993 | 5.419 | -0.284 |
+| `reference_foamie_v2` | sim | -0.296 | +1.280 | -2.273 | -0.003 | +0.701 | 5.006 | -0.226 |
+| `reference_foamie_v2` | VLM | +0.057 | +1.285 | -1.966 | +0.000 | +0.738 | 4.887 | -0.242 |
+| `reference_printed_v2` | sim | -1.990 | +0.550 | -4.048 | -0.004 | +1.511 | 4.966 | -0.332 |
+| `reference_printed_v2` | VLM | -1.763 | +0.459 | -3.299 | +0.000 | +1.077 | 5.237 | -0.231 |
+| `reference_open_v2` | sim | -2.909 | +2.457 | -6.683 | -0.004 | +1.321 | 7.308 | -0.187 |
+| `reference_open_v2` | VLM | -2.357 | +2.172 | -5.631 | +0.000 | +1.102 | 6.152 | -0.151 |
 | `chuck_search_best` | sim | -4.454 | +1.323 | -6.762 | -0.007 | +0.992 | 4.434 | -0.117 |
 | `chuck_search_best` | VLM | -2.618 | +1.711 | -6.164 | +0.000 | +1.834 | 5.477 | -0.207 |
 
@@ -329,11 +329,11 @@ No row exceeds a sign disagreement or an unphysical sign for a single surface.
 
 | Design | `CL_alpha` positive in both | Replicated sim routine vs `evaluate_uniform` (max abs) | VLM moment vs r x F of its panels (max rel) | Simulator CG vs validator CG (mm) |
 | --- | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | yes | 0.00e+00 | 4.18e-18 | 0.000 |
-| `reference_built_up_v2` | yes | 0.00e+00 | 1.40e-16 | 0.000 |
-| `reference_foamie_v2` | yes | 0.00e+00 | 1.12e-16 | 0.000 |
-| `reference_printed_v2` | yes | 0.00e+00 | 0.00e+00 | 0.000 |
-| `reference_open_v2` | yes | 0.00e+00 | 1.16e-16 | 0.000 |
+| `reference_chuck_v2` | yes | 0.00e+00 | 1.88e-16 | 0.000 |
+| `reference_built_up_v2` | yes | 0.00e+00 | 2.13e-16 | 0.000 |
+| `reference_foamie_v2` | yes | 0.00e+00 | 1.22e-16 | 0.000 |
+| `reference_printed_v2` | yes | 0.00e+00 | 6.77e-18 | 0.000 |
+| `reference_open_v2` | yes | 0.00e+00 | 3.35e-17 | 0.000 |
 | `chuck_search_best` | yes | 0.00e+00 | 1.30e-16 | 0.000 |
 
 Physical sign checks: the tail alone aft of the CG has negative `Cm_alpha` in both models for 6 of 6 designs. The fin alone aft of the CG has positive `Cn_beta` and negative `CY_beta` in both models for 6 of 6 designs. The whole aircraft has negative `Cl_beta` in both models (at the launch speed) for 6 of 6 designs.
@@ -348,11 +348,11 @@ Zero-aero flight: `simulate_flight(..., zero_aero=True)`, specific energy `g z +
 
 | Design | Energy drift | x at dt 0.005 (m) | x at dt 0.0025 (m) | x at dt 0.00125 (m) | Change, dt 0.005 to 0.00125 | Terminations | Flight time (s) |
 | --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
-| `reference_chuck_v2` | 2.05e-06 | 23.461 | 23.461 | 23.461 | +0.000 % | ground_contact | 2.55 |
-| `reference_built_up_v2` | 2.14e-06 | 48.549 | 48.549 | 48.549 | +0.000 % | ground_contact | 6.40 |
-| `reference_foamie_v2` | 1.79e-06 | 39.641 | 39.641 | 39.641 | +0.000 % | ground_contact | 6.31 |
-| `reference_printed_v2` | 2.97e-06 | 41.834 | 41.834 | 41.834 | +0.000 % | ground_contact | 5.59 |
-| `reference_open_v2` | 5.79e-07 | 66.828 | 66.828 | 66.828 | +0.000 % | ground_contact | 8.86 |
+| `reference_chuck_v2` | 6.18e-07 | 36.100 | 36.100 | 36.100 | +0.000 % | ground_contact | 4.15 |
+| `reference_built_up_v2` | 9.52e-07 | 48.436 | 48.436 | 48.436 | +0.000 % | ground_contact | 5.88 |
+| `reference_foamie_v2` | 4.05e-07 | 36.804 | 36.804 | 36.804 | +0.000 % | ground_contact | 5.09 |
+| `reference_printed_v2` | 2.42e-07 | 48.541 | 48.541 | 48.541 | +0.000 % | ground_contact | 5.19 |
+| `reference_open_v2` | 3.11e-06 | 63.242 | 63.242 | 63.242 | +0.000 % | ground_contact | 7.82 |
 | `chuck_search_best` | 1.63e-06 | 51.333 | 51.333 | 51.333 | +0.000 % | ground_contact | 4.71 |
 
 No row exceeds the energy drift, landing distance or termination thresholds.

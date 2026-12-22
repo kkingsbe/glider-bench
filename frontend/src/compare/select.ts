@@ -1,4 +1,5 @@
-import type { Selection } from "./types";
+import { isArchived, type BenchmarkView } from "../lib/benchmark";
+import type { CompareResponse, Selection } from "./types";
 
 /** `?runs=a,b` → ["a","b"]; absent or empty → null (every scored run). Order kept, duplicates dropped. */
 export function parseRuns(raw: string | null | undefined): string[] | null {
@@ -45,4 +46,24 @@ export function selectionNotes(sel: Selection): string[] {
 export function unfinishedNote(n: number): string | null {
   if (n <= 0) return null;
   return `${n} ${plural(n, "run", "runs")} did not finish`;
+}
+
+/** How many scored runs the current and the archived condition groups hold. */
+export function versionCounts(data: CompareResponse): { current: number; archive: number } {
+  const out = { current: 0, archive: 0 };
+  for (const g of data.groups)
+    out[isArchived(g.benchmark_version, data.benchmark_version) ? "archive" : "current"] +=
+      g.runs.length;
+  return out;
+}
+
+/** The response narrowed to one benchmark version: its condition groups and its unfinished-run notes. Everything else is computed from this. */
+export function filterByView(data: CompareResponse, view: BenchmarkView): CompareResponse {
+  const keep = (v: number | undefined) =>
+    isArchived(v, data.benchmark_version) === (view === "archive");
+  return {
+    ...data,
+    groups: data.groups.filter((g) => keep(g.benchmark_version)),
+    unfinished: data.unfinished.filter((u) => keep(u.benchmark_version)),
+  };
 }

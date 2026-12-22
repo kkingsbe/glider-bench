@@ -99,6 +99,7 @@ export interface SourceMeta {
   base_url?: string | null;
   starting_design?: string | null;
   design_version?: number | null;
+  construction_class?: string | null;
   max_turns?: number | null;
   params?: Record<string, unknown> | null;
 }

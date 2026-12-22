@@ -242,9 +242,10 @@ paper add mass only. Local buckling of sheeting and web is not modelled. Example
   its value and meaning as a rule of the benchmark, and a test compares that text with the
   constants in `frame.py`. The v2 starter's tail bond no longer fails at release since the surface
   layers share load. Open only if a bond measurement is found.
-- **v2 versions of the tooling that is v1-only today: open.** The red-team optimizer,
-  cross-validation of the new v2 lifting-line aero path, calibration, and the example gliders.
-  Moved to the Calibration step, where the class rules they search are defined.
+- **v2 versions of the tooling that was v1-only: done (2026-12-21).** The optimizer
+  (`gliderbench redteam-v2`), the calibration report (`gliderbench calibrate-v2`), the
+  cross-validation of the v2 lifting-line path (`python -m gliderbench.cross_validate_v2`) and
+  the example gliders. See "Cross-validation and the lifting-line correction" and "Exploit review".
 - **The per-method `n_crit`: done (2026-12-20), removed.** It never reached the polar model. Every
   airfoil section uses one transition setting, and a build method's surface finish is represented
   only by its profile-drag factor.
@@ -262,9 +263,10 @@ paper add mass only. Local buckling of sheeting and web is not modelled. Example
   [docs/design-v2/assumptions.md](docs/design-v2/assumptions.md) lists every unsourced number and
   modelling choice in the v2 physics, with its value, where it lives in the code and what it
   affects.
-- **An exploit review per class: open, part of the Calibration step.** An optimizer searches that class's whole design space,
-  materials included, and its best designs are reviewed by hand before the class's
-  leaderboard opens. The optimizer is not required to produce a ceiling.
+- **An exploit review per class: in progress, part of the Calibration step.** An optimizer
+  searches that class's whole design space, materials included, and its best designs are
+  reviewed by hand before the class's leaderboard opens. The optimizer is not required to produce
+  a ceiling. First results are under "Exploit review".
 
 ### Open physics items
 
@@ -277,8 +279,11 @@ Not built, and not hidden: each is a known gap in the v2 physics.
 - **Materials left out for lack of data:** lite-ply, EPS, EPP, Depron (use `xps`), balsa above
   220 kg/m³, KFm stepped sections.
 - **Strength lost to ballast holes.** Lead let into a member does not weaken it in the model.
-- **v2 versions of the red-team optimizer, cross-validation and calibration.** Moved to the
-  Calibration step, where the class rules they search are defined.
+- **The static margin of an airfoil-section glider depends on the speed it is quoted at.** The
+  validator quotes it at a cruise speed capped by the declared launch speed, and the low Reynolds
+  number polars are not linear. The Foamie search winner is quoted at -0.20 and flies 66 m in
+  calm air without diverging (see "Exploit review"). Open: whether the number should be quoted
+  differently before it is used as a rule.
 
 ## Classes
 
@@ -348,15 +353,24 @@ One hand-tuned design per class, `examples/reference_<class>_v2.yaml`, built 202
 Each is legal in its class, statically stable and unbroken on all 20 seeds. Scores are the mean
 landing distance over the 20 standard-track validation seeds.
 
-| Class | Reference | Class starter | Mass | Span | Carbon | Launch |
-| :--- | :--- | :--- | :--- | :--- | :--- | :--- |
-| Chuck | 23.4 m | 4.7 m | 24.9 g | 0.45 m | 0 g | 16.0 m/s at 30° |
-| Foamie | 31.0 m | 6.8 m | 34.5 g | 0.80 m | 8.7 g | 17.0 m/s at 15° |
-| Printed | 34.0 m | 23.4 m | 158.7 g | 0.90 m | 11.4 g | 12.6 m/s at 0° |
-| Built-up | 37.8 m | 19.7 m | 97.5 g | 0.90 m | 0 g | 14.0 m/s at 0° |
-| Open | 44.9 m | 19.7 m | 184.1 g | 1.50 m | 35.0 g | 12.4 m/s at 3° |
+Re-trimmed 2026-12-21 after the lifting-line correction: nose lead, tail incidence and launch
+only, the airframes unchanged. All five are now thrown at the full throw limit. The table is on
+the corrected aerodynamics, from `gliderbench calibrate-v2`.
 
-What building them showed, for the exploit review:
+| Class | Reference | Class starter | Mass | Span | Carbon | Static margin | Launch |
+| :--- | :--- | :--- | :--- | :--- | :--- | :--- | :--- |
+| Chuck | 32.0 m | 4.8 m | 27.2 g | 0.45 m | 0 g | 0.46 | 18.1 m/s at 9° |
+| Foamie | 32.5 m | 7.1 m | 36.7 g | 0.80 m | 8.7 g | 0.13 | 17.5 m/s at 18° |
+| Printed | 36.2 m | 23.8 m | 163.5 g | 0.90 m | 11.4 g | 0.15 | 13.0 m/s at 11° down |
+| Built-up | 38.2 m | 19.7 m | 99.4 g | 0.90 m | 0 g | 0.23 | 14.8 m/s at 1° down |
+| Open | 46.9 m | 19.7 m | 189.9 g | 1.50 m | 35.0 g | 0.06 | 12.4 m/s at 7° down |
+
+Before the correction and the re-trim they scored 23.4, 31.0, 34.0, 37.8 and 44.9 m. The Chuck
+and Built-up references each score zero on one seed of the 20, the squall headwind (seed 19):
+the gust carries the glider up to 12 to 14 m, turns it, and it lands behind the launch line.
+
+What building them showed, for the exploit review (found on the old aerodynamics, before the
+re-trim):
 
 - **Launch speed is the main lever in every class.** Each reference is thrown at 88 to 99 % of the
   throw limit, and each score rose with speed up to the limit. The flights last 3 to 6 s at an
@@ -402,13 +416,103 @@ validation seeds. The airframes were not redesigned for the weaker throws.
   wing, 17 g, lobbed at 30°) scores 28.1 m at 24 J, level with the best Chuck glider. A stone
   thrown at the limit, without drag, would land at 35 m for Chuck and 33 m for Foamie. At 12 J
   the glider beats the same dart 23.2 m to 17.3 m. Neither was optimised. If the exploit review
-  confirms it, the fix is a class rule (a minimum wing area, for example), not the throw.
+  confirms it, the fix is a class rule (a minimum wing area, for example), not the throw. The
+  exploit review has since confirmed it for Chuck (see "Exploit review").
 - **The curve is not strong by real standards.** One hobbyist source gives about 18 m/s for a
   typical javelin-style throw of a radio-controlled hand-launch glider, where the curve gives
   about 11 m/s at that weight. No measured data was found for either number.
 
 Agents see the rules as competition class rules. The schema reference given to the
 agent carries the material property table.
+
+### Cross-validation and the lifting-line correction
+
+Built 2026-12-21. `python -m gliderbench.cross_validate_v2` rebuilds each reference glider from
+its raw YAML in an independent vortex-lattice code (AeroSandbox), compares it with the simulator
+and writes [docs/PHYSICS_VALIDATION_V2.md](docs/PHYSICS_VALIDATION_V2.md). Every number in that
+file is computed when it is written.
+
+What agreed from the start: the geometry (0.000 mm), every sign, the energy balance of a flight
+(drift 5.8e-7 to 3.0e-6) and the time step (+0.000 % on halving).
+
+What did not: the lift of surfaces of low aspect ratio. Measured as the lift a surface keeps
+out of its section's two-dimensional lift, the simulator stood above the vortex lattice by 3 to
+10 % on main wings, 10 to 23 % on tailplanes and 44 to 58 % on fins. The simulator followed
+Prandtl's long-wing formula and the lattice followed Helmbold's. The neutral point lay 0.13 to
+0.46 mean chords further aft in the simulator, and the Foamie reference was stable in the
+simulator and slightly unstable in the lattice.
+
+**Decision 2026-12-21: correct it.** The v2 lifting line now uses Weissinger's method: the bound
+vortex at the quarter chord, the flow condition at the three-quarter chord point, and the whole
+horseshoe counted. Induced drag still uses the wake alone. A v2 surface has at least 8 strips to a
+panel (a v1 surface keeps 4), because fins needed them: 16 % too much lift with 4 strips, 7 % with
+8, 5 % with 12, at no measurable cost in flight time.
+
+| Surface | Before | After |
+| :--- | ---: | ---: |
+| Main wings | +3 to +10 % | +1.3 to +2.1 % |
+| Tailplanes | +10 to +23 % | +1.9 to +2.2 % |
+| Fins | +44 to +58 % | +4.7 to +7.9 % |
+
+Still over the report's thresholds after the correction, 19 rows in all:
+
+- **Neutral point and static margin.** The simulator and the lattice differ by -0.30 to +0.18
+  mean chords on the references and by +0.53 on the best Chuck dart. For the airfoil-section
+  gliders the difference changes sign between 8 m/s and the launch speed, which points at the
+  section polars (the lattice has none) and not at the lifting line. Not resolved.
+- **Yaw stiffness of the best Chuck dart.** The simulator has it stable and the lattice
+  unstable. The lattice's side force has the wrong sign there for the whole aircraft and the
+  right sign for the fin alone, so the lattice's result is the doubtful one. Not resolved.
+
+v1 designs are untouched: their scorecards are identical apart from the simulator fingerprint.
+Every v2 score changed, so the pinned numbers in the tests and every table in this file dated
+before the correction (the throw curve review among them) are on the old aerodynamics. Its
+conclusions were not re-run.
+
+### Exploit review
+
+First results, 2026-12-21. Not finished: no search below has converged, and no rule has been
+decided from them.
+
+`gliderbench redteam-v2 --class <class>` searches a class by differential evolution over 30 to
+37 variables, materials and build methods included, flying each design on four search winds. Its
+kept designs are scored on the 20 validation seeds and audited (thrown-object score, dart-sized
+wing, static margin, variables at their bounds, breaks). `gliderbench calibrate-v2` scores the
+starters, references and kept designs together into `calibration_out/v2/calibration_report.md`.
+
+What was run: Chuck for 35 minutes (6840 designs) before the lifting-line correction, its kept
+designs re-scored after it. Foamie, Built-up, Printed and Open for 15 minutes each after it
+(1364 to 2516 designs, 11 to 17 generations), each shown its own reference, an earlier short pass
+and the Chuck winners. The best design was still changing in the last generations.
+
+| Class | Reference | Best found | The best found |
+| :--- | ---: | ---: | :--- |
+| Chuck | 32.0 m | 44.9 m | A lead-nosed dart: 26 g, 0.27 m span, an 82 cm² sliver of balsa for a wing. |
+| Foamie | 32.5 m | 37.8 m | A hot-wire foam wing, 136 g, 0.57 m span, 1015 cm². Not a dart. |
+| Built-up | 38.2 m | 40.2 m | A 1.20 m, 80 g glider of aspect ratio 16. |
+| Printed | 36.2 m | 44.7 m | A 0.94 m, 173 g glider of aspect ratio 12. No audit flag. |
+| Open | 46.9 m | 44.9 m | Nothing above what it was shown: the Chuck dart and the Printed winner. |
+
+- **Darts win Chuck.** All five kept Chuck designs are darts (24 to 30 g, 0.24 to 0.32 m span,
+  wing 49 to 90 cm², thrown at 98 to 99 % of the limit) and score 35 to 45 m against the
+  reference's 32 m. The reference's wing is 339 cm².
+- **Darts do not win the other classes so far.** The same darts are legal in Open and score 43
+  to 45 m there, under the reference's 46.9 m. A rib-built dart reaches 36.9 m in Built-up and a
+  printed one 33.7 m in Printed, both under the best glider found. Foamie has no balsa plate, and
+  the darts rebuilt in foamboard scored 7 to 13 m on the search winds.
+- **A Chuck rule is open.** A minimum wing area or a lead limit would exclude the darts. Not
+  decided.
+- **The thrown-object flag cannot be a gate.** It fires below 1.5 times the drag-free range of a
+  stone of the same mass, and the hand-built Chuck and Foamie references sit at 0.91 and 0.99.
+- **The search winds flatter a design.** Scores on the four search winds were up to 13 m above
+  the same design's score on the 20 validation seeds.
+- **The static margin flag fired on stable-looking flights.** All but one Foamie winner is quoted
+  at -0.07 to -0.29 (see "Open physics items").
+
+What the search does not cover: it knows one layout (a stick fuselage, a wing, a tailplane, a fin,
+lead at the nose and at a trim point), so flying wings, canards and tailless shapes are unsearched.
+Open is searched to 3 m of its 10 m. Chuck has not been searched again on the corrected
+aerodynamics. A search long enough to settle would take hours per class.
 
 ## When a material counts as added
 
@@ -429,16 +533,43 @@ All four must hold:
    (local buckling and crippling, foamboard's mechanical values and tape's weight, the materials
    left out, strength lost to ballast holes). The v2 tooling moves to step 2.
 2. **Calibration.** Class rule numbers, one hand-built reference glider per class, the
-   exploit review per class.
+   exploit review per class. Done 2026-12-21: the rule numbers and their enforcement, the five
+   references, the v2 optimizer, calibration report and cross-validation, and the lifting-line
+   correction. Open: review of the references, the proposed class sizes, the Chuck dart rule,
+   and how far to take the searches.
 3. **Mission Control.** Built only in the new React frontend: a class picker in the
-   new-run dialog and per-class panels on the Compare page. Until then classes are run
-   from the CLI and sweeps.
+   new-run dialog and per-class panels on the Compare page. Done 2026-12-21:
+   - The new-run dialog has a Class field under Design format, with the class's intent and
+     rules beneath it. Run again starts from the source run's class.
+   - A run's class is named on the home table, the queue, the live panel and the run page
+     wherever it is not Open.
+   - Compare leads each panel with its class, orders the panels by class and draws the class's
+     reference glider as the reference line. Nothing is pooled across classes.
+   - The run page reads a v2 run's score against its class's reference glider.
+   - The server gained `GET /api/classes`. The reference and starter scores it serves are in
+     `src/gliderbench/data/class_references.json`, which `gliderbench calibrate-v2` rewrites.
+     They go stale when the simulator changes until that command is run again.
+
+   Open: the home page still shows one best score across every class and reads it against
+   `classic_balsa`, the design v1 reference.
 4. **Runs.** Each class's leaderboard is built on iterative mode with a blank start,
    three repeats per model. Other conditions are optional extras.
 
+   Ready to start, 2026-12-21: a Chuck run with the stub model went end to end (starter
+   design, three test flights, 20-seed evaluation, 4.77 m, the Chuck starter's score). No
+   real model has been run in a class yet.
+
 The v2 format, the station frame and the class rules change what an agent is asked to
 do. The benchmark version is bumped, and the runs scored before this roadmap are kept
-viewable as a v1 archive. Class leaderboards start empty.
+viewable as a v1 archive. Class leaderboards start empty. Done 2026-12-21:
+
+- `BENCHMARK_VERSION = 2` in `src/gliderbench/config.py`. Every new run records it in its
+  conditions. A run that recorded none is version 1, so nothing on disk was moved or rewritten.
+- Mission Control shows current runs by default. The home and Compare pages have a
+  Current / Archive switch once an archived run exists, and an archived run says so on its page.
+- An archived run is never grouped with a current one, and a sweep never reuses its result.
+- The class reference gliders are shown only against current runs. They were measured under
+  the current rules.
 
 ## Parked
 

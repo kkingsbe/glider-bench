@@ -1,4 +1,5 @@
 /** New-run logic with no DOM: remembered form, derived names, Run again settings, request body, server errors. */
+import { DEFAULT_CLASS, type ClassInfo } from "../lib/classes";
 import type { EndpointProfile, ModelConfig, SourceMeta } from "./types";
 
 export const STORE_KEY = "mc-newrun";
@@ -10,6 +11,7 @@ export interface Saved {
   repeats: number | string;
   mode: string;
   starting_design: string;
+  construction_class: string;
   budget: number | string;
   max_turns: number | string;
   temperature: number | string;
@@ -24,6 +26,7 @@ export const DEFAULTS: Saved = {
   repeats: 1,
   mode: "iterative",
   starting_design: "starter",
+  construction_class: DEFAULT_CLASS,
   budget: "",
   max_turns: 100,
   temperature: 0.6,
@@ -60,6 +63,7 @@ export function sanitizeSaved(raw: unknown): Saved {
     repeats: numeric("repeats") as number | string,
     mode: text("mode", DEFAULTS.mode),
     starting_design: text("starting_design", DEFAULTS.starting_design),
+    construction_class: text("construction_class", DEFAULTS.construction_class) || DEFAULT_CLASS,
     budget:
       o.budget === "" || isNumLike(o.budget) ? (o.budget as number | string) : DEFAULTS.budget,
     max_turns: numeric("max_turns") as number | string,
@@ -164,7 +168,6 @@ export const INHERITED: [string, (v: unknown) => string][] = [
   ["track", (v) => `track ${v}`],
   ["split", (v) => `split ${v}`],
   ["noisy_sensors", (v) => `noisy sensors ${v ? "on" : "off"}`],
-  ["construction_class", (v) => `class ${String(v).replace(/_/g, " ")}`],
   ["python_sandbox", (v) => `Python sandbox ${v}`],
 ];
 
@@ -184,6 +187,7 @@ export interface SourceSettings {
   mode: string;
   starting_design: string;
   design_version: number;
+  construction_class: string;
   budget: number | string;
   max_turns: number | string;
   temperature: number | string;
@@ -216,6 +220,7 @@ export function sourceSettings(meta: SourceMeta): SourceSettings {
     starting_design:
       pick(p.starting_design, meta.starting_design) === "blank" ? "blank" : "starter",
     design_version: p.design_version ?? meta.design_version ?? 1,
+    construction_class: pick(p.construction_class, meta.construction_class) || DEFAULT_CLASS,
     budget: mode === "one_shot" || p.budget == null ? "" : p.budget,
     max_turns: pick(p.max_turns, meta.max_turns ?? DEFAULTS.max_turns),
     temperature: pick(p.temperature, DEFAULTS.temperature),
@@ -323,6 +328,7 @@ export interface NewRunValues {
   mode: string;
   startingDesign: string;
   designVersion: string;
+  constructionClass: string;
   budget: string;
   maxTurns: string;
   temperature: string;
@@ -393,6 +399,7 @@ export function buildBody({
     mode: v.mode,
     starting_design: v.startingDesign,
     design_version: Number(v.designVersion),
+    construction_class: v.constructionClass,
     budget: one ? 0 : bv === "" ? null : Number(bv),
     max_turns: numbers.max_turns,
     temperature: numbers.temperature,
@@ -407,7 +414,7 @@ export function buildBody({
   if (Object.keys(configs).length) body.model_configs = configs;
   if (!picked.length && cfgOf(null)) body.model_config = cfgOf(null); // Run again of an auto-detected model that had settings
   if (src) {
-    Object.assign(body, src.inherited);
+    Object.assign(body, src.inherited); // never construction_class: the form has a field for it
     body.copied_from = src.run_id;
   }
   return body;
@@ -425,6 +432,7 @@ export function savedAfterQueue(
     repeats: n.repeats,
     mode: v.mode,
     starting_design: v.startingDesign,
+    construction_class: v.constructionClass,
     budget: one ? "" : v.budget.trim(),
     max_turns: n.max_turns,
     temperature: n.temperature,
@@ -432,4 +440,9 @@ export function savedAfterQueue(
     allow_python: v.allowPython,
     stream: v.stream,
   };
+}
+
+/** The hint under the class picker: what the class is for, then its rules. */
+export function classHint(info: Pick<ClassInfo, "intent" | "rules"> | undefined): string {
+  return [info?.intent, info?.rules].filter(Boolean).join(" ");
 }

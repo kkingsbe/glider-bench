@@ -197,7 +197,11 @@ function frontier(runs: CompareRun[], key: MeasureKey): string[] {
 }
 
 function makeGroup(
-  g: Pick<Group, "key" | "label" | "conditions" | "legacy" | "iterative" | "reference" | "starter">,
+  g: Pick<
+    Group,
+    "key" | "label" | "conditions" | "legacy" | "iterative" | "reference" | "starter"
+  > &
+    Partial<Pick<Group, "class_id" | "class_label">>,
   checkpoints: number[],
   models: ModelGroup[],
   runs: CompareRun[],
@@ -497,6 +501,8 @@ export const iterativeGroup: Group = makeGroup(
   {
     key: "iterative|20|standard|val|1|open",
     label: "Iterative · 20 flights · standard track",
+    class_id: "open",
+    class_label: "Open",
     conditions: {
       mode: "iterative",
       flight_budget: 20,
@@ -520,6 +526,8 @@ export const oneShotGroup: Group = makeGroup(
   {
     key: "one_shot|standard|val|1|open|legacy",
     label: "One-shot · standard track",
+    class_id: "open",
+    class_label: "Open",
     conditions: {
       mode: "one_shot",
       track: "standard",

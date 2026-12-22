@@ -8,6 +8,8 @@ converted for display by the caller. Distances "aft" are therefore differences i
 - `stability_report` asks the flight aerodynamic model for lift and pitching moment at a few
   angles of attack and reads the neutral point and static margin off their slope. It reads yaw
   ("weathercock") stability the same way, from the yawing moment at a small sideslip each way.
+- `trim_report` finds the angle of attack at which the pitching moment vanishes at the launch
+  speed, and the lift there as a multiple of the weight.
 """
 
 from __future__ import annotations
@@ -31,6 +33,8 @@ STABILITY_ALPHAS_DEG = (0.0, 2.0, 4.0)
 # Sideslip (deg) either side of zero, and the angle of attack it is applied at, for yaw stability.
 YAW_SIDESLIP_DEG = 2.0
 YAW_ALPHA_DEG = 2.0
+# Angles of attack (deg) searched for the launch trim, inside the attached-flow range.
+TRIM_ALPHAS_DEG = tuple(0.5 * k for k in range(-20, 25))
 
 
 @dataclass(frozen=True)
@@ -82,6 +86,16 @@ class StabilityReport:
     @property
     def yaw_stable(self) -> bool:
         return self.cn_beta_per_rad > 0.0
+
+
+@dataclass(frozen=True)
+class TrimReport:
+    """Pitch trim at the launch speed, from the flight aerodynamic model."""
+
+    airspeed_mps: float
+    # Angle of attack the glider settles toward at this speed, None if there is no stable one in range.
+    alpha_deg: Optional[float]
+    lift_over_weight: Optional[float]
 
 
 def _is_mostly_horizontal(le_pts: np.ndarray) -> bool:
@@ -179,6 +193,36 @@ def reference_cruise_speed(design: Design, mass_kg: float, ref_area_m2: float) -
     )
     upper = max(float(design.launch.speed_mps), MIN_REFERENCE_SPEED_MPS)
     return min(max(speed, MIN_REFERENCE_SPEED_MPS), upper)
+
+
+def trim_report(design: Design, validation: ValidationResult, aero_model: object = None) -> Optional[TrimReport]:
+    """Angle of attack of zero pitching moment at the launch speed, and lift over weight there.
+
+    Only a stable crossing counts (nose-up moment below it, nose-down above). With more than one,
+    the one nearest zero angle of attack is reported. Uniform still air, no pitch rate, no gravity
+    component: the balance the glider is pulled toward just after release, not a flight path.
+    Returns None when the design did not assemble.
+    """
+    if validation.structural_model is None or validation.mass_kg <= 0.0:
+        return None
+    if aero_model is None:
+        from soarsim.aero import AeroModel
+
+        aero_model = AeroModel.from_design(design, validation)
+    speed = float(design.launch.speed_mps)
+    coeffs = [aero_model.evaluate_uniform(speed, alpha) for alpha in TRIM_ALPHAS_DEG]
+    crossings = []
+    for k in range(len(coeffs) - 1):
+        cm0, cm1 = coeffs[k].Cm, coeffs[k + 1].Cm
+        if cm0 > 0.0 >= cm1:
+            frac = cm0 / (cm0 - cm1)
+            alpha = TRIM_ALPHAS_DEG[k] + frac * (TRIM_ALPHAS_DEG[k + 1] - TRIM_ALPHAS_DEG[k])
+            crossings.append((alpha, coeffs[k].CL + frac * (coeffs[k + 1].CL - coeffs[k].CL)))
+    if not crossings:
+        return TrimReport(speed, None, None)
+    alpha, cl = min(crossings, key=lambda c: abs(c[0]))
+    lift = 0.5 * AIR_DENSITY_KG_M3 * speed**2 * aero_model.ref_area_m2 * cl
+    return TrimReport(speed, float(alpha), float(lift / (validation.mass_kg * GRAVITY_MPS2)))
 
 
 def stability_report(

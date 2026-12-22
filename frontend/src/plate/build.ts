@@ -8,8 +8,10 @@ import { LineSegments2 } from "three/addons/lines/LineSegments2.js";
 import { LineSegmentsGeometry } from "three/addons/lines/LineSegmentsGeometry.js";
 import { b2t, FALLBACK_SPEC, meshOrigin, p2t, type MeshOrigin } from "./frames";
 import type { PlateKit } from "./kit";
+import { materialLook } from "./materials";
 import type { Role } from "./palette";
-import type { MeshSpec, PlateFrame, Vec3 } from "./types";
+import { partGeometry } from "./partGeometry";
+import type { AirframePart, MeshSpec, Outline, PlateFrame, Vec3 } from "./types";
 
 export { Line2, LineGeometry, LineMaterial, LineSegments2 };
 
@@ -22,9 +24,17 @@ const v3 = (p: Vec3) => new THREE.Vector3(p[0], p[1], p[2]);
 
 // ---------------------------------------------------------------- the glider
 
+/** A material of one component, and how it looks while the component is whole. */
+interface Fill {
+  mat: THREE.MeshLambertMaterial;
+  role: Role;
+  opacity: number;
+}
+
+/** What a break recolours: one component's fills and lines. */
 export interface Comp {
-  fill: THREE.MeshLambertMaterial;
-  wire: LineMaterial;
+  fills: Fill[];
+  wires: LineMaterial[];
 }
 
 export interface BuiltGlider {
@@ -39,6 +49,75 @@ export interface GliderOptions {
   cg?: readonly number[] | null;
   glyph?: boolean;
   origin?: MeshOrigin;
+}
+
+/** The panels of a mesh without parts let the plate through. */
+const PANEL_OPACITY = 0.58;
+/** The scene's lights add up to more than white, which a part's own colour must not: its colour is dimmed by this much first. */
+const PART_GAIN = 0.78;
+
+/** The airframe's parts as meshes: one per component and material, and one set of lines per component. */
+function addParts(
+  kit: PlateKit,
+  into: THREE.Group,
+  comps: Map<string, Comp>,
+  parts: readonly AirframePart[],
+  outlines: Readonly<Record<string, Outline>>,
+): void {
+  interface Batch {
+    positions: number[];
+    normals: number[];
+    index: number[];
+  }
+  const byComp = new Map<string, { fills: Map<string, Batch>; edges: number[] }>();
+  for (const part of parts) {
+    if (part.layer !== "outside") continue;
+    const t = partGeometry(part.geometry, outlines);
+    if (!t.index.length) continue;
+    let comp = byComp.get(part.component);
+    if (!comp) byComp.set(part.component, (comp = { fills: new Map(), edges: [] }));
+    let batch = comp.fills.get(part.material);
+    if (!batch) comp.fills.set(part.material, (batch = { positions: [], normals: [], index: [] }));
+    const base = batch.positions.length / 3;
+    for (const v of t.positions) batch.positions.push(v);
+    for (const v of t.normals) batch.normals.push(v);
+    for (const i of t.index) batch.index.push(base + i);
+    for (const v of t.edges) comp.edges.push(v);
+  }
+  for (const [name, { fills, edges }] of byComp) {
+    const comp: Comp = { fills: [], wires: [] };
+    for (const [material, b] of fills) {
+      const { token: role, opacity } = materialLook(material);
+      const clear = opacity < 1;
+      const mat = kit.lambertMat(
+        role,
+        {
+          transparent: clear,
+          opacity,
+          depthWrite: !clear,
+          side: clear ? THREE.DoubleSide : THREE.FrontSide,
+          // behind its own lines, which lie on the surface
+          polygonOffset: true,
+          polygonOffsetFactor: 1,
+          polygonOffsetUnits: 1,
+        },
+        PART_GAIN,
+      );
+      const geo = positions(b.positions);
+      geo.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(b.normals), 3));
+      geo.setIndex(b.index);
+      into.add(new THREE.Mesh(geo, mat));
+      comp.fills.push({ mat, role, opacity });
+    }
+    if (edges.length) {
+      const geo = new LineSegmentsGeometry();
+      geo.setPositions(edges);
+      const wire = kit.fatMat("ink", 1);
+      into.add(new LineSegments2(geo, wire));
+      comp.wires.push(wire);
+    }
+    comps.set(name, comp);
+  }
 }
 
 /**
@@ -61,6 +140,8 @@ export function buildGlider(
   g.position.set(-oT[0], -oT[1], -oT[2]);
   const boomRole: Record<string, Role> = { balsa: "ink2", spruce: "ink", carbon: "ink3" };
   const ghosts = ghost ? kit.ghostMats() : null;
+  const parts = !ghost && src.parts?.length ? src.parts : null;
+  if (parts) addParts(kit, g, comps, parts, src.outlines ?? {});
 
   // booms: a fat centre line (reads at any scale) plus a cylinder (reads when close)
   const boomPts: number[] = [];
@@ -72,7 +153,7 @@ export function buildGlider(
     const len = dir.length();
     if (len < 1e-5) continue;
     boomPts.push(a.x, a.y, a.z, c.x, c.y, c.z);
-    if (ghost) continue;
+    if (ghost || parts) continue;
     const rad = Math.max(0.004, Number(b.radius || 0.007));
     const role: Role = boomRole[b.material ?? ""] || "ink2";
     const bm = boomMatsByRole[role] || (boomMatsByRole[role] = kit.lambertMat(role));
@@ -81,12 +162,13 @@ export function buildGlider(
     m.quaternion.setFromUnitVectors(new THREE.Vector3(0, 1, 0), dir.normalize());
     g.add(m);
   }
-  if (boomPts.length) {
+  // With parts, the inspector shows booms at their true width; in flight the line keeps them visible from far away.
+  if (boomPts.length && !(parts && origin === "stage")) {
     const geo = new LineSegmentsGeometry();
     geo.setPositions(boomPts);
     g.add(new LineSegments2(geo, ghosts ? ghosts.boom : kit.fatMat("ink", 1.8)));
   }
-  if (!ghost) {
+  if (!ghost && !parts) {
     const podMat = kit.lambertMat("ink3");
     for (const pod of src.pods || []) {
       const ax = v3(b2t(pod.axis[0]!, pod.axis[1]!, pod.axis[2]!)).normalize();
@@ -132,7 +214,7 @@ export function buildGlider(
 
   // panels grouped by component: one fill mesh and one outline per component
   const byComp = new Map<string, Vec3[][]>();
-  for (const p of src.panels || []) {
+  for (const p of parts ? [] : src.panels || []) {
     if (!p.quad || p.quad.length < 4) continue;
     const key = p.component || `${p.surface}:${p.side}`;
     if (!byComp.has(key)) byComp.set(key, []);
@@ -152,10 +234,14 @@ export function buildGlider(
     wg.setPositions(seg);
     const fill =
       ghosts?.fill ??
-      kit.lambertMat("ink", { transparent: true, opacity: 0.58, side: THREE.DoubleSide });
+      kit.lambertMat("ink", { transparent: true, opacity: PANEL_OPACITY, side: THREE.DoubleSide });
     const wire = ghosts?.wire ?? kit.fatMat("ink", 1.4);
     g.add(new THREE.Mesh(fg, fill), new LineSegments2(wg, wire));
-    if (!ghost) comps.set(key, { fill, wire });
+    if (!ghost)
+      comps.set(key, {
+        fills: [{ mat: fill, role: "ink", opacity: PANEL_OPACITY }],
+        wires: [wire],
+      });
   }
 
   if (!ghost && cg && cg.length === 3) {
@@ -177,18 +263,33 @@ export function buildGlider(
   return { root, comps, cgMarker };
 }
 
-/** Colour the broken components red and fade their fill; the rest back to ink. */
+/** Whether a break names this component. Recorded flights name surfaces both with and without their `surface:` prefix. */
+export const isBroken = (component: string, broken: ReadonlySet<string>): boolean =>
+  broken.has(component) ||
+  broken.has(`surface:${component}`) ||
+  (component.startsWith("surface:") && broken.has(component.slice("surface:".length)));
+
+const BROKEN_OPACITY = 0.4;
+
+/** Colour the broken components red and fade their fill; the rest get their own colours back. */
 export function applyBroken(
-  kit: PlateKit,
-  comps: Map<string, Comp>,
+  kit: Pick<PlateKit, "setRole">,
+  comps: ReadonlyMap<string, Comp>,
   broken: ReadonlySet<string>,
 ): void {
-  for (const [comp, { fill, wire }] of comps) {
-    const isBroken = broken.has(comp) || broken.has(`surface:${comp}`);
-    const role: Role = isBroken ? "brk" : "ink";
-    kit.setRole(fill, role);
-    kit.setRole(wire, role);
-    fill.opacity = isBroken ? 0.4 : 0.58;
+  for (const [name, { fills, wires }] of comps) {
+    const gone = isBroken(name, broken);
+    for (const wire of wires) kit.setRole(wire, gone ? "brk" : "ink");
+    for (const { mat, role, opacity } of fills) {
+      kit.setRole(mat, gone ? "brk" : role);
+      mat.opacity = gone ? Math.min(BROKEN_OPACITY, opacity) : opacity;
+      const clear = mat.opacity < 1;
+      if (mat.transparent !== clear) {
+        mat.transparent = clear;
+        mat.depthWrite = !clear;
+        mat.needsUpdate = true; // opaque and see-through are different shader programs
+      }
+    }
   }
 }
 

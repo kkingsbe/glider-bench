@@ -41,6 +41,7 @@ from soarsim.wind import get_wind_profile
 
 DEV_PROFILES = ("calm", "light_breeze", "crosswind", "gusty")
 DEFAULT_OUT = Path("calibration_out") / "v2"
+CLASS_REFERENCES_PATH = Path(__file__).resolve().parent / "data" / "class_references.json"
 SHAPES = ("solid_rect", "hollow_rect", "solid_circle", "hollow_circle")
 # Only these may be hollow: a hollow shape of any other material is built solid.
 HOLLOW_MATERIALS = ("carbon", "pla", "lw_pla")
@@ -218,11 +219,12 @@ def unpack(space: ClassSpace, x: Sequence[float]) -> dict[str, Any]:
 
 
 def to_vector(cls: str, values: dict[str, Any]) -> np.ndarray:
-    """Vector of the named values (choices by name); a variable not named takes the middle of its range."""
+    """Vector of the named values (choices by name). A variable not named, or a choice the class does not offer,
+    takes the middle of its range."""
     space = class_space(cls)
     out = []
     for var in space.vars:
-        if var.name in values:
+        if var.name in values and not (var.is_choice and values[var.name] not in var.choices):
             v = values[var.name]
             if var.is_choice:
                 v = var.choices.index(v) + 0.5
@@ -855,11 +857,16 @@ def run_search(cls: str, *, maxiter: int = 20, popsize: int = 4, population: int
 
 
 def seeds_from_report(cls: str, report_path: Path) -> list[np.ndarray]:
-    """Vectors of the kept designs of an earlier search of the same class, read from its `report.json`."""
+    """Vectors of the kept designs of an earlier search, read from its `report.json`.
+
+    The search may be of another class: its designs are carried over by variable name, clipped to this class's
+    bounds, and a material or method this class does not offer is replaced by a middle choice. What the other class
+    fixes instead of searching (its one build method, say) is carried too, so a plate glider stays a plate glider
+    in a class with several methods. That puts the kind of design that won one class in front of the search of
+    another."""
     report = json.loads(Path(report_path).read_text(encoding="utf-8"))
-    if report.get("class") != cls:
-        raise ValueError(f"{report_path} is a search of class {report.get('class')!r}, not {cls!r}")
-    return [to_vector(cls, e["variables"]) for e in report.get("kept", []) if e.get("valid", True)]
+    fixed = report.get("fixed") or {}
+    return [to_vector(cls, {**fixed, **e["variables"]}) for e in report.get("kept", []) if e.get("valid", True)]
 
 
 def _indexed(fn):
@@ -1230,4 +1237,63 @@ def run_calibration(classes: Sequence[str] = V2_CLASSES, out_dir: Path = DEFAULT
     (out_dir / "calibration_report.md").write_text(md, encoding="utf-8", newline="\n")
     (out_dir / "calibration_report.json").write_text(json.dumps(rows, indent=2, default=float), encoding="utf-8", newline="\n")
     log(f"[calibrate-v2] wrote {out_dir / 'calibration_report.md'}")
+    if all(c in classes for c in V2_CLASSES):
+        refs = class_references_from_rows(rows)
+        CLASS_REFERENCES_PATH.write_text(json.dumps(refs, indent=2) + "\n", encoding="utf-8", newline="\n")
+        load_class_references.cache_clear()
+        log(f"[calibrate-v2] wrote {CLASS_REFERENCES_PATH}")
     return md
+
+
+def class_references_from_rows(rows: Sequence[dict[str, Any]]) -> dict[str, Any]:
+    """The packaged class reference scores (`data/class_references.json`) from `run_calibration`'s rows.
+
+    Per class: the hand-built reference (`label == "reference"`, named by its file stem) and the class starter
+    (`label == "starter"`), scores rounded to 2 decimals. A class whose design was invalid or is missing has no
+    entry for it. The scores are the standard track's validation seeds under the current simulator, which the
+    file records as `simulator_fingerprint`."""
+    from gliderbench.config import simulator_fingerprint
+
+    classes: dict[str, Any] = {}
+    for cls in V2_CLASSES:
+        entry: dict[str, Any] = {}
+        for row in rows:
+            if row.get("class") != cls or not row.get("valid"):
+                continue
+            if row.get("label") == "reference":
+                entry["reference"] = {"name": Path(str(row["path"]).replace("\\", "/")).stem,
+                                      "score_m": round(float(row["score_m"]), 2)}
+            elif row.get("label") == "starter":
+                entry["starter_score_m"] = round(float(row["score_m"]), 2)
+        if entry:
+            classes[cls] = entry
+    return {"track": "standard", "split": "val", "simulator_fingerprint": simulator_fingerprint(), "classes": classes}
+
+
+@functools.lru_cache(maxsize=1)
+def load_class_references() -> dict[str, dict[str, Any]]:
+    """`{class: {"reference": {"name", "score_m"} | None, "starter_score_m": float | None}}` from the packaged file.
+
+    A missing or malformed file, or a malformed entry, means no reference: the class is absent or has None."""
+    try:
+        data = json.loads(CLASS_REFERENCES_PATH.read_text(encoding="utf-8"))
+        raw = data["classes"]
+    except (OSError, ValueError, KeyError, TypeError):
+        return {}
+    out: dict[str, dict[str, Any]] = {}
+    if not isinstance(raw, dict):
+        return out
+    for cls, e in raw.items():
+        if not isinstance(e, dict):
+            continue
+        ref = e.get("reference")
+        try:
+            ref = {"name": str(ref["name"]), "score_m": float(ref["score_m"])}
+        except (KeyError, TypeError, ValueError):
+            ref = None
+        try:
+            starter = float(e["starter_score_m"])
+        except (KeyError, TypeError, ValueError):
+            starter = None
+        out[str(cls)] = {"reference": ref, "starter_score_m": starter}
+    return out

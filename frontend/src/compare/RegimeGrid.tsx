@@ -9,6 +9,7 @@ import { ModelTag, RunId } from "./parts";
 import { metreTicks } from "./scale";
 import type { CompareRun, Group, ModelGroup, RegimeStat } from "./types";
 import s from "./RegimeGrid.module.css";
+import { panelTitle } from "./panels";
 
 const regimeName = (r: string) => r.replace(/_/g, " ");
 
@@ -114,7 +115,7 @@ export function RegimePanel({ group, max }: { group: Group; max: number }) {
     <div className={s.panel} ref={ref}>
       <table className={s.table}>
         <caption className={s.cap}>
-          Mean landing distance and break rate per wind regime, {group.label}
+          Mean landing distance and break rate per wind regime, {panelTitle(group)}
         </caption>
         <thead>
           <tr>

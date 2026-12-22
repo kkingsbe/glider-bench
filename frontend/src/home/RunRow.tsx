@@ -8,6 +8,7 @@ import {
   modeLabel,
   modelName,
 } from "../lib/format";
+import { classToShow } from "../lib/classes";
 import { LIVE_STATUSES, STATUS_LABEL, statusMark } from "../lib/status";
 import { COL, COLUMNS } from "./columns";
 import { elapsedFor } from "./elapsed";
@@ -20,6 +21,12 @@ import type { Run } from "./types";
 import s from "./RunsTable.module.css";
 
 const cx = (...c: (string | false | null | undefined)[]) => c.filter(Boolean).join(" ");
+
+/** " · Chuck" after the version, for a class other than Open. */
+const classPart = (id: string | null | undefined): string => {
+  const c = classToShow(id);
+  return c ? ` · ${c}` : "";
+};
 
 const dash = <span className="dim">—</span>;
 
@@ -159,7 +166,7 @@ export const RunRow = memo(function RunRow({
         "model",
         <span className={s.m2} title={r.model || "Auto-detect the loaded model"}>
           {r.model ? modelName(r.model) : "Auto-detect"}
-          <small>{`v${r.design_version === 2 ? 2 : 1} · ${modeLabel(r.mode)}${r.starting_design === "blank" ? " · blank-slate" : ""}`}</small>
+          <small>{`v${r.design_version === 2 ? 2 : 1}${classPart(r.construction_class)} · ${modeLabel(r.mode)}${r.starting_design === "blank" ? " · blank-slate" : ""}`}</small>
         </span>,
       )}
       {td(

@@ -1,0 +1,23 @@
+.switch {
+  display: inline-flex;
+  flex: none;
+}
+.switch :global(.btn) {
+  border-radius: 0;
+  margin-left: -1px;
+}
+.switch :global(.btn):first-child {
+  border-radius: var(--r) 0 0 var(--r);
+  margin-left: 0;
+}
+.switch :global(.btn):last-child {
+  border-radius: 0 var(--r) var(--r) 0;
+}
+.switch :global(.btn)[aria-pressed="true"] {
+  position: relative;
+  z-index: 1;
+}
+.n {
+  color: var(--ink-2);
+  margin-left: var(--s1);
+}

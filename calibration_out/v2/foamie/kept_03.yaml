@@ -1,0 +1,63 @@
+# Kept design 3 of the foamie class search (dev-profile mean 41.94 m, distance to the best 0.40). Written by gliderbench redteam-v2.
+schema_version: 2
+frame: station
+name: redteam_v2_foamie_03
+construction: foamboard
+reference_member: fuselage
+points_m:
+  nose: [0.0, 0.0, 0.0]
+  trim: [0.02608, 0.0, 0.0]
+  center: [0.05216, 0.0, 0.0]
+  rear: [0.69167, 0.0, 0.0]
+  wing_left: [0.05216, -0.26693, 0.00944]
+  wing_right: [0.05216, 0.26693, 0.00944]
+  tail_left: [0.69167, -0.14012, 0.0]
+  tail_right: [0.69167, 0.14012, 0.0]
+  fin_top: [0.69167, 0.0, 0.09031]
+stock:
+  fuselage: {shape: solid_rect, material: balsa_light, width_m: 0.01934, height_m: 0.01614}
+sections:
+  wing_root:
+    chord_m: 0.16892
+    spar_x_frac: 0.3
+    incidence_deg: -0.976
+    airfoil: &id001 {naca4: '3416'}
+  wing_tip:
+    chord_m: 0.14675
+    spar_x_frac: 0.3
+    incidence_deg: -4.435
+    airfoil: *id001
+  tail:
+    chord_m: 0.0976
+    spar_x_frac: 0.3
+    incidence_deg: 0.408
+    airfoil: {naca4: 0009}
+  fin:
+    chord_m: 0.09603
+    spar_x_frac: 0.3
+    incidence_deg: 0.0
+    airfoil: {naca4: 0009}
+members:
+  fuselage:
+    stock: fuselage
+    path: [nose, trim, center, rear]
+joints:
+  center: {kind: bonded}
+  rear: {kind: bonded}
+surfaces:
+  main_wing:
+    path: [wing_left, center, wing_right]
+    stations: {wing_left: wing_tip, center: wing_root, wing_right: wing_tip}
+    structure: {method: foam_core, core_material: xps, covering: film_light}
+  h_stab:
+    path: [tail_left, rear, tail_right]
+    stations: {tail_left: tail, rear: tail, tail_right: tail}
+    structure: {method: foam_core, core_material: xps, covering: film_light}
+  v_fin:
+    path: [rear, fin_top]
+    stations: {rear: fin, fin_top: fin}
+    structure: {method: foam_core, core_material: xps, covering: film_light}
+launch: {elevation_deg: 9.984, speed_mps: 12.606}
+masses:
+  nose_weight: {at: nose, mass_kg: 0.031659, material: lead}
+  trim_weight: {at: trim, mass_kg: 0.031659, material: lead}

@@ -110,6 +110,16 @@ dialog.sheet .body {
   padding: 0 var(--s2);
   white-space: nowrap;
 } /* Run again of a sample-efficient run: three modes in one column */
+.seg.segFit {
+  max-width: 100%;
+} /* five or more options (the class picker): they shrink rather than overflow a narrow sheet */
+.seg.segFit label {
+  white-space: nowrap;
+  min-width: 0;
+  flex: 0 1 auto;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
 .seg input {
   position: absolute;
   opacity: 0;

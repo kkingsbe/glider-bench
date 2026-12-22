@@ -9,7 +9,9 @@ import {
   type FocusEvent,
   type ReactNode,
 } from "react";
+import { ARCHIVE_NOTE, hashWithView, type BenchmarkView } from "../lib/benchmark";
 import { modeLabel, esc } from "../lib/format";
+import { ViewSwitch } from "../lib/ViewSwitch";
 import { statusMark } from "../lib/status";
 import {
   COL,
@@ -86,7 +88,12 @@ function SortArrow({ on, asc }: { on: boolean; asc: boolean }) {
 }
 
 export interface RunsSectionProps {
+  /** The runs of the shown view. */
   runs: readonly Run[];
+  view: BenchmarkView;
+  nCurrent: number;
+  nArchive: number;
+  onView: (view: BenchmarkView) => void;
   /** The queue's first run id: its status reads "Queued · next". */
   nextId: string | undefined;
   cache: ReadonlyMap<string, CacheEntry>;
@@ -101,6 +108,10 @@ export interface RunsSectionProps {
 
 export function RunsSection({
   runs,
+  view,
+  nCurrent,
+  nArchive,
+  onView,
   nextId,
   cache,
   fresh,
@@ -412,6 +423,9 @@ export function RunsSection({
             {needle ? `· ${shown.length} of ${runs.length}` : `· ${runs.length}`}
           </span>
         </h2>
+        {nArchive > 0 && (
+          <ViewSwitch view={view} nCurrent={nCurrent} nArchive={nArchive} onChange={onView} />
+        )}
         <input
           id="filter"
           className="input"
@@ -426,13 +440,13 @@ export function RunsSection({
           id="compare"
           className="btn"
           type="button"
-          title="Compare the ticked runs, or every scored run when none is ticked"
+          title={`Compare the ticked runs, or every scored ${view === "archive" ? "archived " : ""}run when none is ticked`}
           onClick={() => {
             const picked = [...selected];
             navigate(
               picked.length
                 ? `#/compare?runs=${picked.map(encodeURIComponent).join(",")}`
-                : "#/compare",
+                : hashWithView("#/compare", view),
             );
           }}
         >
@@ -443,6 +457,11 @@ export function RunsSection({
         </span>
         <Legend />
       </div>
+      {view === "archive" && (
+        <p id="archive-note" className={s.archiveNote}>
+          {ARCHIVE_NOTE}
+        </p>
+      )}
       <div
         ref={areaRef}
         className={cx(
@@ -470,7 +489,9 @@ export function RunsSection({
             <tbody>{rows}</tbody>
           </table>
           <p id="no-match" className={s.emptyNote} hidden={shown.length > 0}>
-            No runs match this filter.
+            {runs.length === 0
+              ? `No current runs yet. The archive holds ${nArchive}.`
+              : "No runs match this filter."}
           </p>
         </div>
       </div>

@@ -14,6 +14,8 @@ import uuid
 from pathlib import Path
 from typing import Any, Callable
 
+from gliderbench.config import BENCHMARK_VERSION
+
 from .endpoints import NAME_RE, ApiError, EndpointStore
 
 from .runs import (
@@ -379,6 +381,7 @@ class RunLauncher:
                                 "mode": mode,
                                 "starting_design": starting_design,
                                 "design_version": design_version,
+                                "benchmark_version": BENCHMARK_VERSION,
                                 "budget": budget,
                                 "max_turns": max_turns,
                                 "temperature": run_temperature,

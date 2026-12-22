@@ -14,11 +14,19 @@ react-three-fiber and everything under `plate/` are a separate chunk that neithe
   and notifies. Components read it through version topics (`useTopic`); `run/plateStore.ts` bridges it into React for the page.
 - **Scene** (`Scene.tsx`, `Ground`, `Trails`, `Strobes`, `Glider`, `Replay`): React components that mount three.js objects built by
   `build.ts` and the `PlateKit` (`kit.ts`: role-coloured, tracked materials and the palette read from CSS variables).
+- **The airframe is a list of parts.** The server (`mission_control/airframe.py`) decides what each build method looks like and sends
+  `mesh.parts` and `mesh.outlines` (types in `types.ts`): each part has the simulator's component id, a material name and a shape, one of
+  `loft`, `rib`, `bar`, `ellipsoid` and `sphere`. `partGeometry.ts` turns a shape into triangles and lines, and knows nothing about gliders;
+  `rib` and `sphere` are in the contract but not sent or drawn yet. `build.ts` merges the parts by component and material.
+- **Material colours** are the `--mat-*` tokens in `styles/tokens.css`; `materials.ts` maps every stock, shell and covering name to a token
+  and an opacity. They stay clear of `--live`, `--break` and `--ok` (tested), so red on a glider always means broken.
+- **Who draws parts:** the Model view, Replay, and the glider in Long exposure. Strobes, the home panel, and any mesh without parts use the older
+  `booms`, `pods` and `panels`, which also set the view's centre.
 - **Per-frame work stays out of React**: the playback clock, camera easing (`rig.ts`), glider pose, ribbon progress and label projection
   (`labelSet.ts`) run in one `useFrame` driver and write three objects and DOM directly. The canvas uses `frameloop="demand"` and the
   driver asks for another frame only while something moves, so an idle page draws nothing.
 - **Pure maths** is in plain modules with tests (`plateMath.test.ts`): `frames` (body FRD, Earth Z-up, three Y-up; the replay quaternion is
-  applied as `set(qx, qz, -qy, qw)`), `cameras`, `orbit`, `playback`, `labels`, `trailData`, `palette`, `visibility`.
+  applied as `set(qx, qz, -qy, qw)`), `cameras`, `orbit`, `playback`, `labels`, `trailData`, `palette`, `visibility`; `partGeometry`, `materials` and the break colours have their own test files.
 - **Disposal**: mounted objects are removed and disposed by their components (`useMounted`); the kit disposes the rest; the canvas frees
   the renderer and its WebGL context on unmount.
 - `three` is pinned at 0.160.0 (an upgrade would change rendering); the fat lines come from `three/addons/lines`.
