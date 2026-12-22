@@ -1,0 +1,48 @@
+<!doctype html>
+<!-- Throwaway mockup of the Compare page (docs/plans/2026-12-22-compare-redesign). Served by the dev server only. -->
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Compare mockup</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:wght@400;500;600;700&family=Atkinson+Hyperlegible+Mono:wght@400;500&display=swap"
+      rel="stylesheet"
+    />
+    <link rel="stylesheet" href="/src/styles/tokens.css" />
+    <link rel="stylesheet" href="/src/styles/shell.css" />
+    <link rel="stylesheet" href="./compare.css" />
+  </head>
+  <body>
+    <div class="mockbar" role="group" aria-label="Mockup data">
+      <b>Mockup</b>
+      <span id="mock-data"></span>
+      <span id="mock-note"></span>
+    </div>
+    <header class="appbar">
+      <a class="wordmark" href="#">GliderBench <span>Mission Control</span></a>
+      <a class="btn quiet small" href="#">Brochure</a>
+      <nav class="tabs" aria-label="Sections">
+        <a href="#">Runs</a>
+        <a href="#" aria-current="page">Compare</a>
+        <button type="button">Endpoints</button>
+      </nav>
+      <button class="ep-status ok" type="button">
+        <i class="dot"></i><span>local · host.docker.internal:8888/v1 · 2 models loaded</span>
+      </button>
+      <button id="theme" class="btn quiet icon-btn" type="button" aria-label="Switch theme">
+        <svg viewBox="0 0 16 16">
+          <circle cx="8" cy="8" r="3" />
+          <path
+            d="M8 1v2M8 13v2M1 8h2M13 8h2M3 3l1.5 1.5M11.5 11.5 13 13M13 3l-1.5 1.5M4.5 11.5 3 13"
+          />
+        </svg>
+      </button>
+      <button class="btn primary" type="button">New run</button>
+    </header>
+    <main id="page"></main>
+    <script type="module" src="./compare.ts"></script>
+  </body>
+</html>
