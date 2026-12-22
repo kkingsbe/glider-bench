@@ -12,7 +12,7 @@ In order. How they are split between subagents is up to the session doing the ph
 
 ### 1. The server describes the inside parts
 
-- [ ] Done
+- [x] Done
 
 `describe_airframe` also returns these parts, with `layer: "inside"`:
 
@@ -32,7 +32,7 @@ Layers never lie on the same surface: `inset_m` moves each one inward by the thi
 
 ### 2. Ribs and spheres can be drawn
 
-- [ ] Done
+- [x] Done
 
 The geometry functions also handle ribs and spheres. A rib part produces every slice in its `at` list as one piece of geometry. Each slice is the outline interpolated between the two stations, with its thickness running along the span and centred on its position. The end ribs are moved inward so they don't stick out past the segment. `inset_m` moves an outline inward from both faces, and a region thinner than twice the inset closes up instead of turning inside out.
 
@@ -42,7 +42,7 @@ The geometry functions also handle ribs and spheres. A rib part produces every s
 
 ### 3. Structure shows through film
 
-- [ ] Done
+- [x] Done
 
 Inside parts are drawn in Model and Replay and can be seen through see-through skins. Opaque skins hide them, as on the real thing. The ink edges of ribs are thinner than those of the skin, so a wing with 50 ribs doesn't turn into a block of lines. Joints are drawn only in X-ray (task 4) or when they have failed (task 5).
 
@@ -51,7 +51,7 @@ Inside parts are drawn in Model and Replay and can be seen through see-through s
 
 ### 4. The X-ray button
 
-- [ ] Done
+- [x] Done
 
 A toggle labelled X-ray sits next to Auto-rotate in the Model view's tools, using the same button style and pressed state. When on:
 
@@ -69,7 +69,7 @@ It starts off, applies only to the Model view, and keeps its setting when you sw
 
 ### 5. Failed joints and lost ballast are marked
 
-- [ ] Done
+- [x] Done
 
 In Replay, a failed joint shows as a red dot at its point from the moment it fails, large enough to see from the chase camera. Inside parts of a broken segment, and ballast that came off, turn red with the rest.
 
@@ -79,7 +79,7 @@ In Replay, a failed joint shows as a red dot at its point from the moment it fai
 
 ### 6. The frontend README covers structure and X-ray
 
-- [ ] Done
+- [x] Done
 
 The 3D view section says what is drawn inside a surface, what X-ray changes, and that rib counts follow the simulator's rule and are checked by `tests/test_airframe.py`.
 
@@ -117,4 +117,9 @@ When it passes: set this phase to `done` in the README's table and make one comm
 
 ## Deviations
 
-Nothing recorded. <!-- The executing session replaces this with one line per difference between what was planned and what was built, and why. -->
+- While every skin of a component is opaque, `build.ts` hides that component's inside parts instead of leaving it to the depth test. Printed ribs lie 0.4 mm under the shell, and their lines showed through it. Film, X-ray and a break all make the skin see-through, which brings them back.
+- Pods fade less than skins in X-ray (30% against 10%). They have no drawn edges, so at 10% they disappeared.
+- Inset parts also stop short of a panel's free ends by the inset, so their end faces are not in the plane of the skin's.
+- On surfaces with a trim tab, the core and sheeting are split at the hinge like the skin, and the trailing edge strip bends with the tab. Ribs stop at the hinge.
+- Joints use a new material name, `glue`, drawn in the ink colour.
+- The narrow toolbar drops the words Reset view and Auto-rotate at wider widths than before, to make room for X-ray.

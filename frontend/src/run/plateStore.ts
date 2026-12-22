@@ -12,6 +12,7 @@ export const NO_PLATE: PlateState = {
   view: "model",
   camera: "chase",
   autoRotate: false,
+  xray: false,
   wind: true,
   playing: false,
   speed: 1,

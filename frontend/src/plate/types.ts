@@ -196,6 +196,8 @@ export interface PlateState {
   view: PlateView;
   camera: CameraName;
   autoRotate: boolean;
+  /** Set for the Model view; the other views ignore it. */
+  xray: boolean;
   wind: boolean;
   playing: boolean;
   speed: number;
@@ -224,6 +226,7 @@ export interface Plate {
   onFrame: (cb: (i: number, f: ReplayFrame, rep: Replay) => void) => () => void;
   setCamera: (name: CameraName) => void;
   setAutoRotate: (on: boolean) => void;
+  setXray: (on: boolean) => void;
   resetView: () => void;
   setWind: (on: boolean) => void;
   play: () => void;

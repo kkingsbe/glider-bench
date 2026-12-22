@@ -11,7 +11,7 @@ import pytest
 import yaml
 
 from gliderbench.mission_control.airframe import MAX_MITRE, describe_airframe
-from soarsim.materials import COVERINGS, STOCK_MATERIALS
+from soarsim.materials import BALLAST_DENSITY_KG_M3, COVERINGS, STOCK_MATERIALS
 from soarsim.schema import load_design
 from soarsim.structure import validate_design
 
@@ -54,7 +54,7 @@ def _camber(outline):
 @pytest.mark.parametrize("path", DESIGNS, ids=lambda p: p.stem if p.parent.name == "examples" else "box_wing")
 def test_every_outside_component_has_a_part(path):
     _, validation, airframe = _describe(path)
-    drawn = {p["component"] for p in airframe["parts"]}
+    drawn = {p["component"] for p in airframe["parts"] if p["layer"] == "outside"}
     outside = {c for c in validation.component_masses if c.split(":")[0] in ("segment", "surface", "boom", "body", "pod")}
     assert drawn == outside
     assert len({p["id"] for p in airframe["parts"]}) == len(airframe["parts"])
@@ -72,10 +72,43 @@ def test_every_outside_component_has_a_part(path):
             assert abs(up @ chord) / np.linalg.norm(chord) < 1e-3
 
 
+@pytest.mark.parametrize("path", DESIGNS, ids=lambda p: p.stem if p.parent.name == "examples" else "box_wing")
+def test_ballast_joints_ribs_and_spars_follow_the_simulator(path):
+    design, validation, airframe = _describe(path)
+    model, parts = validation.structural_model, airframe["parts"]
+
+    points = {b.component_id: b.position_m for b in model.ballasts}
+    balls = [p["geometry"] for p in parts if p["role"] == "ballast"]
+    for position in points.values():
+        assert min(math.dist(b["center"], position) for b in balls) < 2e-5
+    volume = sum(4 / 3 * math.pi * b["radius_m"] ** 3 for b in balls)
+    assert volume * BALLAST_DENSITY_KG_M3 == pytest.approx(sum(b.mass_kg for b in model.ballasts), rel=0.01)
+    joints = {p["component"] for p in parts if p["role"] == "joint"}
+    assert joints == {c for c in validation.component_masses if c.startswith("joint:")}
+
+    v2 = model.frame is not None
+    for side in model.surface_sides.values():
+        method = side.build_method or model.construction
+        spec = design.surfaces[side.surface_name] if v2 else next(s for s in design.surfaces if s.name == side.surface_name)
+        mine = [p for p in parts if p["component"] == side.component_id]
+        drawn = sum(len(p["geometry"]["at"]) for p in mine if p["role"] == "rib")
+        if method in ("balsa_rib", "printed_pla"):
+            panels = len(side.station_le_m) - 1
+            # Per panel the simulator also makes 4 spar pieces, 4 skin pieces, 2 edge strips and a D-box.
+            others = 4 + (4 if not v2 or spec.spar else 0)
+            if method == "balsa_rib":
+                others += 2 + (1 if getattr(spec.structure, "dbox_sheet_thickness_m", None) is not None else 0)
+            assert drawn == len(side.elements) - others * panels
+        else:
+            assert drawn == 0
+        spars = [p for p in mine if p["role"] == "spar"]
+        assert len(spars) == (len(side.station_le_m) - 1 if not v2 or spec.spar else 0)
+
+
 @pytest.mark.parametrize("name", ["reference_printed_v2.yaml", "classic_balsa.yaml"])
 def test_neighbouring_panels_share_a_mitred_station(name):
     _, _, airframe = _describe(ROOT / "examples" / name)
-    stations = [s for p in _lofts(airframe) if "wing" in p["id"] for s in _stations(p)]
+    stations = [s for p in _lofts(airframe, "covering") + _lofts(airframe, "shell") if "wing" in p["id"] for s in _stations(p)]
     roots = [s for s in stations if abs(s["le"][1]) < 1e-6]
     assert len(roots) == 2 and all(s["joined"] for s in roots)
     assert roots[0]["up"] == pytest.approx(roots[1]["up"], abs=3e-3)
@@ -117,8 +150,74 @@ def test_foam_core_shows_its_outermost_layer(tmp_path, fields, expected):
     design, _, airframe = _edited(tmp_path, "foam_core_v2.yaml", edit)
     cores = [n for n in design.surfaces if design.surface_method(n) == "foam_core"]
     assert cores
-    looks = {(p["role"], p["material"]) for p in _lofts(airframe) for n in cores if f"/{n}:" in p["id"]}
+    looks = {(p["role"], p["material"]) for p in _lofts(airframe) for n in cores
+             if f"/{n}:" in p["id"] and p["layer"] == "outside"}
     assert looks == {expected}
+
+
+def _foam_core(tmp_path, **fields):
+    def edit(raw):
+        structure = raw["surfaces"]["main_wing"]["structure"]
+        for key in ("covering", "core_sheeting_thickness_m", "balsa_grade"):
+            structure.pop(key, None)
+        structure.update(fields)
+
+    _, _, airframe = _edited(tmp_path, "foam_core_v2.yaml", edit)
+    first = [p for p in _lofts(airframe) if "/main_wing:0" in p["id"]]
+    return [(p["role"], p["layer"], p["geometry"].get("inset_m", 0)) for p in first]
+
+
+def test_foam_core_layers_lie_inside_each_other(tmp_path):
+    assert _foam_core(tmp_path) == [("core", "outside", 0)]
+    assert _foam_core(tmp_path, covering="packing_tape") == [("covering", "outside", 0), ("core", "inside", 0.0003)]
+    assert _foam_core(tmp_path, covering="packing_tape", core_sheeting_thickness_m=0.0008) == [
+        ("covering", "outside", 0), ("sheeting", "inside", 0.0003), ("core", "inside", 0.0011)]
+
+
+def test_dbox_ends_at_the_spar_line(tmp_path):
+    # a wing that changes in chord, with its spar further back at the tip
+    raw = yaml.safe_load((ROOT / "examples/reference_built_up_v2.yaml").read_text(encoding="utf-8"))
+    points = list(raw["surfaces"]["main_wing"]["stations"])
+
+    def edit(raw):
+        stations = raw["surfaces"]["main_wing"]["stations"]
+        tip = dict(raw["sections"][stations[points[0]]])
+        tip.update(chord_m=1.2 * tip["chord_m"], spar_x_frac=0.36)
+        raw["sections"]["wide_tip"] = tip
+        stations[points[0]] = "wide_tip"
+
+    _, _, airframe = _edited(tmp_path, "reference_built_up_v2.yaml", edit)
+    box = next(p for p in _lofts(airframe, "dbox") if p["geometry"]["a"]["x1"] == 0.36 or p["geometry"]["b"]["x1"] == 0.36)
+    spar = next(p["geometry"] for p in airframe["parts"] if p["role"] == "spar" and p["component"] == box["component"])
+    assert box["geometry"]["a"]["x1"] != box["geometry"]["b"]["x1"]
+    for station, on_spar in zip(_stations(box), (spar["start"], spar["end"])):
+        rear = np.array(station["le"]) + station["x1"] * np.subtract(station["te"], station["le"])
+        assert math.dist(rear, on_spar) < 5e-5
+
+
+def test_rod_lies_on_the_sheet():
+    _, _, airframe = _describe(ROOT / "examples/reference_foamie_v2.yaml")
+    rod = next(p for p in airframe["parts"] if p["role"] == "spar" and p["component"] == "segment:wing_rod:0")
+    sheet = next(p for p in _lofts(airframe, "sheet") if p["component"] == rod["component"])
+    assert rod["layer"] == "outside"
+    station, outline = sheet["geometry"]["a"], airframe["outlines"][sheet["geometry"]["a"]["outline"]]
+    chord = np.subtract(station["te"], station["le"])
+    offset = np.subtract(rod["geometry"]["start"], station["le"])
+    x = float(offset @ chord) / float(chord @ chord)
+    height = float(offset @ np.array(rod["geometry"]["up"]))
+    lower = float(np.interp(x, outline["x"], outline["lower"])) * float(np.linalg.norm(chord))
+    assert height + rod["geometry"]["height_m"] / 2 == pytest.approx(lower, abs=2e-4)
+
+
+def test_two_masses_at_one_point_are_one_sphere(tmp_path):
+    def edit(raw):
+        raw["masses"]["more"] = {**raw["masses"]["nose_weight"], "mass_kg": 0.004}
+
+    design, _, airframe = _edited(tmp_path, "reference_printed_v2.yaml", edit)
+    balls = [p["geometry"]["radius_m"] for p in airframe["parts"] if p["role"] == "ballast"]
+    assert len(balls) == 2
+    together = design.masses["nose_weight"].mass_kg + 0.004
+    assert max(balls) == pytest.approx((3 * together / BALLAST_DENSITY_KG_M3 / 4 / math.pi) ** (1 / 3), abs=1e-5)
 
 
 def test_plate_outline_has_its_thickness_and_camber(tmp_path):
@@ -169,4 +268,4 @@ def test_every_material_has_a_look_in_the_viewer():
     source = (ROOT / "frontend/src/plate/materials.ts").read_text(encoding="utf-8")
     table = source[source.index("MATERIAL_LOOKS"):]
     names = set(re.findall(r"^  (\w+): \{", table, flags=re.M))
-    assert {*STOCK_MATERIALS, *COVERINGS, "lead"} <= names
+    assert {*STOCK_MATERIALS, *COVERINGS, "lead", "glue"} <= names

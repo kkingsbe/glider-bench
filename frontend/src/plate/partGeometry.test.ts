@@ -111,6 +111,75 @@ describe("lofts", () => {
   });
 });
 
+describe("insets", () => {
+  it("lie inside the original everywhere", () => {
+    const [a, b] = [at(0, 0.2), at(0.5, 0.1)];
+    const t = partGeometry(loft(a, b, { inset_m: 0.001 }), outlines);
+    for (const [x, y, z] of points(t) as [number, number, number][]) {
+      const chord = 0.2 - 0.2 * z;
+      const half = 0.12 * Math.sqrt(Math.max(0, (-x / chord) * (1 + x / chord))) * chord;
+      expect(Math.abs(y)).toBeLessThan(half + 1e-6);
+      expect(z).toBeGreaterThan(0.0009);
+      expect(z).toBeLessThan(0.4991);
+    }
+    expect(volume(t)).toBeGreaterThan(0);
+    expect(volume(t)).toBeLessThan(volume(partGeometry(loft(a, b), outlines)));
+  });
+  it("reach the end where the surface runs on", () => {
+    const t = partGeometry(
+      loft(at(0, 0.1, { joined: true }), at(0.5), { inset_m: 0.001 }),
+      outlines,
+    );
+    expect(range(t, 2)[0]).toBeCloseTo(0, 6);
+  });
+  it("close up where the section is too thin, and never turn inside out", () => {
+    const t = partGeometry(loft(at(0), at(0.5), { inset_m: 0.004 }), outlines);
+    const [lo, hi] = range(t, 1);
+    expect(hi).toBeCloseTo(0.002, 5);
+    expect(lo).toBeCloseTo(-0.002, 5);
+    expect(volume(t)).toBeGreaterThan(0);
+    const gone = partGeometry(loft(at(0), at(0.5), { inset_m: 0.03 }), outlines);
+    expect(volume(gone)).toBeCloseTo(0, 9);
+  });
+});
+
+describe("ribs", () => {
+  const ribs = (atSpan: number[], a = at(0), b = at(0.5), extra = {}): PartGeometry => ({
+    shape: "rib",
+    a,
+    b,
+    at: atSpan,
+    thickness_m: 0.002,
+    ...extra,
+  });
+  it("are one closed slice per position, inside the panel", () => {
+    const one = partGeometry(ribs([0.5]), outlines);
+    const five = partGeometry(ribs([0, 0.25, 0.5, 0.75, 1]), outlines);
+    expect(five.index.length).toBe(5 * one.index.length);
+    expect(volume(one)).toBeCloseTo(area(foil) * 0.01 * 0.002, 9);
+    expect(volume(five)).toBeCloseTo(5 * area(foil) * 0.01 * 0.002, 8);
+    const [lo, hi] = range(five, 2);
+    expect(lo).toBeCloseTo(0, 6);
+    expect(hi).toBeCloseTo(0.5, 6);
+    expect(five.edges.length).toBe(5 * one.edges.length);
+  });
+  it("sit at their position", () => {
+    const [lo, hi] = range(partGeometry(ribs([0.25]), outlines), 2);
+    expect(lo).toBeCloseTo(0.124, 6);
+    expect(hi).toBeCloseTo(0.126, 6);
+  });
+  it("take the chord of the panel where they are", () => {
+    const t = partGeometry(ribs([0.5], at(0, 0.2), at(0.5, 0.1)), outlines);
+    const [lo, hi] = range(t, 0);
+    expect(hi - lo).toBeCloseTo(0.15, 3);
+  });
+  it("stay clear of a cover's end face", () => {
+    const t = partGeometry(ribs([0, 1], at(0), at(0.5), { inset_m: 0.001 }), outlines);
+    expect(range(t, 2)[0]).toBeCloseTo(0.001, 6);
+    expect(range(t, 2)[1]).toBeCloseTo(0.499, 6);
+  });
+});
+
 describe("bars", () => {
   const spar = (extra = {}): PartGeometry => ({
     shape: "bar",
@@ -146,6 +215,15 @@ describe("bars", () => {
     expect(solid.edges).toHaveLength(0);
     const tube = partGeometry(spar({ ...round, wall_thickness_m: 0.0005 }), outlines);
     expect(volume(tube) / circle).toBeCloseTo(1 - (2.5 / 3) ** 2, 1);
+  });
+});
+
+describe("spheres", () => {
+  it("are round about their centre", () => {
+    const t = partGeometry({ shape: "sphere", center: [1, 0, 0], radius_m: 0.01 }, outlines);
+    for (const [x, y, z] of points(t) as [number, number, number][])
+      expect(Math.hypot(x - 1, y, z)).toBeCloseTo(0.01, 6);
+    expect(volume(t) / ((4 / 3) * Math.PI * 0.01 ** 3)).toBeGreaterThan(0.97);
   });
 });
 

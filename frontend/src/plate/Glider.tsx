@@ -3,7 +3,7 @@
 
 import { useEffect, useRef } from "react";
 import * as THREE from "three";
-import { applyBroken, buildGlider, type BuiltGlider } from "./build";
+import { applyLook, buildGlider, type BuiltGlider } from "./build";
 import type { Pose } from "./controller";
 import { useEnv, useMounted, useTopic } from "./env";
 import { GHOST_SCALE, p2t, replayQuat } from "./frames";
@@ -15,15 +15,15 @@ export function Glider({ visible }: { visible: boolean }) {
   const key = useTopic(ctl, "glider");
   const slot = useRef<THREE.Group>(null);
   const built = useRef<BuiltGlider | null>(null);
-  const brokenSig = useRef("");
+  const lookSig = useRef("");
 
-  const setBroken = (set: Set<string>) => {
+  const setLook = (broken: Set<string>, xray: boolean) => {
     const b = built.current;
     if (!b) return;
-    const sig = [...set].sort().join("|");
-    if (sig === brokenSig.current) return;
-    brokenSig.current = sig;
-    applyBroken(kit, b.comps, set);
+    const sig = `${xray}|${[...broken].sort().join("|")}`;
+    if (sig === lookSig.current) return;
+    lookSig.current = sig;
+    applyLook(kit, b, { broken, xray });
   };
 
   const pose = (p: Pose | null) => {
@@ -35,7 +35,7 @@ export function Glider({ visible }: { visible: boolean }) {
       slotG.quaternion.identity();
       slotG.scale.setScalar(1);
       if (b.cgMarker) b.cgMarker.visible = true;
-      setBroken(new Set());
+      setLook(new Set(), ctl.xrayOn);
       return;
     }
     if (!p) return;
@@ -46,7 +46,7 @@ export function Glider({ visible }: { visible: boolean }) {
     else slotG.position.set(...p2t(f.x, f.y, f.z));
     slotG.quaternion.set(...replayQuat(f));
     if (b.cgMarker) b.cgMarker.visible = false;
-    setBroken(brokenAt(ctl.breaks, f.t));
+    setLook(brokenAt(ctl.breaks, f.t), ctl.xrayOn);
   };
 
   useMounted(
@@ -56,7 +56,7 @@ export function Glider({ visible }: { visible: boolean }) {
       const k = ctl.gliderKey;
       const b = buildGlider(kit, k.spec, { cg: k.cg, glyph: k.glyph, origin: k.origin });
       built.current = b;
-      brokenSig.current = "";
+      lookSig.current = "";
       return {
         root: b.root,
         cleanup: () => {

@@ -1,8 +1,8 @@
 """The airframe as a list of parts, for the 3D view.
 
 This is the only place that knows what each build method looks like. It turns a design and its
-validation result into parts, each with a material and one of a few plain shapes (loft, bar,
-ellipsoid), and the browser only draws shapes. The types are in `frontend/src/plate/types.ts`.
+validation result into parts, each with a material and one of a few plain shapes (loft, rib,
+bar, ellipsoid, sphere), and the browser only draws shapes. The types are in `frontend/src/plate/types.ts`.
 
 It lives here and not in `soarsim` on purpose: `simulator_fingerprint` hashes every file of that
 package, so a drawing change there would make every finished run look out of date.
@@ -12,6 +12,7 @@ Points are metres in the body frame of the rest of the mesh (+x forward, +y righ
 
 from __future__ import annotations
 
+import math
 from typing import Any
 
 import numpy as np
@@ -26,6 +27,10 @@ MAX_MITRE = 2.0
 # The halves of a mirrored v1 surface meet if their root edges are this close. Incidence is applied
 # along the dihedral there, which parts the trailing edges by a fraction of a millimetre.
 ROOT_GAP_M = 0.002
+# A layer lies this far inside the one that covers it, or by the cover's thickness if that is more:
+# two layers on the same surface would flicker.
+MIN_INSET_M = 0.0003
+JOINT_RADIUS_M = 0.003
 
 
 def describe_airframe(design: Any, validation: ValidationResult) -> dict[str, Any]:
@@ -36,8 +41,8 @@ def describe_airframe(design: Any, validation: ValidationResult) -> dict[str, An
     outlines = _Outlines()
     parts: list[dict[str, Any]] = []
     v2 = isinstance(design, GliderDesignV2)
-    for name, structure, method, tabs, sides in _surfaces(design, model):
-        parts.extend(_skin_parts(name, structure, method, tabs, sides, outlines))
+    for surface in _surfaces(design, model):
+        parts.extend(_surface_parts(*surface, outlines))
     sections = {f"boom:{b.name}": b for b in getattr(design, "booms", None) or []}
     for boom in model.booms.values():
         stock = design.stock[design.members[boom.component_id.split(":")[1]].stock] if v2 else sections[boom.component_id]
@@ -47,6 +52,10 @@ def describe_airframe(design: Any, validation: ValidationResult) -> dict[str, An
         parts.append(_part(pod.component_id, "pod", "outside", pod.material, {
             "shape": "ellipsoid", "center": _vec(pod.centroid_m), "axis": _vec(pod.axis),
             "length_m": _num(pod.length_m), "diameter_m": _num(pod.max_diameter_m)}))
+    parts.extend(_ballast_parts(model.ballasts))
+    if model.frame is not None:
+        parts.extend(_part(f"joint:{point}", "joint", "inside", "glue", _sphere(model.frame.points[point], JOINT_RADIUS_M))
+                     for point in sorted(model.frame.joints))
     return {"outlines": outlines.table, "parts": parts}
 
 
@@ -58,11 +67,16 @@ def describe_airframe(design: Any, validation: ValidationResult) -> dict[str, An
 class _Side:
     """One run of panels: a v1 side, or the whole path of a v2 surface."""
 
-    def __init__(self, models: list[SurfaceSideModel], components: list[str], foils: list[Any], sign: float):
+    def __init__(self, models: list[SurfaceSideModel], components: list[str], foils: list[Any], sign: float,
+                 fractions: list[float], spar_line: np.ndarray | None = None):
         self.le = np.vstack([models[0].station_le_m, *(m.station_le_m[1:] for m in models[1:])])
         self.te = np.vstack([models[0].station_te_m, *(m.station_te_m[1:] for m in models[1:])])
         self.components = components  # one per panel
         self.foils = foils  # one per station
+        self.fractions = fractions  # chord fraction of the spar line, one per station
+        x = np.array(fractions)[:, None]
+        self.spar_line = (1.0 - x) * self.le + x * self.te if spar_line is None else spar_line
+        self.has_root_rib = True
         mid = 0.5 * (self.le + self.te)
         forward = self.le - self.te
         self.normals = []  # per panel, toward the upper face
@@ -99,15 +113,19 @@ class _Side:
 
 
 def _surfaces(design: Any, model: Any):
-    """Yield (name, structure, method, tab per panel, sides) for every surface of either design version."""
+    """Yield (name, structure, method, spar stock, tab per panel, sides) for every surface of either design version.
+
+    The spar stock is anything with the fields of a stock entry and a `material`, or None without a spar."""
     if isinstance(design, GliderDesignV2):
         for name, spec in design.surfaces.items():
             path = design.surface_path(name)
             models = [model.surface_sides[name, str(i)] for i in range(len(path) - 1)]
-            foils = [design.sections[spec.stations[p]].airfoil for p in path]
+            stations = [design.sections[spec.stations[p]] for p in path]
             tabs = {i: tab for tab in spec.tabs for i in design.tab_segments(path, tab)}
-            side = _Side(models, [m.component_id for m in models], foils, 1.0)
-            yield name, spec.structure, design.surface_method(name), tabs, [side]
+            side = _Side(models, [m.component_id for m in models], [s.airfoil for s in stations], 1.0,
+                         [s.spar_x_frac for s in stations], np.array([model.frame.points[p] for p in path]))
+            stock = design.stock[design.members[spec.spar].stock] if spec.spar else None
+            yield name, spec.structure, design.surface_method(name), stock and _Stock(stock), tabs, [side]
         return
     for spec in design.surfaces:
         sides = {}
@@ -115,11 +133,21 @@ def _surfaces(design: Any, model: Any):
             if name == spec.name:
                 foils = [s.airfoil for s in spec.sections]
                 sides[label] = _Side([side_model], [side_model.component_id] * (len(foils) - 1), foils,
-                                     -1.0 if label == "left" else 1.0)
+                                     -1.0 if label == "left" else 1.0, [spec.structure.spar_x_frac] * len(foils))
         right, left = sides.get("right"), sides.get("left")
         if right and left and all(np.linalg.norm(getattr(right, e)[0] - getattr(left, e)[0]) < ROOT_GAP_M for e in ("le", "te")):
             right.joined_root, left.joined_root = left.normals[0], right.normals[0]
-        yield spec.name, spec.structure, design.construction, {}, list(sides.values())
+        if left:  # the simulator's own rule: a rib on the centreline belongs to the right side
+            left.has_root_rib = abs(float(left.le[0][1])) > 1e-4
+        yield spec.name, spec.structure, design.construction, _Stock(spec.structure, "spar_"), {}, list(sides.values())
+
+
+class _Stock:
+    """A spar's cross section, from a v2 stock entry or from the `spar_` fields of a v1 structure."""
+
+    def __init__(self, source: Any, prefix: str = ""):
+        for field in ("shape", "material", "width_m", "height_m", "wall_thickness_m"):
+            setattr(self, field, getattr(source, prefix + field))
 
 
 def _skin_look(structure: Any, method: str) -> tuple[str, str]:
@@ -140,32 +168,101 @@ def _skin_look(structure: Any, method: str) -> tuple[str, str]:
     return "covering", covering or mat.DEFAULT_BALSA_COVERING
 
 
-def _skin_parts(name, structure, method, tabs, sides, outlines):
+def _cover(thickness_m: float | None) -> float:
+    """How far inside a layer of this thickness the next one lies."""
+    return max(thickness_m or 0.0, MIN_INSET_M)
+
+
+def _surface_parts(name, structure, method, stock, tabs, sides, outlines):
     role, material = _skin_look(structure, method)
+    wood = getattr(structure, "balsa_grade", "balsa")
+    dbox = getattr(structure, "dbox_sheet_thickness_m", None)
+    # What fills the whole outline, from the outside in: (role, material, layer, inset).
+    layers = [(role, material, "outside", 0.0)]
+    if method == "foam_core":
+        sheeting = structure.core_sheeting_thickness_m
+        inset = 0.0
+        if role == "covering":
+            inset = _cover(None)
+            if sheeting is not None:
+                layers.append(("sheeting", wood, "inside", inset))
+        if role != "core":
+            layers.append(("core", structure.core_material, "inside", inset + (_cover(sheeting) if sheeting is not None else 0.0)))
+    under_skin = _cover(structure.shell_wall_thickness_m if method == "printed_pla" else None)
+
     for side in sides:
         chords = np.linalg.norm(side.te - side.le, axis=1)
         keys = [outlines.plate(structure.plate_thickness_m / c, structure.plate_camber_frac) if method == "plate"
                 else outlines.airfoil(foil) for foil, c in zip(side.foils, chords)]
         for i, component in enumerate(side.components):
             tab = tabs.get(i)
-
-            def station(k, **chord_range):
-                other = i - 1 if k == i else i + 1
-                # The skin runs on into the next panel, so it has no end face here.
-                joined = side.neighbour(i, k) is not None and tabs.get(other) is tab
-                return {"le": _vec(side.le[k]), "te": _vec(side.te[k]), "up": _vec(side.up(i, k)), "outline": keys[k],
-                        **chord_range, **({"joined": True} if joined else {})}
-
+            ends = (i, i + 1)
             key = f"{name}:{i}"
-            if tab is None:
-                parts = [(role, {"shape": "loft", "a": station(i), "b": station(i + 1)})]
-            else:
-                hinge = _num(1.0 - tab.chord_frac)
-                parts = [(role, {"shape": "loft", "a": station(i, x1=hinge), "b": station(i + 1, x1=hinge)}),
-                         ("tab", {"shape": "loft", "a": station(i, x0=hinge), "b": station(i + 1, x0=hinge),
-                                  "hinge": {"x": hinge, "deflection_deg": float(tab.deflection_deg)}})]
-            for part_role, geometry in parts:
-                yield _part(component, part_role, "outside", material, geometry, key)
+
+            def loft(x0=(0.0, 0.0), x1=(1.0, 1.0), inset=0.0, hinge=None, split_by_tab=True):
+                """This panel between two chord fractions, each given for both of its stations."""
+                geometry = {"shape": "loft"}
+                for end, k, lo, hi in zip("ab", ends, x0, x1):
+                    other = i - 1 if k == i else i + 1
+                    # The surface runs on into the next panel, so it has no end face here.
+                    joined = side.neighbour(i, k) is not None and not (split_by_tab and tabs.get(other) is not tab)
+                    geometry[end] = {"le": _vec(side.le[k]), "te": _vec(side.te[k]), "up": _vec(side.up(i, k)),
+                                     "outline": keys[k], **({"x0": _num(lo)} if lo > 0.0 else {}),
+                                     **({"x1": _num(hi)} if hi < 1.0 else {}), **({"joined": True} if joined else {})}
+                if inset:
+                    geometry["inset_m"] = _num(inset)
+                if hinge:
+                    geometry["hinge"] = hinge
+                return geometry
+
+            cut = (1.0, 1.0) if tab is None else (1.0 - tab.chord_frac,) * 2
+            hinge = None if tab is None else {"x": _num(cut[0]), "deflection_deg": float(tab.deflection_deg)}
+            for layer_role, layer_material, layer, inset in layers:
+                yield _part(component, layer_role, layer, layer_material, loft(x1=cut, inset=inset), key)
+                if tab is not None:
+                    yield _part(component, "tab", layer, layer_material, loft(x0=cut, inset=inset, hinge=hinge),
+                                key if layer == "outside" else f"{key}/{layer_role}")
+
+            if method in ("balsa_rib", "printed_pla"):
+                front, back = (0.0, 0.0), cut
+                rib_inset = under_skin
+                if method == "balsa_rib":
+                    front = tuple(min(0.5, structure.le_width_m / chords[k]) for k in ends)
+                    rear = tuple(max(0.5, 1.0 - structure.te_width_m / chords[k]) for k in ends)
+                    back = tuple(map(min, cut, rear))
+                    if dbox is not None:
+                        yield _part(component, "dbox", "inside", wood,
+                                    loft(x1=tuple(side.fractions[k] for k in ends), inset=under_skin, split_by_tab=False), key)
+                        rib_inset += _cover(dbox)
+                    yield _part(component, "strip", "inside", wood, loft(x1=front, inset=rib_inset, split_by_tab=False), f"{key}/le")
+                    yield _part(component, "strip", "inside", wood, loft(x0=rear, inset=under_skin, hinge=hinge), f"{key}/te")
+                bays = max(1, math.ceil(float(np.linalg.norm(side.spar_line[i + 1] - side.spar_line[i])) / structure.rib_spacing_m))
+                first = 0 if i == 0 and side.has_root_rib else 1
+                ribs = {**loft(front, back, rib_inset), "shape": "rib", "at": [_num(n / bays) for n in range(first, bays + 1)],
+                        "thickness_m": _num(structure.rib_thickness_m)}
+                yield _part(component, "rib", "inside", wood if method == "balsa_rib" else structure.shell_material, ribs, key)
+
+            if stock is not None:
+                start, end = side.spar_line[i], side.spar_line[i + 1]
+                if method == "plate":
+                    # The rod is glued to the sheet, on its lower face.
+                    middle = [4.0 * structure.plate_camber_frac * x * (1.0 - x) * chords[k]
+                              for k, x in zip(ends, (side.fractions[k] for k in ends))]
+                    drop = (structure.plate_thickness_m + (stock.height_m or stock.width_m)) / 2.0
+                    start, end = (p + side.normals[i] * (m - drop) for p, m in zip((start, end), middle))
+                yield _part(component, "spar", "outside" if method == "plate" else "inside", stock.material,
+                            _bar(start, end, side.normals[i], stock), key)
+
+
+def _ballast_parts(ballasts):
+    """Lead at its true volume. Masses at one point always come off together, so they are one sphere."""
+    groups: dict[tuple, list[Any]] = {}
+    for ballast in ballasts:
+        groups.setdefault(tuple(_vec(ballast.position_m)), []).append(ballast)
+    for group in groups.values():
+        volume = sum(b.mass_kg for b in group) / mat.BALLAST_DENSITY_KG_M3
+        yield _part(group[0].component_id, "ballast", "inside", "lead",
+                    _sphere(group[0].position_m, (3.0 * volume / (4.0 * math.pi)) ** (1.0 / 3.0)))
 
 
 # ---------------------------------------------------------------------------
@@ -210,6 +307,10 @@ def _bar(start, end, up, stock) -> dict[str, Any]:
             "section": "round" if stock.shape.endswith("circle") else "rect",
             "width_m": _num(stock.width_m), "height_m": _num(stock.height_m or stock.width_m),
             "wall_thickness_m": _num(stock.wall_thickness_m) if hollow and stock.wall_thickness_m else None}
+
+
+def _sphere(center, radius_m: float) -> dict[str, Any]:
+    return {"shape": "sphere", "center": _vec(center), "radius_m": _num(radius_m)}
 
 
 def _part(component: str, role: str, layer: str, material: str, geometry: dict[str, Any], key: str = "") -> dict[str, Any]:

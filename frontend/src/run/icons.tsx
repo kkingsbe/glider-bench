@@ -73,6 +73,13 @@ export const WindIcon = () => (
     <path d="M2 6h7a2 2 0 1 0-2-2M2 10h9a2 2 0 1 1-2 2" />
   </Icon>
 );
+/** A wing section with its spar and ribs showing. */
+export const XrayIcon = () => (
+  <Icon>
+    <path d="M1.5 9.5C2.5 5.5 8 4.5 14.5 10.5 9 11.5 3 12 1.5 9.5Z" />
+    <path d="M5 6.7v4.4M8.5 7v4.2" />
+  </Icon>
+);
 export const ChevronIcon = () => (
   <Icon size={12}>
     <path d="M6 3.5 10.5 8 6 12.5" />

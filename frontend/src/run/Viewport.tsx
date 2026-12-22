@@ -6,7 +6,7 @@ import { Tablist, type TabItem } from "./common";
 import { FlightStrip } from "./FlightStrip";
 import { Hud } from "./Hud";
 import { hudCompact } from "./hudRows";
-import { CollapseIcon, ExpandIcon, ResetIcon, RotateIcon, WindIcon } from "./icons";
+import { CollapseIcon, ExpandIcon, ResetIcon, RotateIcon, WindIcon, XrayIcon } from "./icons";
 import { PlateHost } from "./PlateHost";
 import { PlayBar } from "./PlayBar";
 import { usePlateError, usePlateSnap, type PlateStore } from "./plateStore";
@@ -148,6 +148,14 @@ export function Viewport(p: Props) {
                   k="autorotate"
                   pressed={st.autoRotate}
                   onClick={() => plate?.setAutoRotate(!plate.getState().autoRotate)}
+                />
+                <Tool
+                  cls={s.xray ?? ""}
+                  text="X-ray"
+                  icon={<XrayIcon />}
+                  k="xray"
+                  pressed={st.xray}
+                  onClick={() => plate?.setXray(!plate.getState().xray)}
                 />
                 {reset}
               </>

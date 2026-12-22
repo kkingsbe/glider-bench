@@ -87,7 +87,7 @@
   color: var(--ink-2);
 }
 
-/* Standalone toggles (Wind, Auto-rotate): ink border, --raised fill, weight 600, and a 6px square that is filled when on. */
+/* Standalone toggles (Wind, Auto-rotate, X-ray): ink border, --raised fill, weight 600, and a 6px square that is filled when on. */
 :global(.rd) .tool[data-k] {
   color: var(--ink-2);
   border-color: var(--line);
@@ -144,9 +144,9 @@
 }
 
 /* The viewport bar adapts to the right column's own width (it also depends on the 980px single-column switch).
-   Order of giving up words: Reset view, Auto-rotate, Wind, Expand. The Chase/Orbit/Side/Top words go last: the tools scroll before that. */
+   Order of giving up words: Reset view, Auto-rotate, X-ray, Wind, Expand. The Chase/Orbit/Side/Top words go last: the tools scroll before that. */
 /* The viewport bar adapts to the right column's own width (it also depends on the 980px single-column switch).
-   Order of giving up words: Reset view, Auto-rotate, Wind, Expand. The Chase/Orbit/Side/Top words go last: the tools scroll before that. */
+   Order of giving up words: Reset view, Auto-rotate, X-ray, Wind, Expand. The Chase/Orbit/Side/Top words go last: the tools scroll before that. */
 @container viz (max-width: 720px) {
   .vbar[data-view="replay"] .reset .lbl {
     display: none;
@@ -162,13 +162,18 @@
     display: none;
   }
 }
-@container viz (max-width: 600px) {
+@container viz (max-width: 690px) {
   .vbar[data-view="model"] .reset .lbl {
     display: none;
   }
 }
-@container viz (max-width: 540px) {
+@container viz (max-width: 630px) {
   .vbar[data-view="model"] .rotate .lbl {
+    display: none;
+  }
+}
+@container viz (max-width: 540px) {
+  .vbar[data-view="model"] .xray .lbl {
     display: none;
   }
 }
@@ -197,7 +202,7 @@
     background: Highlight;
     border-color: Highlight;
   }
-  /* standalone toggles (Wind, Auto-rotate): Highlight border and text, and the 6px mark filled (on) or hollow (off) */
+  /* standalone toggles (Wind, Auto-rotate, X-ray): Highlight border and text, and the 6px mark filled (on) or hollow (off) */
   :global(.rd) .tool[data-k][aria-pressed="true"] {
     border-color: Highlight;
   }

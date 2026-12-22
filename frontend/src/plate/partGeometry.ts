@@ -121,10 +121,13 @@ interface Section {
   dir: (p: P2) => Vec3;
 }
 
+type Panel = Extract<PartGeometry, { shape: "loft" | "rib" }>;
+
 function section(
   s: Station,
   outline: Outline,
-  hinge: { x: number; deflection_deg: number } | undefined,
+  inset: number,
+  hinge?: { x: number; deflection_deg: number },
 ): Section | null {
   const le = vec(s.le);
   const aft = sub(vec(s.te), le);
@@ -132,8 +135,11 @@ function section(
   if (!(chord > 1e-6)) return null;
   const along = unit(aft);
   const up = vec(s.up);
-  const x0 = s.x0 ?? 0;
-  const x1 = s.x1 ?? 1;
+  // `up` is longer than 1 at a mitred joint, and stretches the inset with the section, so skins stay parallel
+  const d = inset / chord;
+  let x0 = (s.x0 ?? 0) + d;
+  let x1 = (s.x1 ?? 1) - d;
+  if (x0 > x1) x0 = x1 = (x0 + x1) / 2;
   let place = (p: P2): P2 => p;
   if (hinge && hinge.deflection_deg) {
     const y =
@@ -145,15 +151,20 @@ function section(
       return [hinge.x + dx * c + dy * n, y - dx * n + dy * c];
     };
   }
-  const face = (ys: readonly number[]): P2[] =>
-    Array.from({ length: FACE_POINTS }, (_, i) => {
-      const t = 0.5 * (1 - Math.cos((Math.PI * i) / (FACE_POINTS - 1)));
-      const x = x0 + (x1 - x0) * t;
-      return place([x, sample(outline.x, ys, x)]);
-    });
+  const upper: P2[] = [];
+  const lower: P2[] = [];
+  for (let i = 0; i < FACE_POINTS; i++) {
+    const t = 0.5 * (1 - Math.cos((Math.PI * i) / (FACE_POINTS - 1)));
+    const x = x0 + (x1 - x0) * t;
+    const [u, l] = [sample(outline.x, outline.upper, x), sample(outline.x, outline.lower, x)];
+    // where the section is thinner than the two insets, both faces meet in its middle
+    const cut = Math.min(d, Math.max(0, (u - l) / 2));
+    upper.push(place([x, u - cut]));
+    lower.push(place([x, l + cut]));
+  }
   return {
-    upper: face(outline.upper),
-    lower: face(outline.lower),
+    upper,
+    lower,
     to3: ([x, y]) => add(add(le, along, x * chord), up, y * chord),
     dir: ([x, y]) => add([along[0] * x, along[1] * x, along[2] * x], unit(up), y),
   };
@@ -177,70 +188,139 @@ function runNormals(run: readonly P2[]): P2[] {
   });
 }
 
-const gap = (s: Section, i: number) =>
-  Math.hypot(s.upper[i]![0] - s.lower[i]![0], s.upper[i]![1] - s.lower[i]![1]);
+const LAST = FACE_POINTS - 1;
+const MIDDLE = LAST / 2;
+
+/** A section in space: its two faces from the leading edge back, and the smooth runs of skin around it with their normals. */
+interface Ring {
+  upper: Vec3[];
+  lower: Vec3[];
+  runs: { pts: Vec3[]; ns: Vec3[] }[];
+}
+
+/** The rings at both stations of a panel, with matching runs, or null when a station cannot be drawn. */
+function panelRings(
+  g: Panel,
+  outlines: Readonly<Record<string, Outline>>,
+): { a: Ring; b: Ring; blunt: [boolean, boolean] } | null {
+  const [oa, ob] = [outlines[g.a.outline], outlines[g.b.outline]];
+  if (!oa || !ob) return null;
+  const hinge = g.shape === "loft" ? g.hinge : undefined;
+  const a = section(g.a, oa, g.inset_m ?? 0, hinge);
+  const b = section(g.b, ob, g.inset_m ?? 0, hinge);
+  if (!a || !b) return null;
+  const isBlunt = (i: number) =>
+    [a, b].some(
+      ({ upper: u, lower: l }) => Math.hypot(u[i]![0] - l[i]![0], u[i]![1] - l[i]![1]) > BLUNT,
+    );
+  const blunt: [boolean, boolean] = [isBlunt(0), isBlunt(LAST)];
+  const ring = (s: Section): Ring => {
+    const back = [...s.upper].reverse();
+    const runs = blunt[0] ? [back, s.lower] : [[...back, ...s.lower.slice(1)]];
+    return {
+      upper: s.upper.map(s.to3),
+      lower: s.lower.map(s.to3),
+      runs: runs.map((run) => ({ pts: run.map(s.to3), ns: runNormals(run).map(s.dir) })),
+    };
+  };
+  return { a: ring(a), b: ring(b), blunt };
+}
+
+/** The ring a part of the way from `a` (0) to `b` (1): it lies on the skin between them. */
+function ringAt(a: Ring, b: Ring, t: number): Ring {
+  if (t <= 0) return a;
+  if (t >= 1) return b;
+  const mix = (p: readonly Vec3[], q: readonly Vec3[]) => p.map((v, i) => add(v, sub(q[i]!, v), t));
+  return {
+    upper: mix(a.upper, b.upper),
+    lower: mix(a.lower, b.lower),
+    runs: a.runs.map((r, i) => ({ pts: mix(r.pts, b.runs[i]!.pts), ns: mix(r.ns, b.runs[i]!.ns) })),
+  };
+}
+
+const middle = (r: Ring): Vec3 => add(r.upper[MIDDLE]!, sub(r.lower[MIDDLE]!, r.upper[MIDDLE]!), 0.5); // prettier-ignore
+const outline = (r: Ring): Vec3[] => [...[...r.upper].reverse(), ...r.lower, r.upper[LAST]!];
+
+/** The skin between two rings, the flat faces where its section is blunt, and the end faces asked for. */
+function solid(
+  out: Builder,
+  a: Ring,
+  b: Ring,
+  blunt: readonly [boolean, boolean],
+  close: readonly [boolean, boolean],
+): void {
+  a.runs.forEach((ra, k) => {
+    const rb = b.runs[k]!;
+    // square to the line across the panel at each point, so a tapered or twisted skin is lit right
+    const square = (ns: readonly Vec3[]) =>
+      ns.map((n, i) => {
+        const across = unit(sub(rb.pts[i]!, ra.pts[i]!));
+        return unit(add(n, across, -dot(n, across)));
+      });
+    out.band(ra.pts, rb.pts, square(ra.ns), square(rb.ns));
+  });
+  [0, LAST].forEach((i, k) => {
+    if (!blunt[k]) return;
+    const [ua, la, ub, lb] = [a.upper[i]!, a.lower[i]!, b.upper[i]!, b.lower[i]!];
+    let n = unit(cross(sub(la, ua), sub(ub, ua)));
+    if (!norm(n)) n = unit(cross(sub(lb, ub), sub(ub, ua)));
+    if (dot(n, sub(ua, middle(a))) < 0) n = [-n[0], -n[1], -n[2]];
+    out.flat([ua, la], [ub, lb], n);
+  });
+  const ends: [Ring, Ring][] = [
+    [a, b],
+    [b, a],
+  ];
+  ends.forEach(([r, other], k) => {
+    if (!close[k]) return;
+    let n = unit(cross(sub(r.upper[LAST]!, r.upper[0]!), sub(r.upper[MIDDLE]!, r.lower[MIDDLE]!)));
+    if (dot(n, sub(middle(r), middle(other))) < 0) n = [-n[0], -n[1], -n[2]];
+    if (norm(n)) out.flat(r.upper, r.lower, n);
+  });
+}
+
+/** How far from each end of a panel (as fractions of its span) an inset part stops, so its end face is not in the plane of its cover's. */
+function endGaps(g: Panel, a: Ring, b: Ring): [number, number] {
+  const gap = Math.min(0.25, (g.inset_m ?? 0) / Math.max(1e-6, norm(sub(middle(b), middle(a)))));
+  return [g.a.joined ? 0 : gap, g.b.joined ? 0 : gap];
+}
 
 function loft(
   out: Builder,
   g: Extract<PartGeometry, { shape: "loft" }>,
   outlines: Readonly<Record<string, Outline>>,
 ): void {
-  const [oa, ob] = [outlines[g.a.outline], outlines[g.b.outline]];
-  if (!oa || !ob) return;
-  const a = section(g.a, oa, g.hinge);
-  const b = section(g.b, ob, g.hinge);
-  if (!a || !b) return;
-  const last = FACE_POINTS - 1;
-  const rows = (s: Section, run: readonly P2[]) => run.map(s.to3);
+  const p = panelRings(g, outlines);
+  if (!p) return;
+  const [ga, gb] = endGaps(g, p.a, p.b);
+  const [a, b] = [ringAt(p.a, p.b, ga), ringAt(p.a, p.b, 1 - gb)];
+  solid(out, a, b, p.blunt, [!g.a.joined, !g.b.joined]);
+  // the lines: both sections, and the edges that run along the panel
+  out.line(outline(a));
+  out.line(outline(b));
+  [0, LAST].forEach((i, k) => {
+    out.line([a.upper[i]!, b.upper[i]!]);
+    if (p.blunt[k]) out.line([a.lower[i]!, b.lower[i]!]);
+  });
+}
 
-  const skin = (ra: readonly P2[], rb: readonly P2[]) => {
-    const [pa, pb] = [rows(a, ra), rows(b, rb)];
-    const normals = (s: Section, run: readonly P2[]) =>
-      runNormals(run).map((n, i) => {
-        // square to the line across the panel here, so a tapered or twisted skin is lit right
-        const across = unit(sub(pb[i]!, pa[i]!));
-        const d = s.dir(n);
-        return unit(add(d, across, -dot(d, across)));
-      });
-    out.band(pa, pb, normals(a, ra), normals(b, rb));
-  };
-  const back = (s: Section) => [...s.upper].reverse();
-  const bluntNose = Math.max(gap(a, 0), gap(b, 0)) > BLUNT;
-  if (bluntNose) {
-    skin(back(a), back(b));
-    skin(a.lower, b.lower);
-  } else skin([...back(a), ...a.lower.slice(1)], [...back(b), ...b.lower.slice(1)]);
-
-  // the flat faces where the section is blunt or cut short
-  const middle = (s: Section) => s.to3([(s.upper[20]![0] + s.lower[20]![0]) / 2, (s.upper[20]![1] + s.lower[20]![1]) / 2]); // prettier-ignore
-  for (const i of [0, last]) {
-    if (Math.max(gap(a, i), gap(b, i)) <= BLUNT) continue;
-    const [ua, la, ub, lb] = [a.to3(a.upper[i]!), a.to3(a.lower[i]!), b.to3(b.upper[i]!), b.to3(b.lower[i]!)]; // prettier-ignore
-    let n = unit(cross(sub(la, ua), sub(ub, ua)));
-    if (dot(n, sub(ua, middle(a))) < 0) n = [-n[0], -n[1], -n[2]];
-    out.flat([ua, la], [ub, lb], n);
+/** Every rib of a panel: slices of the loft between its stations, each with one line around the middle of its rim. */
+function ribs(
+  out: Builder,
+  g: Extract<PartGeometry, { shape: "rib" }>,
+  outlines: Readonly<Record<string, Outline>>,
+): void {
+  const p = panelRings(g, outlines);
+  if (!p) return;
+  const span = norm(sub(middle(p.b), middle(p.a)));
+  if (!(span > 1e-6) || !(g.thickness_m > 0)) return;
+  const [ga, gb] = endGaps(g, p.a, p.b);
+  const half = Math.min((1 - ga - gb) / 2, g.thickness_m / 2 / span);
+  for (const at of g.at) {
+    const t = Math.max(ga + half, Math.min(1 - gb - half, at));
+    solid(out, ringAt(p.a, p.b, t - half), ringAt(p.a, p.b, t + half), p.blunt, [true, true]);
+    out.line(outline(ringAt(p.a, p.b, t)));
   }
-
-  // the end faces, and the lines: both sections, and the edges that run along the panel
-  const ends: [Section, Section, Station][] = [
-    [a, b, g.a],
-    [b, a, g.b],
-  ];
-  for (const [s, other, station] of ends) {
-    const [u, l] = [rows(s, s.upper), rows(s, s.lower)];
-    if (!station.joined) {
-      const away = sub(middle(s), middle(other));
-      let n = unit(cross(sub(s.to3([1, 0]), s.to3([0, 0])), vec(station.up)));
-      if (dot(n, away) < 0) n = [-n[0], -n[1], -n[2]];
-      out.flat(u, l, n);
-    }
-    out.line([...[...u].reverse(), ...l, u[last]!]);
-  }
-  for (const i of [0, last])
-    for (const face of ["upper", "lower"] as const) {
-      if (face === "lower" && Math.max(gap(a, i), gap(b, i)) <= BLUNT) continue;
-      out.line([a.to3(a[face][i]!), b.to3(b[face][i]!)]);
-    }
 }
 
 // ---------------------------------------------------------------- bars and pods
@@ -337,7 +417,9 @@ export function partGeometry(
 ): PartTriangles {
   const out = new Builder();
   if (g.shape === "loft") loft(out, g, outlines);
+  else if (g.shape === "rib") ribs(out, g, outlines);
   else if (g.shape === "bar") bar(out, g);
+  else if (g.shape === "sphere") ellipsoid(out, vec(g.center), [1, 0, 0], g.radius_m, g.radius_m);
   else if (g.shape === "ellipsoid")
     ellipsoid(out, vec(g.center), vec(g.axis), g.length_m / 2, g.diameter_m / 2);
   return out.done();

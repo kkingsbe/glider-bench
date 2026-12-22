@@ -16,10 +16,15 @@ react-three-fiber and everything under `plate/` are a separate chunk that neithe
   `build.ts` and the `PlateKit` (`kit.ts`: role-coloured, tracked materials and the palette read from CSS variables).
 - **The airframe is a list of parts.** The server (`mission_control/airframe.py`) decides what each build method looks like and sends
   `mesh.parts` and `mesh.outlines` (types in `types.ts`): each part has the simulator's component id, a material name and a shape, one of
-  `loft`, `rib`, `bar`, `ellipsoid` and `sphere`. `partGeometry.ts` turns a shape into triangles and lines, and knows nothing about gliders;
-  `rib` and `sphere` are in the contract but not sent or drawn yet. `build.ts` merges the parts by component and material.
+  `loft`, `rib`, `bar`, `ellipsoid` and `sphere`. `partGeometry.ts` turns a shape into triangles and lines, and knows nothing about gliders.
+  `build.ts` merges the parts by component and material.
 - **Material colours** are the `--mat-*` tokens in `styles/tokens.css`; `materials.ts` maps every stock, shell and covering name to a token
   and an opacity. They stay clear of `--live`, `--break` and `--ok` (tested), so red on a glider always means broken.
+- **Structure:** parts with `layer: "inside"` are ribs, edge strips, spars, D-boxes, cores, sheeting, ballast and joints. The server places them by the
+  simulator's own rules (rib counts included), and `tests/test_airframe.py` checks them against the simulator's model. They show wherever the skin
+  over them is see-through: film, X-ray, or a broken segment. Under an opaque skin they are not drawn. `inset_m` keeps layers apart, so they don't flicker.
+- **X-ray** (Model view only) fades skins and pods to a shell and cores and sheets to half-clear, and shows joints, spar lines and upper-face
+  arrows. `applyLook` in `build.ts` sets this and the break colours together, without a rebuild. In Replay a failed joint is a large red dot.
 - **Who draws parts:** the Model view, Replay, and the glider in Long exposure. Strobes, the home panel, and any mesh without parts use the older
   `booms`, `pods` and `panels`, which also set the view's centre.
 - **Per-frame work stays out of React**: the playback clock, camera easing (`rig.ts`), glider pose, ribbon progress and label projection

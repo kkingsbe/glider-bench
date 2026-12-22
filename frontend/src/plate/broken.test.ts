@@ -1,7 +1,9 @@
 import * as THREE from "three";
 import { describe, expect, it } from "vitest";
-import { applyBroken, isBroken, type Comp, type LineMaterial } from "./build";
+import { applyLook, isBroken, type Comp, type JointDot, type LineMaterial } from "./build";
 import type { Role } from "./palette";
+import type { Api } from "../lib/api";
+import { PlateController } from "./controller";
 import { brokenAt } from "./trailData";
 
 const kit = {
@@ -9,21 +11,32 @@ const kit = {
     m.userData.role = role;
   },
 };
-const comp = (role: Role, opacity: number): Comp => {
+const comp = (role: Role, opacity: number, xray = 1): Comp => {
   const clear = opacity < 1;
   const mat = new THREE.MeshLambertMaterial({ transparent: clear, opacity, depthWrite: !clear });
   mat.userData.role = role;
   const wire = new THREE.Material() as LineMaterial;
   wire.userData.role = "ink";
-  return { fills: [{ mat, role, opacity }], wires: [wire] };
+  return { fills: [{ mat, role, opacity, xray }], wires: [wire] };
 };
-const glider = () =>
-  new Map<string, Comp>([
+const joint = (): JointDot => ({
+  dot: new THREE.Mesh(new THREE.SphereGeometry(1), new THREE.MeshBasicMaterial()),
+  radius: 0.003,
+});
+const glider = () => ({
+  comps: new Map<string, Comp>([
     ["boom:fuselage", comp("matCarbon", 1)],
     ["pod:nose:0", comp("matLwPla", 1)],
-    ["surface:main_wing:left", comp("matFilm", 0.34)],
-    ["segment:wing:0", comp("matLwPla", 1)],
-  ]);
+    ["surface:main_wing:left", comp("matFilm", 0.34, 0.1)],
+    ["segment:wing:0", comp("matLwPla", 1, 0.1)],
+    ["mass:nose", comp("matLead", 1)],
+  ]),
+  joints: new Map([
+    ["joint:rear", joint()],
+    ["joint:nose", joint()],
+  ]),
+  marks: new THREE.Object3D(),
+});
 const look = (c: Comp) => {
   const { mat } = c.fills[0]!;
   return [mat.userData.role, mat.opacity, mat.transparent, mat.depthWrite, c.wires[0]!.userData.role]; // prettier-ignore
@@ -36,8 +49,9 @@ describe("breaks", () => {
   ];
 
   it("turn a broken boom and what came off with it red", () => {
-    const comps = glider();
-    applyBroken(kit, comps, brokenAt(events, 1.5));
+    const g = glider();
+    const { comps } = g;
+    applyLook(kit, g, { broken: brokenAt(events, 1.5), xray: false });
     expect(look(comps.get("boom:fuselage")!)).toEqual(["brk", 0.4, true, false, "brk"]);
     expect(look(comps.get("pod:nose:0")!)).toEqual(["brk", 0.4, true, false, "brk"]);
     expect(look(comps.get("segment:wing:0")!)).toEqual(["matLwPla", 1, false, true, "ink"]);
@@ -51,15 +65,71 @@ describe("breaks", () => {
     expect(isBroken(long, new Set(["main_wing:right", "boom:main_wing:left"]))).toBe(false);
   });
   it("never make a film denser than it was", () => {
-    const comps = glider();
-    applyBroken(kit, comps, brokenAt(events, 2));
+    const g = glider();
+    const { comps } = g;
+    applyLook(kit, g, { broken: brokenAt(events, 2), xray: false });
     expect(look(comps.get("surface:main_wing:left")!)).toEqual(["brk", 0.34, true, false, "brk"]);
   });
   it("are undone by seeking back", () => {
-    const comps = glider();
-    const before = [...comps.values()].map(look);
-    applyBroken(kit, comps, brokenAt(events, 3));
-    applyBroken(kit, comps, brokenAt(events, 0.5));
-    expect([...comps.values()].map(look)).toEqual(before);
+    const g = glider();
+    const before = [...g.comps.values()].map(look);
+    applyLook(kit, g, { broken: brokenAt(events, 3), xray: false });
+    applyLook(kit, g, { broken: brokenAt(events, 0.5), xray: false });
+    expect([...g.comps.values()].map(look)).toEqual(before);
+  });
+  it("mark the joint that failed and the ballast that came off, and no other", () => {
+    const g = glider();
+    const failure = [{ t: 1, component: "joint:rear", detached: ["joint:rear", "mass:nose"] }];
+    applyLook(kit, g, { broken: brokenAt(failure, 1), xray: false });
+    const rear = g.joints.get("joint:rear")!.dot;
+    expect([rear.visible, rear.material.userData.role]).toEqual([true, "brk"]);
+    expect(rear.scale.x).toBeGreaterThan(0.01);
+    expect(g.joints.get("joint:nose")!.dot.visible).toBe(false);
+    expect(look(g.comps.get("mass:nose")!)[0]).toBe("brk");
+    applyLook(kit, g, { broken: brokenAt(failure, 0.9), xray: false });
+    expect(rear.visible).toBe(false);
+  });
+});
+
+describe("X-ray", () => {
+  it("fades skins, shows joints and marks, and is undone", () => {
+    const g = glider();
+    const before = [...g.comps.values()].map(look);
+    applyLook(kit, g, { broken: new Set(), xray: true });
+    expect(look(g.comps.get("segment:wing:0")!).slice(0, 4)).toEqual(["matLwPla", 0.1, true, false]); // prettier-ignore
+    expect(look(g.comps.get("surface:main_wing:left")!)[1]).toBe(0.1);
+    expect(look(g.comps.get("mass:nose")!)[1]).toBe(1);
+    const { dot } = g.joints.get("joint:rear")!;
+    expect([dot.visible, dot.scale.x, g.marks.visible]).toEqual([true, 0.003, true]);
+    applyLook(kit, g, { broken: new Set(), xray: false });
+    expect([...g.comps.values()].map(look)).toEqual(before);
+    expect([dot.visible, g.marks.visible]).toEqual([false, false]);
+  });
+  it("shows what an opaque skin covers, as a break does", () => {
+    const g = glider();
+    const wing = g.comps.get("segment:wing:0")!;
+    const ribs = new THREE.Object3D();
+    wing.inside = { covers: wing.fills, objects: [ribs] };
+    const shown = (broken: string[], xray: boolean) => {
+      applyLook(kit, g, { broken: new Set(broken), xray });
+      return ribs.visible;
+    };
+    expect(shown([], false)).toBe(false);
+    expect(shown([], true)).toBe(true);
+    expect(shown(["segment:wing:0"], false)).toBe(true);
+    expect(shown([], false)).toBe(false);
+  });
+  it("belongs to the Model view and survives leaving it", () => {
+    const ctl = new PlateController({ api: {} as Api, runId: "x" });
+    const seen: boolean[] = [];
+    ctl.on("state", (st) => seen.push(st.xray));
+    expect(ctl.getState().xray).toBe(false);
+    ctl.setXray(true);
+    expect(seen).toEqual([true]);
+    expect(ctl.xrayOn).toBe(true);
+    ctl.setView("exposure");
+    expect([ctl.xrayOn, ctl.getState().xray]).toEqual([false, true]);
+    ctl.setView("model");
+    expect(ctl.xrayOn).toBe(true);
   });
 });

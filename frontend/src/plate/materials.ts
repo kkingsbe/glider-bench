@@ -4,7 +4,7 @@
 import type { MaterialRole, Role } from "./palette";
 
 export interface MaterialLook {
-  token: MaterialRole | "ink2";
+  token: MaterialRole | "ink" | "ink2";
   /** 1 is solid. */
   opacity: number;
 }
@@ -25,6 +25,7 @@ export const MATERIAL_LOOKS: Readonly<Record<string, MaterialLook>> = {
   pla: { token: "matPla", opacity: 1 },
   lw_pla: { token: "matLwPla", opacity: 1 },
   lead: { token: "matLead", opacity: 1 },
+  glue: { token: "ink", opacity: 1 },
   mylar_12: { token: "matFilm", opacity: 0.22 },
   mylar_23: { token: "matFilm", opacity: 0.28 },
   film_light: { token: "matFilm", opacity: 0.34 },

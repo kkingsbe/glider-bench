@@ -71,6 +71,7 @@ interface Mutable {
   view: PlateView;
   camera: CameraName;
   autoRotate: boolean;
+  xray: boolean;
   wind: boolean;
   playing: boolean;
   speed: number;
@@ -151,6 +152,7 @@ export class PlateController implements Plate {
       view: this.detail ? "model" : "exposure",
       camera: "chase",
       autoRotate: this.detail && !this.reducedMotion,
+      xray: false,
       wind: true,
       playing: true,
       speed: 1,
@@ -267,6 +269,7 @@ export class PlateController implements Plate {
     view: this.S.view,
     camera: this.S.camera,
     autoRotate: this.S.autoRotate,
+    xray: this.S.xray,
     wind: this.S.wind,
     playing: this.S.playing,
     speed: this.S.speed,
@@ -587,6 +590,16 @@ export class PlateController implements Plate {
     this.requestRender();
     this.emitState();
   };
+  setXray = (b: boolean): void => {
+    this.S.xray = !!b;
+    this.pose();
+    this.requestRender();
+    this.emitState();
+  };
+  /** X-ray belongs to the Model view: the setting is kept, but shows nowhere else. */
+  get xrayOn(): boolean {
+    return this.S.xray && this.S.view === "model";
+  }
   resetView = (): void => {
     resetOrbits(this.orbit, this.S.view);
     this.camSnap = true;

@@ -11,7 +11,7 @@ import type { PlateKit } from "./kit";
 import { materialLook } from "./materials";
 import type { Role } from "./palette";
 import { partGeometry } from "./partGeometry";
-import type { AirframePart, MeshSpec, Outline, PlateFrame, Vec3 } from "./types";
+import type { AirframePart, MeshSpec, Outline, PartRole, PlateFrame, Vec3 } from "./types";
 
 export { Line2, LineGeometry, LineMaterial, LineSegments2 };
 
@@ -29,18 +29,31 @@ interface Fill {
   mat: THREE.MeshLambertMaterial;
   role: Role;
   opacity: number;
+  /** The most it covers under X-ray, 1 when X-ray leaves it alone. */
+  xray: number;
 }
 
-/** What a break recolours: one component's fills and lines. */
+/** One component's fills and lines: what a break recolours. */
 export interface Comp {
   fills: Fill[];
   wires: LineMaterial[];
+  /** What a skin covers. Hidden while every skin is opaque: it lies so close under the skin that its lines would show through. */
+  inside?: { covers: Fill[]; objects: THREE.Object3D[] };
+}
+
+/** A bonded joint: a small dot under X-ray, a large red one from the moment it fails, and otherwise not drawn. */
+export interface JointDot {
+  dot: THREE.Mesh<THREE.SphereGeometry, THREE.MeshBasicMaterial>;
+  radius: number;
 }
 
 export interface BuiltGlider {
   /** What callers pose. */
   root: THREE.Group;
   comps: Map<string, Comp>;
+  joints: Map<string, JointDot>;
+  /** The spar lines and upper-face arrows, when they belong to X-ray only. */
+  marks: THREE.Object3D | null;
   cgMarker: THREE.Group | null;
 }
 
@@ -56,38 +69,83 @@ const PANEL_OPACITY = 0.58;
 /** The scene's lights add up to more than white, which a part's own colour must not: its colour is dimmed by this much first. */
 const PART_GAIN = 0.78;
 
-/** The airframe's parts as meshes: one per component and material, and one set of lines per component. */
+/** X-ray: skins and pods fade to a faint shell; what fills a skin lets the spar in it show. Every other part stays as it is. */
+const XRAY_SHELL = 0.1;
+const XRAY_FILLING = 0.35;
+/** A pod has no drawn edges to show where it is, so it fades less than a skin. */
+const XRAY_POD = 0.3;
+const XRAY: Partial<Record<PartRole, number>> = {
+  shell: XRAY_SHELL,
+  covering: XRAY_SHELL,
+  pod: XRAY_POD,
+  core: XRAY_FILLING,
+  sheeting: XRAY_FILLING,
+  dbox: XRAY_FILLING,
+  sheet: XRAY_FILLING,
+  tab: XRAY_FILLING,
+};
+/** A failed joint, in metres: large enough to see from the chase camera. */
+const FAILED_JOINT_RADIUS = 0.025;
+
+/** The airframe's parts as meshes. Parts of one component that look alike and fade alike share a mesh, and its lines are in one or two sets. */
 function addParts(
   kit: PlateKit,
   into: THREE.Group,
-  comps: Map<string, Comp>,
+  { comps, joints }: Pick<BuiltGlider, "comps" | "joints">,
   parts: readonly AirframePart[],
   outlines: Readonly<Record<string, Outline>>,
 ): void {
   interface Batch {
+    material: string;
+    layer: AirframePart["layer"];
+    xray: number;
     positions: number[];
     normals: number[];
     index: number[];
   }
-  const byComp = new Map<string, { fills: Map<string, Batch>; edges: number[] }>();
+  type Edges = Record<AirframePart["layer"], number[]>;
+  const byComp = new Map<string, { fills: Map<string, Batch>; edges: Edges }>();
   for (const part of parts) {
-    if (part.layer !== "outside") continue;
+    if (part.role === "joint" && part.geometry.shape === "sphere") {
+      const { center, radius_m } = part.geometry;
+      const dot = new THREE.Mesh(new THREE.SphereGeometry(1, 16, 12), kit.basicMat("ink"));
+      dot.position.set(...b2t(center[0]!, center[1]!, center[2]!));
+      into.add(dot);
+      joints.set(part.component, { dot, radius: radius_m });
+      continue;
+    }
     const t = partGeometry(part.geometry, outlines);
     if (!t.index.length) continue;
     let comp = byComp.get(part.component);
-    if (!comp) byComp.set(part.component, (comp = { fills: new Map(), edges: [] }));
-    let batch = comp.fills.get(part.material);
-    if (!batch) comp.fills.set(part.material, (batch = { positions: [], normals: [], index: [] }));
-    const base = batch.positions.length / 3;
-    for (const v of t.positions) batch.positions.push(v);
-    for (const v of t.normals) batch.normals.push(v);
-    for (const i of t.index) batch.index.push(base + i);
-    for (const v of t.edges) comp.edges.push(v);
+    if (!comp)
+      byComp.set(part.component, (comp = { fills: new Map(), edges: { outside: [], inside: [] } }));
+    const xray = XRAY[part.role] ?? 1;
+    const key = `${part.layer}|${part.material}|${xray}`;
+    let b = comp.fills.get(key);
+    if (!b)
+      comp.fills.set(
+        key,
+        (b = {
+          material: part.material,
+          layer: part.layer,
+          xray,
+          positions: [],
+          normals: [],
+          index: [],
+        }),
+      );
+    const base = b.positions.length / 3;
+    for (const v of t.positions) b.positions.push(v);
+    for (const v of t.normals) b.normals.push(v);
+    for (const i of t.index) b.index.push(base + i);
+    for (const v of t.edges) comp.edges[part.layer].push(v);
   }
   for (const [name, { fills, edges }] of byComp) {
+    const covers: Fill[] = [];
+    const objects: THREE.Object3D[] = [];
     const comp: Comp = { fills: [], wires: [] };
-    for (const [material, b] of fills) {
-      const { token: role, opacity } = materialLook(material);
+    for (const b of fills.values()) {
+      const { token: role, opacity } = materialLook(b.material);
       const clear = opacity < 1;
       const mat = kit.lambertMat(
         role,
@@ -106,16 +164,26 @@ function addParts(
       const geo = positions(b.positions);
       geo.setAttribute("normal", new THREE.BufferAttribute(new Float32Array(b.normals), 3));
       geo.setIndex(b.index);
-      into.add(new THREE.Mesh(geo, mat));
-      comp.fills.push({ mat, role, opacity });
+      const mesh = new THREE.Mesh(geo, mat);
+      // see-through layers are drawn from the inside out
+      mesh.renderOrder = b.xray === 1 ? 0 : b.xray === XRAY_FILLING ? 1 : 2;
+      into.add(mesh);
+      const fill = { mat, role, opacity, xray: b.xray };
+      comp.fills.push(fill);
+      if (b.layer === "outside") covers.push(fill);
+      else objects.push(mesh);
     }
-    if (edges.length) {
+    for (const layer of ["outside", "inside"] as const) {
+      if (!edges[layer].length) continue;
       const geo = new LineSegmentsGeometry();
-      geo.setPositions(edges);
-      const wire = kit.fatMat("ink", 1);
-      into.add(new LineSegments2(geo, wire));
+      geo.setPositions(edges[layer]);
+      const wire = kit.fatMat("ink", layer === "outside" ? 1 : 0.6);
+      const lines = new LineSegments2(geo, wire);
+      into.add(lines);
       comp.wires.push(wire);
+      if (layer === "inside") objects.push(lines);
     }
+    if (covers.length && objects.length) comp.inside = { covers, objects };
     comps.set(name, comp);
   }
 }
@@ -132,7 +200,9 @@ export function buildGlider(
   const root = new THREE.Group();
   const g = new THREE.Group();
   root.add(g);
-  const comps = new Map<string, Comp>();
+  const comps: BuiltGlider["comps"] = new Map();
+  const joints: BuiltGlider["joints"] = new Map();
+  let marks: THREE.Object3D | null = null;
   let cgMarker: THREE.Group | null = null;
   const src: MeshSpec = spec || (glyph ? FALLBACK_SPEC : { booms: [], panels: [], pods: [] });
   const o = meshOrigin(spec, origin);
@@ -141,7 +211,7 @@ export function buildGlider(
   const boomRole: Record<string, Role> = { balsa: "ink2", spruce: "ink", carbon: "ink3" };
   const ghosts = ghost ? kit.ghostMats() : null;
   const parts = !ghost && src.parts?.length ? src.parts : null;
-  if (parts) addParts(kit, g, comps, parts, src.outlines ?? {});
+  if (parts) addParts(kit, g, { comps, joints }, parts, src.outlines ?? {});
 
   // booms: a fat centre line (reads at any scale) plus a cylinder (reads when close)
   const boomPts: number[] = [];
@@ -187,7 +257,7 @@ export function buildGlider(
 
   // The inspector shows the ordered spar and local upper face of each v2 panel.
   if (!ghost && origin !== "cg") {
-    const marks: number[] = [];
+    const pts: number[] = [];
     const point = (v: readonly number[]) => v3(b2t(v[0]!, v[1]!, v[2]!));
     for (const p of src.panels || []) {
       if (!p.spar || !p.normal) continue;
@@ -196,16 +266,18 @@ export function buildGlider(
       const tip = from.clone().addScaledVector(point(p.normal), 0.035);
       const back = from.clone().lerp(tip, 0.7);
       const width = b.clone().sub(a).normalize().multiplyScalar(0.005);
-      marks.push(...a.toArray(), ...b.toArray(), ...from.toArray(), ...tip.toArray());
+      pts.push(...a.toArray(), ...b.toArray(), ...from.toArray(), ...tip.toArray());
       for (const sign of [-1, 1])
-        marks.push(...tip.toArray(), ...back.clone().addScaledVector(width, sign).toArray());
+        pts.push(...tip.toArray(), ...back.clone().addScaledVector(width, sign).toArray());
     }
-    if (marks.length) {
+    if (pts.length) {
       const lines = new LineSegmentsGeometry();
-      lines.setPositions(marks);
-      g.add(new LineSegments2(lines, kit.fatMat("ink", 1.6)));
+      lines.setPositions(pts);
+      const m = new LineSegments2(lines, kit.fatMat("ink", 1.6));
+      g.add(m);
+      if (parts) marks = m;
     }
-    for (const xyz of src.joints || []) {
+    for (const xyz of parts ? [] : src.joints || []) {
       const dot = new THREE.Mesh(new THREE.SphereGeometry(0.006, 10, 8), kit.basicMat("ink"));
       dot.position.copy(point(xyz));
       g.add(dot);
@@ -239,7 +311,7 @@ export function buildGlider(
     g.add(new THREE.Mesh(fg, fill), new LineSegments2(wg, wire));
     if (!ghost)
       comps.set(key, {
-        fills: [{ mat: fill, role: "ink", opacity: PANEL_OPACITY }],
+        fills: [{ mat: fill, role: "ink", opacity: PANEL_OPACITY, xray: 1 }],
         wires: [wire],
       });
   }
@@ -260,7 +332,9 @@ export function buildGlider(
     g.add(grp);
     cgMarker = grp;
   }
-  return { root, comps, cgMarker };
+  const built = { root, comps, joints, marks, cgMarker };
+  applyLook(kit, built, { broken: new Set(), xray: false });
+  return built;
 }
 
 /** Whether a break names this component. Recorded flights name surfaces both with and without their `surface:` prefix. */
@@ -271,26 +345,46 @@ export const isBroken = (component: string, broken: ReadonlySet<string>): boolea
 
 const BROKEN_OPACITY = 0.4;
 
-/** Colour the broken components red and fade their fill; the rest get their own colours back. */
-export function applyBroken(
+export interface Look {
+  /** The components that have broken or come off. */
+  broken: ReadonlySet<string>;
+  xray: boolean;
+}
+
+/** Colour what is broken red and fade it, fade the skins under X-ray, and give everything else its own look back. */
+export function applyLook(
   kit: Pick<PlateKit, "setRole">,
-  comps: ReadonlyMap<string, Comp>,
-  broken: ReadonlySet<string>,
+  { comps, joints, marks }: Pick<BuiltGlider, "comps" | "joints" | "marks">,
+  { broken, xray }: Look,
 ): void {
-  for (const [name, { fills, wires }] of comps) {
+  for (const [name, { fills, wires, inside }] of comps) {
     const gone = isBroken(name, broken);
     for (const wire of wires) kit.setRole(wire, gone ? "brk" : "ink");
-    for (const { mat, role, opacity } of fills) {
-      kit.setRole(mat, gone ? "brk" : role);
-      mat.opacity = gone ? Math.min(BROKEN_OPACITY, opacity) : opacity;
-      const clear = mat.opacity < 1;
-      if (mat.transparent !== clear) {
-        mat.transparent = clear;
-        mat.depthWrite = !clear;
-        mat.needsUpdate = true; // opaque and see-through are different shader programs
+    for (const f of fills) {
+      kit.setRole(f.mat, gone ? "brk" : f.role);
+      f.mat.opacity = Math.min(f.opacity, gone ? BROKEN_OPACITY : 1, xray ? f.xray : 1);
+      const clear = f.mat.opacity < 1;
+      if (f.mat.transparent !== clear) {
+        f.mat.transparent = clear;
+        f.mat.depthWrite = !clear;
+        f.mat.needsUpdate = true; // opaque and see-through are different shader programs
       }
     }
+    if (inside) {
+      const seen = inside.covers.some((f) => f.mat.opacity < 1);
+      for (const o of inside.objects) o.visible = seen;
+    }
   }
+  for (const [name, { dot, radius }] of joints) {
+    const failed = broken.has(name);
+    dot.visible = failed || xray;
+    dot.scale.setScalar(failed ? FAILED_JOINT_RADIUS : radius);
+    kit.setRole(dot.material, failed ? "brk" : "ink");
+    // a joint sits inside the members it bonds: the mark for a failed one is drawn over them
+    dot.material.depthTest = !failed;
+    dot.renderOrder = failed ? 3 : 0;
+  }
+  if (marks) marks.visible = xray;
 }
 
 // ---------------------------------------------------------------- ground
