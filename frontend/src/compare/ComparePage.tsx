@@ -378,8 +378,8 @@ export default function ComparePage() {
         </p>
         {archived > 0 && view === "current" && (
           <p>
-            Runs scored before the construction classes and the corrected aerodynamics are in the
-            archive: {archived} scored {archived === 1 ? "run" : "runs"}.{" "}
+            Runs made under earlier versions of the benchmark are in the archive: {archived} scored{" "}
+            {archived === 1 ? "run" : "runs"}.{" "}
             <Link to="/compare?view=archive">Show the archive</Link>
           </p>
         )}
