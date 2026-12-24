@@ -31,7 +31,7 @@ TRACKS_SINCE_VERSION = 4
 NOT_SCORED = "This run has no score yet."
 INVALID_DESIGN = "No valid design, so there are no scored flights."
 SAVED_SINCE = "Flight tracks were first saved in version 4"
-NOT_SAVED = "No flight tracks were saved for this run."
+NOT_SAVED = "No flight tracks were saved"
 
 # A run is 20 tracks of 48 points, some 200 kB as Python objects.
 MAX_CACHED_RUNS = 100

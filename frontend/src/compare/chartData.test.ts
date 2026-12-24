@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { costDots, improvementLines, logAxis, tickText } from "./chartData";
+import { costDots, improvementLines, logAxis, paretoFront, tickText, type Dot } from "./chartData";
 import { cell, run } from "./fixtures/sample";
 import type { TableRow } from "./table";
 import type { Cell } from "./types";
@@ -95,5 +95,95 @@ describe("the cost chart", () => {
     expect([0.005, 0.1, 20].map((v) => tickText(v, "usd"))).toEqual(["$0.005", "$0.10", "$20"]);
     expect([45, 1380, 7500, 7200].map(fmtTime)).toEqual(["45 s", "23 min", "2 h 5 min", "2 h"]);
     expect([200_000, 15_810_000, 900].map(fmtMillions)).toEqual(["0.2M", "15.8M", "< 0.1M"]);
+  });
+});
+
+describe("each run's own line", () => {
+  const c = curve(20, [1, 5], [20, 15]);
+  const of = (...runs: Cell["runs"]) => {
+    const one = cell("a", [15], { curve: c });
+    one.runs = runs;
+    return improvementLines(rowsOf(one), 0).lines[0]!.runs;
+  };
+
+  it("ends at that run's score, dashed after its last flight", () => {
+    const got = of(
+      run("a1", 21, { flights_used: 20, curve: curve(20, [1, 6], [20, 21]) }),
+      run("a2", 12, { flights_used: 7, curve: curve(7, [1, 4], [5, 9], [10, 12], [20, 12]) }),
+    );
+    expect(got[0]!.flown.at(-1)).toEqual([20, 21]);
+    expect(got[0]!.held).toEqual([]);
+    expect(got[1]!.flown.at(-1)).toEqual([7, 12]);
+    expect(got[1]!.held.at(-1)).toEqual([20, 12]);
+  });
+  it("is left out for a run without a curve", () => {
+    expect(of(run("a1", 9, { curve: c }), run("a2", 9))).toHaveLength(1);
+  });
+  it("is not drawn for a model with one run", () => {
+    expect(of(run("a1", 15, { curve: c }))).toEqual([]);
+  });
+});
+
+describe("single runs", () => {
+  const dot = (runs: Cell["runs"]) => {
+    const one = cell("a", [9, 7, 0]);
+    one.runs = runs;
+    return costDots(rowsOf(one), 0, "usd").dots[0];
+  };
+
+  it("leave out those without the chosen figure, and keep the invalid apart", () => {
+    const one = cell("a", [9, 7, null], { usd: 2 });
+    one.runs = [
+      run("a1", 9, { usd: 1 }),
+      run("a2", 7, { usd: null }),
+      run("a3", 0, { usd: 3, valid: false }),
+    ];
+    expect(costDots(rowsOf(one), 0, "usd").dots[0]).toMatchObject({
+      runs: [[1, 9]],
+      invalid: [3],
+      plusMinus: 4.46,
+    });
+    expect(dot([run("a1", 9, { usd: 1 })])).toBeUndefined();
+  });
+  it("are the point itself for a model with one run", () => {
+    expect(costDots(rowsOf(cell("a", [9])), 0, "time").dots[0]).toMatchObject({
+      runs: [],
+      invalid: [],
+      plusMinus: null,
+    });
+  });
+});
+
+describe("the line of best value", () => {
+  const dot = (setup: string, x: number, y: number): Dot => ({
+    setup,
+    name: setup,
+    lead: false,
+    x,
+    y,
+    runs: [],
+    invalid: [],
+    plusMinus: null,
+  });
+  const front = (...dots: Dot[]) => paretoFront(dots).map((d) => d.setup);
+
+  it("leaves off a model beaten on both counts, cheapest first", () => {
+    expect(front(dot("dear", 30, 40), dot("beaten", 20, 10), dot("cheap", 10, 20))).toEqual([
+      "cheap",
+      "dear",
+    ]);
+  });
+  it("has only the better of two that cost the same", () => {
+    expect(front(dot("a", 10, 5), dot("b", 10, 9))).toEqual(["b"]);
+  });
+  it("has both of two that are equal in both", () => {
+    expect(front(dot("a", 10, 5), dot("b", 10, 5))).toEqual(["a", "b"]);
+  });
+  it("never has a score of 0, however cheap", () => {
+    expect(front(dot("failed", 1, 0), dot("a", 10, 5))).toEqual(["a"]);
+    expect(front(dot("failed", 1, 0), dot("too", 2, 0))).toEqual([]);
+  });
+  it("is made by one model alone", () => {
+    expect(front(dot("a", 10, 5))).toEqual(["a"]);
   });
 });

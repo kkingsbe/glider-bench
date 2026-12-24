@@ -1,7 +1,6 @@
 import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
 import { useCallback, useEffect, useState } from "react";
 import api from "../lib/api";
-import { REST } from "./fieldMotion";
 import type { TrackAnswers } from "./fieldText";
 import { toFlights, type Flight } from "./plate";
 import type { CompareResponse, Glider, RunTracks } from "./types";
@@ -119,18 +118,24 @@ export function useGliders(runIds: readonly string[]): Record<string, Glider> {
   });
 }
 
+/** How long the same runs are wanted before the pointer is taken to have stopped on them, ms. */
+const ASK = 50;
+
 /**
- * The ground tracks of the marked model's runs. They are asked for only once the same runs have
- * been wanted for a moment, so a pointer passing down the standings asks for nothing, and a
- * finished run's answer is kept. A run is missing until its answer arrives.
+ * The ground tracks of the marked model's runs. In a new `scene` they are asked for at once. After
+ * that only once the same runs have been wanted for a moment, so a pointer passing down the
+ * standings asks for nothing; the moment is short enough for the answer to be in by the time the
+ * number takes its place. A finished run's answer is kept. A run is missing until it arrives.
  */
-export function useTracks(runIds: readonly string[]): TrackAnswers {
+export function useTracks(runIds: readonly string[], scene: string): TrackAnswers {
   const wanted = runIds.join(",");
-  const [rested, setRested] = useState("");
+  const [rested, setRested] = useState(() => ({ scene, wanted }));
+  // At once, in the render that brings the new scene: nothing is passing over it yet.
+  if (rested.scene !== scene) setRested({ scene, wanted });
   useEffect(() => {
-    const timer = setTimeout(() => setRested(wanted), REST);
+    const timer = setTimeout(() => setRested({ scene, wanted }), ASK);
     return () => clearTimeout(timer);
-  }, [wanted]);
+  }, [scene, wanted]);
   const combine = useCallback(
     (results: UseQueryResult<RunTracks>[]): TrackAnswers => {
       const ids = wanted ? wanted.split(",") : [];
@@ -147,7 +152,7 @@ export function useTracks(runIds: readonly string[]): TrackAnswers {
     queries: runIds.map((id) => ({
       queryKey: ["compare-tracks", id],
       queryFn: () => fetchTracks(id),
-      enabled: rested === wanted,
+      enabled: rested.wanted === wanted,
       staleTime: Infinity,
       gcTime: Infinity,
       retry: 1,

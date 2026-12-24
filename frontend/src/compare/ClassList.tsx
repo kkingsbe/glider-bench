@@ -3,7 +3,8 @@ import { useBox } from "../lib/useBox";
 import { pinsOf, type BoardProps } from "./board";
 import { OpenButton } from "./OpenButton";
 import { OpenRow } from "./OpenRow";
-import { bestRun, isDrawn, plateScale } from "./outline";
+import { bestRun, isDrawn } from "./outline";
+import { craftScale, STRIP } from "./plate";
 import { PinStrip, RowStrip, Ruler } from "./Strips";
 import { metres } from "./table";
 import { useSlide } from "./useSlide";
@@ -12,7 +13,7 @@ import s from "./ClassList.module.css";
 
 /** One class at a time, for a screen too narrow for the table. */
 export function ClassList(props: BoardProps) {
-  const { model, sorted, flights, gliders, scene, lit, open, onToggle } = props;
+  const { model, sorted, flights, gliders, scene, fresh, marked, pointed, open, onToggle } = props;
   const { columns, rows, maxM } = model;
   const list = useRef<HTMLDivElement>(null);
   const plate = useRef<HTMLDivElement>(null);
@@ -20,11 +21,11 @@ export function ClassList(props: BoardProps) {
   useSlide(list, scene);
   const column = columns[sorted]!;
   const pins = pinsOf(columns);
-  const px = plateScale(rows, sorted, gliders);
+  const px = craftScale(rows, sorted, gliders);
   return (
     <div ref={list}>
       <div ref={plate} className={s.plate} aria-hidden="true">
-        <Ruler maxM={maxM} width={width} height={34} />
+        <Ruler maxM={maxM} width={width} height={40} />
       </div>
       {pins.map((p) => {
         const v = column[p.own];
@@ -45,7 +46,12 @@ export function ClassList(props: BoardProps) {
           const cell = r.cells[sorted] ?? null;
           const glider = gliders[bestRun(cell) ?? ""];
           return (
-            <li key={r.setup} data-mg={r.setup} data-on={r.setup === lit ? "" : undefined}>
+            <li
+              key={r.setup}
+              data-mg={r.setup}
+              data-on={r.setup === pointed ? "" : undefined}
+              data-marked={r.setup === marked ? "" : undefined}
+            >
               <div className={s.line}>
                 <OpenButton
                   name={r.name}
@@ -65,9 +71,10 @@ export function ClassList(props: BoardProps) {
                     glider={isDrawn(glider) ? glider : null}
                     px={px}
                     scene={scene}
+                    fresh={fresh}
                     maxM={maxM}
                     width={width}
-                    height={58}
+                    height={STRIP}
                   />
                 </div>
               )}
@@ -80,6 +87,9 @@ export function ClassList(props: BoardProps) {
           );
         })}
       </ol>
+      <div className={s.plate} aria-hidden="true">
+        <Ruler maxM={maxM} width={width} height={28} foot />
+      </div>
     </div>
   );
 }

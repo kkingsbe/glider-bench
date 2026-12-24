@@ -14,10 +14,10 @@ import {
 import { cell } from "./fixtures/sample";
 
 const flown = { flights: [{ seed: 1, points: [[0, 0]] as [number, number][] }] };
-const model = (scores: (number | null)[]): Model => ({
+const model = (scores: (number | null)[], x_m = 12): Model => ({
   setup: "ant",
   name: "ant",
-  cell: cell("ant", scores, {}, { landings: [{ seed: 1, x_m: 12, y_m: 1, broke: false }] }),
+  cell: cell("ant", scores, {}, { landings: [{ seed: 1, x_m, y_m: 1, broke: false }] }),
 });
 const answers = (more: Partial<TrackAnswers> = {}): TrackAnswers => ({
   tracks: {},
@@ -41,7 +41,18 @@ describe("the strokes", () => {
 describe("what is said under the number", () => {
   it("counts flights, runs and invalid runs", () => {
     const got = facts(model([10, null, 20]).cell, answers({ failed: ["ant_1", "ant_3"] }));
-    expect(got).toEqual({ flights: "3 flights, 3 runs", notes: ["1 of 3 runs invalid"] });
+    expect(got).toEqual({
+      flights: "3 flights, 3 runs",
+      notes: ["1 of 3 runs invalid", "Flight tracks could not be loaded"],
+    });
+  });
+
+  it("says so when every request for tracks failed, and not when one was answered", () => {
+    const note = "Flight tracks could not be loaded";
+    const all = answers({ failed: ["ant_1", "ant_2"] });
+    expect(facts(model([1, 2]).cell, all).notes).toEqual([note]);
+    const one = answers({ tracks: { ant_1: flown }, failed: ["ant_2"] });
+    expect(facts(model([1, 2]).cell, one).notes).toEqual(["Tracks for 1 of 2 runs"]);
   });
 
   it("says nothing of tracks while one is on its way", () => {
@@ -81,6 +92,13 @@ describe("the empty field and the sentence", () => {
     const m = model([12]);
     expect(sentence("Open", [m], m, answers({ tracks: { ant_1: flown } }))).toBe(
       "Landing field, Open. ant, 12.0 m, 1 flight. Shortest landing 12.0 m, longest 12.0 m.",
+    );
+  });
+
+  it("says when a landing is behind the thrower", () => {
+    const m = model([12], -3.5);
+    expect(sentence("Open", [m], m, answers({ tracks: { ant_1: flown } }))).toContain(
+      "Shortest landing 3.5 m behind the thrower",
     );
   });
 });

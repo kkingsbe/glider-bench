@@ -5,7 +5,7 @@
  * refresh with the same runs leaves the page untouched.
  */
 import { overlaps, type Box, type Geometry } from "./field";
-import { placeNumber, type Ground } from "./fieldPlace";
+import { heldAt, holdSpot, placeNumber, type Ground, type Held } from "./fieldPlace";
 
 export function set(el: Element | null | undefined, name: string, value: string | number): void {
   if (el && el.getAttribute(name) !== String(value)) el.setAttribute(name, String(value));
@@ -39,6 +39,7 @@ export interface Placed {
   /** How far the big number stands from the line, px, and its width. */
   away: number;
   big: number;
+  held: Held;
   /** Slides the lines and their cuts between flush left and flush right. */
   slide(align: number): void;
 }
@@ -59,11 +60,15 @@ function lineBoxes(texts: readonly SVGTextElement[], lengths: number[], align: n
   });
 }
 
-/** Stands the number at the end of its way. `cuts` holds one rect behind each line of text. */
+/**
+ * Stands the number at the end of its way, in the place it had if it can. `cuts` holds one rect
+ * behind each line of text.
+ */
 export function placeBlock(
   block: Element,
   cuts: Element,
   o: Pick<Ground, "geo" | "at" | "clear" | "standings" | "dots" | "tracks" | "grey">,
+  held: Held | null,
 ): Placed {
   const texts = [...block.querySelectorAll("text")];
   const lengths = texts.map((t) => t.getComputedTextLength());
@@ -73,7 +78,8 @@ export function placeBlock(
   const edge = (left: boolean) => (left ? width - lengths[0]! : 0);
   const cut = (left: boolean) =>
     lineBoxes(texts, lengths, left ? 1 : 0).map((l) => ({ ...l, left: l.left + edge(left) }));
-  const pick = placeNumber({ ...o, width, height, lines: [cut(false), cut(true)] });
+  const ground: Ground = { ...o, width, height, lines: [cut(false), cut(true)] };
+  const pick = (held && holdSpot(ground, held)) || placeNumber(ground);
   const rects = [...cuts.children];
   lineBoxes(texts, lengths, 0).forEach((l, i) => {
     set(rects[i], "y", l.top);
@@ -86,6 +92,7 @@ export function placeBlock(
     align: pick.left ? 1 : 0,
     away: pick.left ? o.at - pick.box.left - width : pick.box.left - o.at,
     big: lengths[0]!,
+    held: heldAt(o.at, pick),
     slide(align) {
       texts.forEach((t, i) => {
         const x = align * (lengths[0]! - lengths[i]!);

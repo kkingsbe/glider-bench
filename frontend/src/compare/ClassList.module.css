@@ -25,13 +25,20 @@
   padding: 0;
   list-style: none;
 }
-.models li {
+/* Opaque, and in layers, so that rows can slide past each other. */
+.models > li {
+  position: relative;
+  background: var(--ground);
   border-bottom: 1px solid var(--line);
 }
 .line {
   padding: 10px 0 8px;
 }
-.models li[data-on] .line {
+/* The marked model's strip, lifted off the plate. */
+.models > li[data-marked] > .plate {
+  background: color-mix(in srgb, var(--ink) 6%, var(--plate));
+}
+.models > li[data-on] .line {
   background: var(--raised);
 }
 .numbers {

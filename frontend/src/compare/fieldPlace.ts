@@ -74,6 +74,49 @@ const grown = (b: Box, by: number): Box => ({
   height: b.height + 2 * by,
 });
 
+/** Whether a full-height line at `x` runs behind the standings. */
+export const lineUnder = (x: number, standings: Box | null): boolean =>
+  !!standings && x >= standings.left && x <= standings.left + standings.width;
+
+/** A spot as it stands to its line, so that it can be taken again. */
+export interface Held {
+  left: boolean;
+  /** From the line to the block's near edge, px. */
+  off: number;
+  top: number;
+}
+
+export const heldAt = (at: number, { box, left }: Spot): Held => ({
+  left,
+  off: left ? at - box.left - box.width : box.left - at,
+  top: box.top,
+});
+
+/**
+ * The place the number had, for the block as it now is; null when it collides there: off the
+ * field, on the standings, over a marked landing or a flight, or at the top of a line that now
+ * runs under the standings. A number that has been given a place keeps it while it can.
+ */
+export function holdSpot(o: Ground, { left, off, top }: Held): Spot | null {
+  const { geo, at, width, height, standings } = o;
+  // A block that grew a line moves up by what it would hang over.
+  const box = {
+    left: left ? at - off - width : at + off,
+    top: Math.min(top, geo.height - height - 8),
+    width,
+    height,
+  };
+  if (box.left < 8 || box.left + width > geo.width - 8 || box.top < 0) return null;
+  if (standings && overlaps(box, standings, 10)) return null;
+  if (lineUnder(at, standings) && box.top < geo.height / 2 + o.clear) return null;
+  const rooms = o.lines[left ? 1 : 0].map((l) => grown(l, 3));
+  const covers = o.dots.some(([x, y]) => rooms.some((r) => holds(r, x - box.left, y - box.top)));
+  const cuts = o.tracks.some((t) =>
+    t.slice(1).some((b, i) => rooms.some((r) => inside(t[i]!, b, r, box.left, box.top) > 0)),
+  );
+  return covers || cuts ? null : { box, left };
+}
+
 /**
  * The best spot for the block. A covered marked landing or a place on the standings is only
  * taken when nothing else is free.
@@ -84,7 +127,7 @@ export function placeNumber(o: Ground): Spot {
   const under = geo.height / 2 + o.clear;
   const bottom = Math.max(under, geo.height - height - 8);
   // A line under the standings has no home at the top: sliding off to clear them would lose it.
-  const blocked = !!o.standings && overlaps({ left: at + 14, top, width, height }, o.standings, 10);
+  const blocked = lineUnder(at, o.standings);
   // Each side's cut rects, ready grown to the dots' room.
   const rooms = o.lines.map((lines) => ({
     lines,

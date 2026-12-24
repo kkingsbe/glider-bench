@@ -17,12 +17,23 @@ export function useSlide(root: RefObject<HTMLElement | null>, key: string): void
     if (!was || was.key === key || matchMedia("(prefers-reduced-motion: reduce)").matches) return;
     for (const el of rows) {
       const from = was.tops.get(idOf(el));
-      const dy = from === undefined ? 0 : from - el.offsetTop;
+      // Changed again halfway, a row goes on from where it is.
+      const mid = new DOMMatrix(getComputedStyle(el).transform).m42;
+      const dy = from === undefined ? 0 : from - el.offsetTop + mid;
+      for (const a of el.getAnimations()) a.cancel();
+      // A row on its way up passes over the ones that make room for it.
+      const over = dy > 0 ? { zIndex: 1 } : {};
       if (dy)
-        el.animate([{ transform: `translateY(${dy}px)` }, { transform: "none" }], {
-          duration: 380,
-          easing: "cubic-bezier(0.16, 1, 0.3, 1)",
-        });
+        el.animate(
+          [
+            { transform: `translateY(${dy}px)`, ...over },
+            { transform: "none", ...over },
+          ],
+          {
+            duration: 380,
+            easing: "cubic-bezier(0.16, 1, 0.3, 1)",
+          },
+        );
     }
   });
 }

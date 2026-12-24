@@ -60,14 +60,23 @@ browser only chooses and arranges.
 - **Glider drawings** come from `GET /api/compare/gliders?runs=`, made by `mission_control/gliders.py` from the design that was scored.
   `api.ts` joins the ids asked for together into one request and keeps the answers, because a finished run's design never changes.
 - **Charts are plain SVG in React.** `frame.ts` has their shared scales, and `labels.ts` places names clear of points and of each other.
+  The distance chart comes first. Its line joins the models that no other beats on both distance and the chosen measure (`paretoFront` in
+  `chartData.ts`). Single runs are small dots tied to their average; the marked model also gets its 95% interval there, and its single runs
+  as thin lines in the improvement chart.
+- **The strips** beside the table show the best run's glider and test flights, and a tick per scored landing of every valid run. Height over
+  7 m is compressed (`plate.ts`), so nothing is cut off. The time and tokens columns go when the strips would be narrower than 400 px.
 - **One highlight** (`highlight.ts`): anything with `data-mg` set to a setup marks it everywhere while it is pointed at; a setup can also be
-  kept marked. The leader is bright and the rest are grey; no setup has a colour of its own.
+  kept marked, with a click in the standings, until Escape. The marked setup is the one pointed at, else the kept one, else the leader. It is
+  bright on the field, in the strips and in both charts, and the rest are grey; no setup has a colour of its own.
 - **The landing field's rules** are plain modules with tests: `field.ts` (reach to the sides, the scale's measure, where a landing stands,
   the standings, which setup is marked) and `fieldPlace.ts` (where the large number stands, clear of the flights).
 - **The field on screen:** `LandingField.tsx` draws it in SVG (`FieldGround`, `FieldMarks`, `Standings`), with the words and strokes in
   `fieldText.ts`. What needs the drawn text (the number, the names on the lines) and every frame of its one movement are written to the SVG
   by `useFieldMotion.ts` and `fieldLayout.ts`, outside React; those writes are skipped when nothing changes, so a refresh leaves the page
-  alone. `useTracks` (`api.ts`) asks for the marked model's tracks only.
+  alone.
+- **Ground tracks** come from `GET /api/compare/tracks?runs=`, made by `mission_control/tracks.py` from the scored flights saved since
+  version 4. They have a request of their own because reading a run's flight files takes far longer than its scorecard: `useTracks` (`api.ts`)
+  asks for the marked model's runs only, once each. The landings themselves are in the main response, so the field never waits for tracks.
 
 Requires Node 22+ (`.nvmrc` pins 24).
 

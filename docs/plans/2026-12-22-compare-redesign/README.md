@@ -2,6 +2,7 @@
 
 **Status:** ready <!-- draft → design approved → ready. After that, progress is tracked in the Phases table. -->
 **Written:** 2026-12-22
+**Built on by:** [A landing field and fuller charts for Compare](../2026-12-24-compare-landing-field/README.md), which replaces three decisions made here: the best-value line is back on the distance chart, single runs are drawn, and the spread of landings is on the page again.
 
 ## Problem
 

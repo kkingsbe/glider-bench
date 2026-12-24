@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useCompare, useFlights, useGliders } from "./api";
+import { useFresh } from "./board";
 import { ClassList } from "./ClassList";
 import { CompareTable } from "./CompareTable";
 import { CostChart } from "./CostChart";
@@ -44,6 +45,8 @@ function Body({ data }: { data: CompareResponse }) {
 
   const scene = [view.edition, view.mode, view.start, view.settings, view.classId].join("|");
 
+  const fresh = useFresh(scene);
+
   const change = (patch: Partial<View>) => {
     const next = writeView({ ...view, ...patch }, data);
     if (next.toString() !== writeView(view, data).toString()) setParams(next);
@@ -57,10 +60,9 @@ function Body({ data }: { data: CompareResponse }) {
   const waiting = waitingText(edition.waiting);
   const Board = narrow ? ClassList : CompareTable;
   const column = model.columns[sorted];
-  // The rows and charts follow what is pointed at, else a kept model that this class has.
-  const lit =
-    pointed ?? (model.rows.some((r) => r.setup === kept && r.cells[sorted]) ? kept : null);
-  const chart = column && { rows: model.rows, sorted, column, maxM: model.maxM, lit };
+  // One marked model for the field, the table and the charts: pointed at, else kept, else the leader.
+  const marked = column ? markedSetup(model.rows, sorted, pointed, kept) : null;
+  const chart = column && { rows: model.rows, sorted, column, maxM: model.maxM, marked, pointed };
   return (
     <>
       <div className={s.top}>
@@ -74,7 +76,7 @@ function Body({ data }: { data: CompareResponse }) {
           maxM={model.maxM}
           starter={view.start === "starter"}
           scene={scene}
-          marked={markedSetup(model.rows, sorted, pointed, kept)}
+          marked={marked}
           kept={kept}
           gliders={gliders}
           onKeep={keep}
@@ -90,7 +92,9 @@ function Body({ data }: { data: CompareResponse }) {
               flights={flights}
               gliders={gliders}
               scene={scene}
-              lit={lit}
+              fresh={fresh}
+              marked={marked}
+              pointed={pointed}
               onSort={(classId) => change({ classId })}
               open={open}
               onToggle={toggle}
@@ -104,13 +108,13 @@ function Body({ data }: { data: CompareResponse }) {
         )}
         {chart && model.rows.some((r) => r.cells[sorted]) && (
           <div className={c.charts}>
-            {view.mode !== "one_shot" && <ImprovementChart {...chart} />}
             <CostChart
               {...chart}
               measure={view.x}
               measures={measuresOf(columnsOf(edition, view))}
               onMeasure={(x) => change({ x })}
             />
+            {view.mode !== "one_shot" && <ImprovementChart {...chart} />}
           </div>
         )}
       </div>

@@ -54,7 +54,13 @@ column.
 
 **FINISH:** "unreviewed and undocumented is unfinished; this build ends with the finish review, the verdict, DESIGN.md, and every shipping raster carrying its provenance"
 
+## Compare page structure
+Decided 2026-12-24 (`docs/plans/2026-12-24-compare-landing-field`). The page opens on a full-width
+landing field: one class's scored flights from above at true scale, with one marked model's tracks,
+its distance as the largest thing on the page, and every other model's landings in grey. Below it
+stand the table with its strips and two charts, on the same metre scale and with the same model
+marked.
+
 ## Open decisions
-- Compare page structure: phase 2. It inherits this world.
 - Whether the in-flight plate on the runs home is interactive (orbit) or fixed camera: the
   builder decides by performance; the fixed side-on camera is the default.

@@ -11,8 +11,11 @@
 .classCol {
   width: 118px;
 }
+.many .nameCol {
+  width: 224px;
+}
 .many .classCol {
-  width: 100px;
+  width: 90px;
 }
 .board th {
   font-weight: 500;
@@ -63,8 +66,15 @@
   opacity: 1;
 }
 
+/* Opaque, and in layers, so that rows can slide past each other. */
+.row {
+  position: relative;
+}
+.row > :not(.plate) {
+  background: var(--ground);
+}
 .row > * {
-  height: 68px;
+  height: 72px;
   padding: 11px var(--s2) 0 0;
   vertical-align: top;
   border-bottom: 1px solid var(--line);
@@ -91,6 +101,27 @@
   background: var(--raised);
 }
 
+/* Time and tokens of the sorted class. */
+.board .use {
+  padding-right: var(--s1);
+  white-space: nowrap;
+}
+.row > .use {
+  line-height: 20px;
+  color: var(--ink-2);
+}
+.none {
+  color: var(--ink-3);
+}
+.foot > * {
+  height: 28px;
+  padding: 0;
+}
+/* The marked model's strip, lifted off the plate. */
+.board .row[data-marked] > .plate {
+  background: color-mix(in srgb, var(--ink) 6%, var(--plate));
+}
+
 .board tr > .plate {
   padding: 0;
   background: var(--plate);
@@ -103,7 +134,8 @@
 }
 
 @media (max-width: 1000px) {
-  .nameCol {
+  .nameCol,
+  .many .nameCol {
     width: 176px;
   }
   .classCol {

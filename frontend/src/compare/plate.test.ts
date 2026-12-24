@@ -1,9 +1,17 @@
 import { describe, expect, it } from "vitest";
 import { cell, sampleResponse } from "./fixtures/sample";
+import { bestRun } from "./outline";
 import {
+  CRAFT_ABOVE_GROUND,
+  CRAFT_TOP,
+  craftScale,
   flownRuns,
+  GROUND,
   landing,
+  landingTicks,
   metreScale,
+  STRIP,
+  tickOpacity,
   rulerTicks,
   shownGliders,
   toFlights,
@@ -100,5 +108,71 @@ describe("the gliders to fetch", () => {
   it("are of the shown class only on a phone", () => {
     expect(shownGliders(rows, 0, new Set(["cat"]), false)).toEqual(["bee_1", "ant_1"]);
     expect(shownGliders(rows, 0, new Set(["cat"]), true)).toContain("cat_1");
+  });
+});
+
+describe("the landing ticks", () => {
+  const x = metreScale(50, 1024); // 20 px per metre
+  const at = (x_m: number, broke = false) => ({ seed: x_m, x_m, y_m: 0, broke });
+
+  it("stand one for each landing of every valid run, the broken ones last", () => {
+    const c = cell("a", [5, 6]);
+    c.runs[0]!.landings = [at(5, true), at(10)];
+    c.runs[1]!.landings = [at(20)];
+    expect(landingTicks(c, x, 1024)).toEqual([
+      { at: 212.5, broke: false },
+      { at: 412.5, broke: false },
+      { at: 112.5, broke: true },
+    ]);
+  });
+  it("stay on the strip past either end", () => {
+    const c = cell("a", [5]);
+    c.runs[0]!.landings = [at(-30), at(90)];
+    expect(landingTicks(c, x, 1024).map((t) => t.at)).toEqual([12.5, 1012.5]);
+  });
+  it("are none without a valid run", () => {
+    const c = cell("a", [null]);
+    c.runs[0]!.landings = [at(5)];
+    expect(landingTicks(c, x, 1024)).toEqual([]);
+  });
+  it("grow lighter with their number, within limits", () => {
+    expect(tickOpacity(20)).toBe(0.8);
+    expect(tickOpacity(40)).toBe(0.5);
+    expect(tickOpacity(100)).toBe(0.34);
+  });
+});
+
+describe("a high flight", () => {
+  it("is true to scale up to 7 m and then stays under the top of the strip", () => {
+    const y = (z: number) =>
+      Number(trailPath({ broke: false, points: [[0, z]] }, () => 0, STRIP - GROUND).split(" ")[1]);
+    expect(y(7)).toBeCloseTo(STRIP - GROUND - 7 * 5.4, 1);
+    expect(y(10)).toBeLessThan(y(7));
+    expect(y(20)).toBeLessThan(y(10));
+    expect(y(500)).toBeGreaterThanOrEqual(2);
+  });
+});
+
+describe("the gliders on the strips", () => {
+  const wing = (span: number, long: number) => ({
+    span_m: span,
+    length_m: long,
+    shapes: [
+      {
+        kind: "surface" as const,
+        points: [
+          [0, 0],
+          [span, long],
+        ] as [number, number][],
+      },
+    ],
+  });
+  const { rows } = tableModel(sampleResponse, readView(new URLSearchParams(), sampleResponse));
+
+  it("share one scale on which the largest fits its band", () => {
+    const id = rows.map((r) => bestRun(r.cells[0])).find((v) => v !== null)!;
+    const px = craftScale(rows, 0, { [id]: wing(2, 1) });
+    expect(px * 2).toBeLessThanOrEqual(STRIP - GROUND - CRAFT_ABOVE_GROUND - CRAFT_TOP);
+    expect(craftScale(rows, 0, {})).toBe(0);
   });
 });

@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 import { fieldGeometry, holds, overlaps, type Box } from "./field";
-import { placeNumber, type Ground, type Spot } from "./fieldPlace";
+import { heldAt, holdSpot, lineUnder, placeNumber, type Ground, type Spot } from "./fieldPlace";
 
 const geo = fieldGeometry({
   width: 1264,
@@ -123,5 +123,53 @@ describe("where the number stands", () => {
     ]);
     const got = placeNumber(ground(25, { tracks }));
     expect(got).not.toEqual(placeNumber(ground(25)));
+  });
+});
+
+describe("a line under the standings", () => {
+  const right = STANDINGS.left + STANDINGS.width;
+  it("is one anywhere within the panel's width, edges and all", () => {
+    for (const x of [STANDINGS.left, 150, right - 4, right])
+      expect(lineUnder(x, STANDINGS)).toBe(true);
+    for (const x of [STANDINGS.left - 1, right + 1]) expect(lineUnder(x, STANDINGS)).toBe(false);
+    expect(lineUnder(150, null)).toBe(false);
+  });
+  it("has its number at the bottom, up to the panel's edge and not beyond", () => {
+    for (const at of [right - 4, right - 1, right])
+      expect(placeNumber(ground(0, { at })).box.top).toBeGreaterThan(geo.height / 2);
+    expect(placeNumber(ground(0, { at: right + 1 })).box.top).toBe(12);
+  });
+});
+
+describe("the place a number keeps", () => {
+  const taken = (o: Ground) => heldAt(o.at, placeNumber(o));
+  it("is the same beside its line, also when the line has moved a little", () => {
+    const o = ground(30);
+    const got = holdSpot(ground(31), taken(o));
+    expect(got?.box.left).toBe(geo.x(31) + 14);
+    expect(got?.box.top).toBe(12);
+  });
+  it("moves up when a new line would hang it over the foot of the field", () => {
+    const o = ground(5);
+    const got = holdSpot({ ...o, height: o.height + 18 }, taken(o));
+    expect(got!.box.top + got!.box.height).toBeLessThanOrEqual(geo.height - 8);
+  });
+  it("is given up only when it can't be taken: a landing or a flight, the edge, the standings", () => {
+    const o = ground(30);
+    const held = taken(o);
+    expect(holdSpot({ ...o, dots: [[o.at + 60, 40]] }, held)).toBeNull();
+    const across = (y: number): Ground => ({
+      ...o,
+      tracks: [
+        [
+          [o.at, y],
+          [o.at + 200, y],
+        ],
+      ],
+    });
+    expect(holdSpot(across(40), held)).toBeNull();
+    expect(holdSpot(across(400), held)).not.toBeNull();
+    expect(holdSpot(ground(48), held)).toBeNull();
+    expect(holdSpot(ground(10), held)).toBeNull();
   });
 });

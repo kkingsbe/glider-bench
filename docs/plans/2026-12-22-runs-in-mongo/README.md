@@ -66,7 +66,7 @@ One database, `gliderbench`, with four collections:
 
 | Collection | One document per | Holds |
 | --- | --- | --- |
-| `runs` | run, `_id` is the run id | The list row, the run page's details and scorecard, the Compare entry, the flight paths (at most 48 points each), and the archive and delete marks |
+| `runs` | run, `_id` is the run id | The list row, the run page's details and scorecard, the Compare entry (with every scored landing and each run's own improvement curve), the flight paths (at most 48 points each), the ground tracks of the scored flights for Compare's field (`mission_control/tracks.py` works them out from the packed folder's saved flights), and the archive and delete marks |
 | `transcripts` | run | The conversation |
 | `flights` | test flight, and saved held-out flight | What the replay needs |
 | `run_files` | run, through GridFS | The whole folder, packed |

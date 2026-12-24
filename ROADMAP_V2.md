@@ -547,7 +547,9 @@ All four must hold:
    - Compare is one table: a row per model and settings, a column per class, and the class's
      reference glider as its own row. It is sorted by one class at a time, and two charts below
      cover that class. Nothing is pooled across classes. Redesigned 2026-12-22
-     (`docs/plans/2026-12-22-compare-redesign`).
+     (`docs/plans/2026-12-22-compare-redesign`). Since 2026-12-24 the page opens on a landing
+     field: that class's scored flights from above at true scale, one model marked at a time
+     (`docs/plans/2026-12-24-compare-landing-field`).
    - The run page reads a v2 run's score against its class's reference glider.
    - The server gained `GET /api/classes`. The reference and starter scores it serves are in
      `src/gliderbench/data/class_references.json`, which `gliderbench calibrate-v2` rewrites.

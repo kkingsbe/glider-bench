@@ -68,7 +68,7 @@ export const LandingField = memo(function LandingField(props: Props) {
   );
   const model = models.find((m) => m.setup === marked);
   const runIds = useMemo(() => (model ? validRuns(model.cell).map((r) => r.run_id) : []), [model]);
-  const answers = useTracks(runIds);
+  const answers = useTracks(runIds, scene);
   const reach = useMemo(() => fieldReach(rows), [rows]);
 
   const geo = stage?.width
@@ -115,11 +115,13 @@ export const LandingField = memo(function LandingField(props: Props) {
           score,
           plusMinus: model.cell.plus_minus_m,
           landings: landingsOf(model.cell),
+          hasTracks: tracks.length > 0,
           tracks: tracks.map((t) =>
             t.points.map(([d, side]): [number, number] => [geo.x(d), geo.y(side)]),
           ),
           loading: tracksLoading(model.cell, answers),
           span: glider ? (glider.span_m * geo.px) / 2 : 0,
+          gliderPending: !!run && score !== null && found === undefined,
         }
       : null;
   useFieldMotion(sheet, heading, {
@@ -128,7 +130,7 @@ export const LandingField = memo(function LandingField(props: Props) {
     subject,
     grey: others.flatMap((m) => landingsOf(m.cell)),
     standings: stage?.standings ?? null,
-    window: `${stage?.width} ${stage?.windowHeight}`,
+    window: stage?.window ?? "",
   });
 
   const top = standings(rows, sorted, NAMES);

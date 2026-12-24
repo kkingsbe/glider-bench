@@ -3,7 +3,7 @@
  * render, on the SVG React has made: a render that changes nothing writes nothing, and the frames
  * of a movement never go through React.
  */
-import { useLayoutEffect, useRef, type RefObject } from "react";
+import { useLayoutEffect, useRef, useState, type RefObject } from "react";
 import { markPoint, type Box, type Geometry } from "./field";
 import {
   part,
@@ -16,7 +16,20 @@ import {
   write,
   type Placed,
 } from "./fieldLayout";
-import { between, clock, DURATION, ease, REST, type Clock, type Pose } from "./fieldMotion";
+import {
+  between,
+  clock,
+  DECIDE,
+  DURATION,
+  ease,
+  entrance,
+  LATE,
+  lateLength,
+  type Clock,
+  type Entrance,
+  type Pose,
+} from "./fieldMotion";
+import { lineUnder, type Held } from "./fieldPlace";
 import { metres } from "./table";
 import type { Landing } from "./types";
 
@@ -27,12 +40,15 @@ export interface Subject {
   score: number | null;
   plusMinus: number | null;
   landings: readonly Landing[];
+  hasTracks: boolean;
   /** Its tracks, px. */
   tracks: readonly (readonly (readonly [number, number])[])[];
   /** Whether more tracks are still to be answered. */
   loading: boolean;
   /** Half the room its glider takes across the line, px; 0 without one. */
   span: number;
+  /** Whether its glider is still on the way. */
+  gliderPending: boolean;
 }
 
 export interface Motion {
@@ -47,24 +63,59 @@ export interface Motion {
   window: string;
 }
 
-interface State {
+/** Where the number stands beside its line: `off` is from the line to the big digits. */
+interface Stand {
+  off: number;
+  top: number;
+  align: number;
+}
+
+interface State extends Entrance {
   clock: Clock;
-  /** What is on show now, and what it is showing: the same again moves nothing. */
+  /** Late flights' own movement, and how long it is; 0 while there is none. */
+  reveal: Clock;
+  length: number;
+  /** The number's own movement: from where to where, and how long. */
+  mover: Clock;
+  from: Stand | null;
+  goal: Stand | null;
+  moving: number;
+  /** Where the number is now; null before it has had a place. */
+  at: Stand | null;
+  /** Whether this subject's place is settled, the end of the wait for it, and its timer. */
+  decided: boolean;
+  due: boolean;
+  timer: number;
+  /**
+   * The place it was given, what for, and whether it was given without all there is to keep
+   * clear of. Such a place is kept unless it turns out to collide; any other is worked out
+   * afresh, so that it is the same however the answers came in.
+   */
+  number: { key: string; held: Held; early: boolean } | null;
+  /** What is on show now, where the movement set out from, and what it is showing. */
   now: Pose | null;
+  line: Pose | null;
   start: Pose | null;
   scene: string;
   setup: string;
   size: string;
-  /** How long the flights wait, and whether the landings appear as they reach them. */
-  rest: number;
-  dotsGrow: boolean;
-  /** The flights were not yet there when this subject came. */
-  awaited: boolean;
 }
 
 const fresh = (): State => ({
   clock: clock(),
+  reveal: clock(),
+  length: 0,
+  mover: clock(),
+  from: null,
+  goal: null,
+  moving: 0,
+  at: null,
+  decided: false,
+  due: false,
+  timer: 0,
+  number: null,
   now: null,
+  line: null,
   start: null,
   scene: "",
   setup: "",
@@ -74,17 +125,25 @@ const fresh = (): State => ({
   awaited: false,
 });
 
+const halt = (s: State) => {
+  s.clock.stop();
+  s.reveal.stop();
+  s.mover.stop();
+  clearTimeout(s.timer);
+};
+
 export function useFieldMotion(
   sheet: RefObject<SVGSVGElement | null>,
   heading: RefObject<HTMLElement | null>,
   motion: Motion,
 ): void {
   const state = useRef<State | null>(null);
+  const [, redraw] = useState(0);
 
   // Gone with the page: no frame or timer outlives it, and a remount starts afresh.
   useLayoutEffect(
     () => () => {
-      state.current?.clock.stop();
+      if (state.current) halt(state.current);
       state.current = null;
     },
     [],
@@ -96,8 +155,44 @@ export function useFieldMotion(
     if (!root || !geo) return;
     const s = (state.current ??= fresh());
 
+    const changed = !!subject && (s.scene !== scene || s.setup !== subject.setup);
+    const resized = s.size !== "" && s.size !== motion.window;
+    const still = matchMedia("(prefers-reduced-motion: reduce)").matches;
+    if (changed) {
+      Object.assign(s, entrance(s.scene === scene, subject.loading, subject.hasTracks));
+      s.reveal.stop();
+      s.length = 0;
+      s.number = null;
+      s.decided = false;
+      s.due = false;
+      s.goal = null;
+      s.mover.stop();
+      clearTimeout(s.timer);
+      s.timer = window.setTimeout(() => {
+        s.due = true;
+        redraw((n) => n + 1);
+      }, DECIDE);
+    }
+    // The number takes its place once what it must keep clear of is known, or it has waited.
+    // Without movement it doesn't wait: it would have to be hidden until then.
+    const known = !!subject && !subject.loading && !subject.gliderPending;
+    const deciding = !!subject && !s.decided && (still || resized || s.due || known);
+    if (deciding) {
+      s.decided = true;
+      clearTimeout(s.timer);
+    }
+
     const end = subject && poseOf(geo, subject);
-    const placed = subject && end ? lay(root, heading.current, geo, motion, subject, end) : null;
+    // A new size, a new run or a new score is a new question; anything else keeps the place.
+    const key = subject && [motion.window, subject.landings.length, subject.score].join("|");
+    const asked = !!s.number && s.number.key === key;
+    const held = asked && s.number!.early ? s.number!.held : null;
+    const placed =
+      subject && end ? lay(root, heading.current, geo, motion, subject, end, held) : null;
+    if (key && s.decided && placed?.held) {
+      const early = asked ? s.number!.early : subject!.loading || subject!.gliderPending;
+      s.number = { key, held: placed.held, early };
+    }
     const cover: Box[] = placed?.cover ?? [];
     const message = part<SVGTextElement>(root, "message");
     if (message) {
@@ -106,64 +201,130 @@ export function useFieldMotion(
     }
     if (!subject || !placed || !end) {
       placeLineNames(root, geo, cover, standings);
-      s.clock.stop();
+      halt(s);
       s.now = null;
+      s.at = null;
       s.setup = "";
       return;
     }
 
-    // Names are placed against the drawing as it will stand.
+    // Names are placed against the drawing as it will stand, so not again while that is open.
     placed.draw(end);
     placed.grow(1, true);
-    placeLineNames(root, geo, cover, standings);
+    if (changed || s.decided || !s.at) placeLineNames(root, geo, cover, standings);
 
-    const changed = s.scene !== scene || s.setup !== subject.setup;
-    const resized = s.size !== "" && s.size !== motion.window;
-    const has = subject.tracks.length > 0;
-    // Tracks that were waited for get a movement of their own, from wherever things are.
-    const arrived = !changed && s.awaited && has;
-    if (changed) {
-      // Only the pointer changes the model and nothing else: it may still be passing.
-      s.rest = s.scene === scene ? REST : 0;
-      s.dotsGrow = !subject.loading;
-      s.awaited = subject.loading && !has;
-    } else if (arrived) {
-      s.rest = 0;
-      s.dotsGrow = false;
-      s.awaited = false;
-    }
+    // Flights that were waited for grow by themselves; the line and the number keep their time.
+    const arrived = !changed && s.awaited && subject.hasTracks;
     s.scene = scene;
     s.setup = subject.setup;
     s.size = motion.window;
 
+    const snap = resized || document.hidden || still;
     const passed = s.clock.passed();
-    const snap =
-      resized || document.hidden || matchMedia("(prefers-reduced-motion: reduce)").matches;
-    if (snap || (!changed && !arrived && passed >= DURATION)) {
+    const running = changed || passed < DURATION;
+    if (changed) {
+      const x0 = geo.x(0);
+      s.start = s.now ?? { ...end, x: x0, value: 0, from: x0, to: x0 };
+    }
+
+    const render = () => {
+      const line = s.line!;
+      const at = s.at;
+      placed.showNumber(!!at);
+      // Until it has its new place the number rides beside the line, on the field.
+      const left = !at
+        ? end.left
+        : at === s.goal && line.x === end.x
+          ? end.left
+          : Math.max(8, Math.min(line.x + at.off, geo.width - placed.wide - 8));
+      s.now = { ...line, left, top: at?.top ?? end.top, align: at?.align ?? end.align };
+      placed.draw(s.now);
+    };
+
+    s.line = snap || !running ? end : changed ? s.start! : (s.line ?? end);
+
+    // The number: its own way to the place it is given.
+    const goal = { off: end.left - end.x, top: end.top, align: end.align };
+    const same =
+      !!s.goal && s.goal.off === goal.off && s.goal.top === goal.top && s.goal.align === goal.align;
+    if (s.decided && !same) {
+      // With the line when decided in time; a late collision is left in one short movement.
+      const length =
+        changed || deciding ? DURATION - (changed ? 0 : Math.min(passed, DURATION)) : LATE;
+      s.goal = goal;
+      // From where it is now, and from the start of the new way.
+      s.mover.stop();
+      // New figures under a number at rest are simply there.
+      if (snap || (!deciding && !asked) || length <= 0) {
+        s.at = goal;
+        s.moving = 0;
+      } else {
+        const x = changed ? s.start!.x : s.line.x;
+        s.from = s.at ?? { ...goal, off: Math.max(8 - x, goal.off) };
+        s.at = s.from;
+        s.moving = length;
+      }
+    } else if (s.decided) {
+      if (s.at === s.goal) s.at = goal;
+      s.goal = goal;
+    }
+    if (arrived) {
+      s.awaited = false;
+      s.length = lateLength(passed);
+    }
+    if (snap) {
       s.clock.stop();
-      s.now = end;
-      // Already drawn above.
+      s.reveal.stop();
+      s.mover.stop();
+      // Still open: better not there for a moment than shown in one place and then in another.
+      s.at = s.decided ? goal : null;
+      s.line = end;
+      render();
       return;
     }
-    if (changed || arrived) {
-      const x0 = geo.x(0);
-      s.start = s.now ?? {
-        ...end,
-        x: x0,
-        value: 0,
-        left: Math.max(8, end.left - (end.x - x0)),
-        from: x0,
-        to: x0,
+
+    if (running) {
+      const from = s.start!;
+      const frame = (ms: number) => {
+        s.line = ms >= DURATION ? end : between(from, end, ease(ms / DURATION));
+        render();
+        // Late flights are the other clock's.
+        if (!s.length)
+          placed.grow(ms >= DURATION ? 1 : ease((ms - s.rest) / (DURATION - s.rest)), s.dotsGrow);
       };
+      // Drawn again under way: the same movement, from its own moment.
+      s.clock.play(frame, changed ? 0 : passed);
     }
-    const from = s.start!;
-    const frame = (ms: number) => {
-      s.now = ms >= DURATION ? end : between(from, end, ease(ms / DURATION));
-      placed.draw(s.now);
-      placed.grow(ms >= DURATION ? 1 : ease((ms - s.rest) / (DURATION - s.rest)), s.dotsGrow);
-    };
-    // Drawn again under way: the same movement, from its own moment.
-    s.clock.play(frame, changed || arrived ? 0 : passed);
+
+    const gone = s.mover.passed();
+    const fromStand = s.from;
+    const to = s.goal;
+    if (s.decided && fromStand && to && s.at !== to && s.moving > 0) {
+      const length = s.moving;
+      s.mover.play(
+        (ms) => {
+          const e = ms >= length ? 1 : ease(ms / length);
+          const mix = (k: keyof Stand) => fromStand[k] + (to[k] - fromStand[k]) * e;
+          s.at = e === 1 ? to : { off: mix("off"), top: mix("top"), align: mix("align") };
+          render();
+        },
+        gone < length ? gone : 0,
+        length,
+      );
+    }
+    render();
+
+    const shown = arrived ? 0 : s.reveal.passed();
+    if (shown < s.length) {
+      const { length } = s;
+      // Never before the pointer's rest is over.
+      const wait = Math.max(0, s.rest - (Number.isFinite(passed) ? passed : DURATION));
+      s.reveal.play(
+        (ms) => placed.grow(ms >= length ? 1 : ease((ms - wait) / (length - wait)), false),
+        shown,
+        length,
+      );
+    }
 
     function poseOf(g: Geometry, m: Subject): Pose {
       const at = m.score === null ? g.x(0) : g.x(m.score);
@@ -193,6 +354,7 @@ function lay(
   { grey, standings }: Motion,
   subject: Subject,
   end: Pose,
+  held: Held | null,
 ) {
   const { score, span } = subject;
   const { height, width } = geo;
@@ -211,15 +373,20 @@ function lay(
   let number: Placed | null = null;
   if (block) {
     const spot = (l: Landing) => markPoint(geo, l);
-    number = placeBlock(block, cuts, {
-      geo,
-      at,
-      clear: Math.max(16, span + 16),
-      standings,
-      dots: subject.landings.map(spot),
-      tracks: subject.tracks,
-      grey: grey.map(spot),
-    });
+    number = placeBlock(
+      block,
+      cuts,
+      {
+        geo,
+        at,
+        clear: Math.max(16, span + 16),
+        standings,
+        dots: subject.landings.map(spot),
+        tracks: subject.tracks,
+        grey: grey.map(spot),
+      },
+      held,
+    );
     end.left = number.left;
     end.top = number.box.top;
     end.align = number.align;
@@ -245,8 +412,9 @@ function lay(
   const draw = (p: Pose) => {
     set(line, "transform", `translate(${p.x} 0)`);
     // The line starts under the standings rather than run behind them.
-    const under = standings && p.x >= standings.left && p.x <= standings.left + standings.width;
-    const top = under ? Math.min(standings.top + standings.height + 4, p.cy - span - 9) : 0;
+    const top = lineUnder(p.x, standings)
+      ? Math.min(standings!.top + standings!.height + 4, p.cy - span - 9)
+      : 0;
     set(upper, "y1", top);
     set(upper, "y2", span ? p.cy - span - 9 : height);
     set(lower, "y1", p.cy + span + 9);
@@ -288,5 +456,12 @@ function lay(
       show(d, !andDots || share >= 1 || (share > 0 && Number(d.dataset.at) <= reached));
   };
 
-  return { cover, draw, grow };
+  const showNumber = (on: boolean) => {
+    for (const el of [block, cuts, tie]) {
+      if (!on) set(el, "visibility", "hidden");
+      else if (el?.hasAttribute("visibility")) el.removeAttribute("visibility");
+    }
+  };
+
+  return { cover, draw, grow, showNumber, held: number?.held, wide: number?.box.width ?? 0 };
 }

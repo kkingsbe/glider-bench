@@ -12,7 +12,7 @@ In order. How they are split between subagents is up to the session doing the ph
 
 ### 1. Landings on the strips, and a titled ruler
 
-- [ ] Done
+- [x] Done
 
 On each model's strip, every scored landing of the sorted class is a short tick on the ground line, red where the glider broke, together with the score mark and the 95% bar as approved. One-shot rows, which have no test-flight lines, get ticks too. Landings past an end stand at that end.
 
@@ -24,7 +24,7 @@ The ruler carries the title "Distance flown (m)", and its numbers appear again u
 
 ### 2. Time and tokens in the table
 
-- [ ] Done
+- [x] Done
 
 Two narrow columns between the classes and the dark panel give the sorted class's average time and tokens per run, in the words `units.ts` already uses. A missing figure is a dash. They follow the sorted class, and disappear when the dark panel would be narrower than 420 px. They aren't sortable: the table is ranked by distance.
 
@@ -33,7 +33,7 @@ Two narrow columns between the classes and the dark panel give the sorted class'
 
 ### 3. The Pareto line, and single runs
 
-- [ ] Done
+- [x] Done
 
 The distance chart comes first of the two and draws the line, its named models, single runs and the marked model's interval as in the README. The line follows the measure: time, tokens or cost each have their own.
 
@@ -44,7 +44,7 @@ The distance chart comes first of the two and draws the line, its named models, 
 
 ### 4. Single runs in the improvement chart
 
-- [ ] Done
+- [x] Done
 
 When the marked model has more than one run, each run's own curve is a thin line behind its average, with the same dashed part after its last flight. The other models keep one line each. A run whose curve is missing is left out.
 
@@ -54,7 +54,7 @@ When the marked model has more than one run, each run's own curve is a thin line
 
 ### 5. An Impeccable review of the whole page
 
-- [ ] Done
+- [x] Done
 
 The finished page is reviewed as one piece, from field to charts, by the two reviewers that come with the Impeccable skill: `impeccable-finish-reviewer` against the visual contract, the approved screenshots and this README, and `impeccable-motion-reviewer` for the changes of class and marked model, with and without reduced motion. They look at the demo and at the real runs, in both themes, at 1680, 1280 and 390 px.
 
@@ -65,7 +65,7 @@ Material findings are fixed, and each one that isn't is listed under Deviations 
 
 ### 6. The other documents, and the mockup
 
-- [ ] Done
+- [x] Done
 
 - `frontend/README.md`, the Compare section: the field, where tracks come from and why they have their own request, the marked model, and the new parts of the charts.
 - `ROADMAP_V2.md`, the entry on Compare's table: also names the field and this plan.
@@ -103,4 +103,11 @@ When it passes: set this phase to `done` in the README's table and make one comm
 
 ## Deviations
 
-Nothing recorded. <!-- The executing session replaces this with one line per difference between what was planned and what was built, and why. -->
+- Phase 2's field had a fault that showed only with a page as tall as its window: the scrollbar came and went for ever and the page went blank. `useStage.ts` now keeps the narrower width while the window's size stays the same, with a test, and a sweep of 324 window sizes found no blank page.
+- `Dot` also has `invalid`, because `runs: Point[]` can't say which runs get the red cross.
+- The time column is 84 px and the tokens column 54 px: "1 h 56 min" ran into the tokens at the mockup's widths. The dark panel may be 400 px wide beside them, not 420, so that five classes still fit at 1280 px with a scrollbar.
+- After the review, a grey name in the distance chart may not cover a line, the interval or a single run, and is left out when nothing beside its dot is free. In the crowded demo at 1280 px that leaves out 27% of the names, counted with each model marked in turn, against 10% before. On the real runs it hardly changes. Pointing at a model names it.
+- The motion reviewer may not run a browser, so another agent recorded the frames it judged. Before that it named six suspected faults from the code. Five were real when measured and are fixed: the number moved twice, landing dots blinked on a second visit, movement ran past 0.8 s when tracks came late, late strip flights ran a clock of their own, and single runs set out from false places when the measure changed.
+- The number's place is now decided when the tracks are known, at the latest after 120 ms. Tracks are asked for at once in a new view and after 50 ms when the pointer moves, not after 120 ms as phase 2 had it. Tracks that come later than that grow in 300 ms.
+- The mockup's phone list drew a line under every run of an opened row. The app draws it under model rows only.
+- Left as they are, being minor: the strip's test flights can begin slightly left of 0, the Starter label can touch a landing dot in a very low window, and the Starter line is hidden under a score that equals it.

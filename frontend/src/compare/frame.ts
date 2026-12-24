@@ -8,8 +8,10 @@ export interface ChartInput {
   sorted: number;
   column: TableColumn;
   maxM: number;
-  /** The marked setup. It counts only if the chart shows it. */
-  lit: string | null;
+  /** The model the whole page shares. It counts only if the chart shows it. */
+  marked: string | null;
+  /** The model under the pointer or the focus; the others fade while the chart shows it. */
+  pointed: string | null;
 }
 
 export const models = (n: number) => `${n} model${n === 1 ? "" : "s"}`;
@@ -18,6 +20,8 @@ export const HEIGHT = 400;
 const TOP = 26;
 const BOTTOM = HEIGHT - 46;
 const LEFT = 52;
+/** Where the distance axis has its title, over the ruler. */
+export const TITLE: Box = { x0: 26, y0: 4, x1: 136, y1: 19 };
 
 let pen: CanvasRenderingContext2D | null = null;
 /** The width of a name in a chart, px, at the weight of the leader's. */

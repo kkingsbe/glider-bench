@@ -51,6 +51,8 @@ export function facts(cell: Cell, answers: TrackAnswers): Facts {
     // A whole run without tracks is said, or the tracks would pass for all the flights counted.
     if (have && have < tracked.length) notes.push(`Tracks for ${have} of ${tracked.length} runs`);
     else if (!have && why && "missing" in why) notes.push(why.missing);
+    else if (tracked.length && validRuns(cell).every((r) => answers.failed.includes(r.run_id)))
+      notes.push("Flight tracks could not be loaded");
   }
   return { flights, notes };
 }
@@ -60,6 +62,9 @@ export function emptyText(where: string, models: readonly Model[]): string {
   if (!models.length) return `No scored runs in ${where} yet`;
   return models.every((m) => noDesign(m.cell)) ? `No valid design in ${where} yet` : "";
 }
+
+const place = (x: number): string =>
+  x < 0 ? `${metres(-x)} m behind the thrower` : `${metres(x)} m`;
 
 /** The sentence a screen reader gets for the drawing. */
 export function sentence(
@@ -76,7 +81,7 @@ export function sentence(
   return [
     `${head} ${marked.name}, ${metres(marked.cell.mean_m)} m, ${flights}.`,
     xs.length
-      ? `Shortest landing ${metres(Math.min(...xs))} m, longest ${metres(Math.max(...xs))} m.`
+      ? `Shortest landing ${place(Math.min(...xs))}, longest ${place(Math.max(...xs))}.`
       : "",
     ...notes.map((t) => `${t.replace(/\.$/, "")}.`),
   ]
