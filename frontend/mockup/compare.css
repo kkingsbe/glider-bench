@@ -1,0 +1,133 @@
+/* The mockup's frame: the data bar, and the current page's margins, controls and switches. */
+
+/* Not part of the design. */
+.mockbar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s2);
+  padding: var(--s1) var(--s4);
+  font-family: var(--font-mono);
+  font-size: var(--fs-xs);
+  background: var(--live);
+  color: var(--live-ink);
+}
+.mockbar .btn {
+  color: var(--live-ink);
+  border-color: var(--live-ink);
+  font-family: var(--font-mono);
+}
+.mockbar .btn:hover:not(:disabled) {
+  background: rgba(26, 18, 6, 0.12);
+}
+.mockbar .btn[aria-pressed="true"] {
+  background: var(--live-ink);
+  color: var(--live);
+}
+.page {
+  max-width: 1680px;
+  padding: var(--s5) var(--s5) 96px;
+}
+.waiting {
+  margin: var(--s3) 0 0;
+  color: var(--ink-2);
+}
+@media (max-width: 760px) {
+  .page {
+    padding: var(--s4) var(--s3) 64px;
+  }
+}
+.page.top {
+  padding-bottom: 0;
+}
+.page:not(.top) {
+  padding-top: 0;
+}
+.page:not(.top) > .waiting {
+  margin-top: var(--s3);
+}
+.switch {
+  display: inline-flex;
+}
+.switch button {
+  margin-left: -1px;
+  border-radius: 0;
+  color: var(--ink-2);
+}
+.switch button:first-child {
+  margin-left: 0;
+  border-radius: var(--r) 0 0 var(--r);
+}
+.switch button:last-child {
+  border-radius: 0 var(--r) var(--r) 0;
+}
+.switch button[aria-pressed="true"] {
+  position: relative;
+  z-index: 1;
+  color: var(--ink);
+}
+.switch button:focus-visible {
+  z-index: 2;
+}
+@media (max-width: 760px) {
+  .switch.switch button /* over .btn.small */ {
+    height: 36px;
+    padding: 0 var(--s3);
+  }
+}
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s3) var(--s4);
+  margin-bottom: var(--s4);
+}
+.controls h1 {
+  margin-right: var(--s3);
+  font-size: var(--fs-l);
+  line-height: 24px;
+}
+.menu {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s2);
+  min-width: 0;
+  color: var(--ink-2);
+}
+.menu select {
+  flex: 0 1 auto;
+  min-width: 0;
+}
+
+@media (max-width: 760px) {
+  .controls {
+    display: grid;
+    grid-template-columns: 1fr 1fr;
+  }
+  .controls > [role="group"] {
+    order: 2;
+  }
+  .controls > [role="group"] button {
+    flex: 1;
+    padding: 0 var(--s2);
+  }
+  .menu {
+    order: 1;
+    justify-self: end;
+  }
+  .menu + .menu {
+    order: 3;
+    grid-column: 1 / -1;
+    justify-self: start;
+    max-width: 100%;
+  }
+  .menu select {
+    height: 36px;
+  }
+}
+@media (max-width: 760px) {
+  /* The class switch has the row to itself. */
+  .controls > [aria-label="Class"] {
+    grid-column: 1 / -1;
+  }
+}

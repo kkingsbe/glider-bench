@@ -456,6 +456,21 @@
         "MC_API_URL": "http://127.0.0.1:8814"
       },
       "port": 5177
+    },
+    {
+      "name": "frontend-compare-mockup",
+      "runtimeExecutable": "npm",
+      "runtimeArgs": [
+        "--prefix",
+        "frontend",
+        "run",
+        "dev",
+        "--",
+        "--port",
+        "5176",
+        "--strictPort"
+      ],
+      "port": 5176
     }
   ]
 }

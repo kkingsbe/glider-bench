@@ -127,7 +127,7 @@ Kyle chose to push the current style, not replace it. The visual contract in `.i
 Three moves make it stronger, and everything else stays quiet so that they count:
 
 1. the field from edge to edge, the only thing on the page that leaves the margins;
-2. one very large number, the marked model's score, with about 56 px as the starting point. It is the only new type size;
+2. one very large number, the marked model's score, 72 px high. It is the only new type size;
 3. real tracks at true scale, dense at the throw and fanning out.
 
 ### Data
@@ -203,8 +203,8 @@ These replace three decisions of 2026-12-22: the best-value line is back, single
 
 | # | Phase | Goal | Exit check | Status |
 | --- | --- | --- | --- | --- |
-| 1 | [Mockup](phase-1-mockup.md) | Kyle has approved how the field, table and charts look and move, on real runs and on a made-up full grid, in dark, light and on a phone | Kyle's approval, recorded in the phase doc | not started |
-| 2 | [The landing field](phase-2-landing-field.md) | Compare opens on the field, with real tracks, standings, the class switch and a model that can be kept marked. Table and charts work as before below it | `tests/test_compare.py`, the new tracks tests, the frontend checks, and the page compared with the mockup | not started |
+| 1 | [Mockup](phase-1-mockup.md) | Kyle has approved how the field, table and charts look and move, on real runs and on a made-up full grid, in dark, light and on a phone | Kyle's approval, recorded in the phase doc | done |
+| 2 | [The landing field](phase-2-landing-field.md) | Compare opens on the field, with real tracks, standings, the class switch and a model that can be kept marked. Table and charts work as before below it | `tests/test_compare.py`, the new tracks tests, the frontend checks, and the page compared with the mockup | in progress |
 | 3 | [Table and charts](phase-3-table-and-charts.md) | Landing ticks, time and tokens, axis titles, the Pareto line and single runs are in. An Impeccable review has passed, the mockup is deleted and the documents match | The same, plus the review's findings settled | not started |
 
 <!-- Status is one of: not started, in progress, done. -->
