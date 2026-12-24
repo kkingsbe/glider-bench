@@ -12,7 +12,7 @@ In order. How they are split between subagents is up to the session doing the ph
 
 ### 1. Previews with real and made-up runs
 
-- [ ] Done
+- [x] Done
 
 The launch entries `mission-control-compare` (8814), `mission-control-compare-demo` (8815) and `frontend-compare` (5177) exist, but their folders under `.pytest_tmp_claude/compare/` are gone. Fill them again:
 
@@ -26,7 +26,7 @@ The made-up runs get what the field needs: a sideways landing position for every
 
 ### 2. Landings and single-run curves in the response
 
-- [ ] Done
+- [x] Done
 
 Every run in `/api/compare` carries its `landings` and its own `curve`, as in the README. Landings come from the scorecard's `seed_results`, which is already loaded, so the response needs no further files. A result without a sideways position (a hand-made or very old scorecard) counts as 0 m to the side. An invalid run has no landings.
 
@@ -39,7 +39,7 @@ A single run's curve follows the same rules as the cell's: it ends at the run's 
 
 ### 3. Ground tracks on request
 
-- [ ] Done
+- [x] Done
 
 `GET /api/compare/tracks?runs=a,b` returns a `TracksResponse` (README) for up to 12 runs, read from `eval/flights/seed_NN/telemetry.csv`. Each track has at most 48 points, spread evenly along its length on the ground, and always keeps the first and the last. The last point is where the scorecard says the flight landed.
 
@@ -52,7 +52,7 @@ A run's tracks are read once and kept in memory, with a limit on how many runs a
 
 ### 4. The rules of the field, without the field
 
-- [ ] Done
+- [x] Done
 
 A plain module works out what the field shows, so it can be tested without a browser:
 
@@ -72,7 +72,7 @@ A plain module works out what the field shows, so it can be tested without a bro
 
 ### 5. Marking a model, and choosing the class
 
-- [ ] Done
+- [x] Done
 
 Marking follows the README: pointing at or focusing a model lasts as long as that does, and clicking its name in the standings keeps it. Another click on it, or Escape, lets it go. Today a click anywhere clears the mark; that stays for the passing mark and no longer touches a kept one.
 
@@ -85,7 +85,7 @@ The class switch joins the controls and sets the same `class` in the address as 
 
 ### 6. The field on screen
 
-- [ ] Done
+- [x] Done
 
 The field as approved, above the table, from edge to edge of the window while the rest of the page keeps its margins. It is SVG drawn in React, like the strips and the charts, in the theme's colours. Tracks are fetched for the marked model only, once the pointer has rested on it for about an eighth of a second, and kept after that. More than 12 runs are asked for in several requests.
 
@@ -96,7 +96,7 @@ The glider comes from `useGliders`, at the field's own scale. Every case under "
 
 ### 7. Movement and the phone
 
-- [ ] Done
+- [x] Done
 
 The approved movement when the scene or the marked model changes, using the timing and easing already in `Strips.module.css`. A refresh every 15 seconds with the same runs moves nothing. When a new run finishes, its flights join without the rest being drawn again. Reduced motion shows the end state at once, including the number.
 
@@ -132,4 +132,12 @@ When it passes: set this phase to `done` in the README's table and make one comm
 
 ## Deviations
 
-Nothing recorded. <!-- The executing session replaces this with one line per difference between what was planned and what was built, and why. -->
+- The rules are split over more modules than task 4 lists: `fieldPlace.ts` places the large number, `fieldText.ts` holds the facts, notes and the sentence for screen readers. The drawing is `LandingField.tsx` with `FieldGround.tsx` and `FieldMarks.tsx`, and the movement is `useFieldMotion.ts`, `fieldLayout.ts`, `fieldMotion.ts` and `useStage.ts`, which write to the drawing outside React's render.
+- The scale also counts the starter's distance and never ends before 10 m.
+- A run's `curve` is null whenever its cell's is, even if that run alone recorded its flights.
+- A saved flight that doesn't match the scorecard, left over from another evaluation, is left out of the tracks. The kept tracks of a run are checked against its files' times, so that a run deleted and made again under the same name isn't shown with old tracks.
+- "and 3 more" is a button that scrolls to the table: the router would read a link to `#table` as a page.
+- A version without any run shows no field, only the line that was there before.
+- Tracks that arrive late grow in a movement of their own, and the number may move aside for them.
+- The demo's full grid stands under Starter, not Blank. Its valid runs also have a design, so that there are gliders to draw.
+- The pictures for Kyle are shown together with phase 3's, not separately.

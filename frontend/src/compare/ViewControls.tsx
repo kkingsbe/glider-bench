@@ -1,7 +1,7 @@
 import { modeLabel } from "../lib/format";
 import { Switch } from "./Switch";
 import type { Edition } from "./types";
-import { modesOf, settingsOf, STARTS, type View } from "./view";
+import { classesOf, modesOf, settingsOf, STARTS, type View } from "./view";
 import s from "./ViewControls.module.css";
 
 interface MenuProps {
@@ -36,6 +36,7 @@ interface Props {
 /** The page's heading, with everything that chooses which table is shown. */
 export function ViewControls({ editions, edition, view, onChange }: Props) {
   const settings = settingsOf(edition);
+  const classes = classesOf(edition);
   return (
     <header className={s.head}>
       <h1>Compare</h1>
@@ -51,6 +52,14 @@ export function ViewControls({ editions, edition, view, onChange }: Props) {
         value={view.start}
         onChange={(start) => onChange({ start })}
       />
+      {classes.length > 0 && (
+        <Switch
+          label="Class"
+          options={classes.map((c) => ({ value: c.id, label: c.label }))}
+          value={view.classId}
+          onChange={(classId) => onChange({ classId })}
+        />
+      )}
       <Menu
         label="Benchmark"
         options={editions.map((e) => ({ value: e.id, label: e.label }))}

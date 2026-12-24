@@ -24,17 +24,27 @@ export interface TableRow {
 export interface TableModel {
   columns: TableColumn[];
   rows: TableRow[];
-  /** The end of the plate's ruler: a whole 5 m, the same for the whole edition. */
+  /** The end of every distance scale: a whole 5 m, the same for the whole edition. */
   maxM: number;
 }
 
+/**
+ * Past the longest landing of the version and every line drawn across it. One lucky flight can't
+ * stretch it beyond 1.25 times the best score or reference, or the rest would be squeezed.
+ */
 function rulerEnd(ed: Edition): number {
-  const all = ed.columns.flatMap((c) => [
+  const scores = ed.columns.flatMap((c) => [
     c.reference?.score_m ?? 0,
     c.starter_m ?? 0,
     ...c.cells.map((x) => x.mean_m),
   ]);
-  return Math.ceil((Math.max(10, ...all) + 1) / 5) * 5;
+  const landings = ed.columns.flatMap((c) =>
+    c.cells.flatMap((x) => x.runs.flatMap((r) => r.landings.map((l) => l.x_m))),
+  );
+  const best = Math.max(0, ...scores);
+  const past = Math.floor(Math.max(best, ...landings) / 5) * 5 + 5;
+  const limit = Math.ceil((1.25 * best) / 5 - 1e-9) * 5;
+  return Math.max(10, Math.min(past, limit));
 }
 
 /** The one table of a view, its rows sorted by the view's class. */

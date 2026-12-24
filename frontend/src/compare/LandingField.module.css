@@ -1,0 +1,191 @@
+/* The landing field: bone on the plate, from one edge of the window to the other. */
+.field {
+  position: relative;
+  margin-bottom: var(--s5);
+  background: var(--plate);
+  border-block: 1px solid var(--line);
+}
+.ground {
+  display: block;
+  overflow: hidden;
+}
+
+/* The ground. */
+.grid {
+  stroke: var(--line);
+}
+.block {
+  fill: var(--ink);
+}
+.gap {
+  fill: var(--line-strong);
+}
+.tick {
+  font: 400 11px var(--font-mono);
+  fill: var(--ink-3);
+}
+.axis {
+  font: 400 var(--fs-xs) var(--font-ui);
+  fill: var(--ink-2);
+}
+.reference,
+.starter {
+  stroke: var(--ink-3);
+  stroke-width: 1.5;
+  stroke-dasharray: 5 4;
+}
+.starter {
+  stroke-dasharray: 1.5 4;
+}
+
+/* Text over flights keeps a rim of plate. */
+.ground text:not(.tick, .axis) {
+  paint-order: stroke;
+  stroke: var(--plate);
+  stroke-width: 4px;
+  stroke-linejoin: round;
+}
+.linename {
+  font: 400 var(--fs-xs) var(--font-ui);
+  fill: var(--ink-2);
+}
+.message {
+  font: 500 var(--fs-l) var(--font-ui);
+  fill: var(--ink-2);
+}
+
+/* The flights. */
+.track {
+  fill: none;
+  stroke: var(--ink);
+  stroke-width: var(--w);
+  stroke-linejoin: round;
+  stroke-linecap: round;
+  opacity: var(--a);
+}
+.track.broke {
+  stroke: var(--break);
+  opacity: max(0.6, var(--a));
+}
+.landing {
+  fill: var(--ink-3);
+  fill-opacity: 0.85;
+  stroke: var(--plate);
+  stroke-width: 1px;
+  paint-order: stroke;
+}
+.landing.mine {
+  fill: var(--ink);
+  fill-opacity: 1;
+  stroke-width: 3px;
+}
+.landing.broke {
+  fill: var(--break);
+}
+.band {
+  fill: var(--ink);
+  opacity: 0.07;
+}
+
+/* The score, and the glider that stands for it. */
+/* Joins a number that had to stand off to its own line. */
+.tie {
+  stroke: var(--ink-3);
+  stroke-width: 1;
+  shape-rendering: crispEdges;
+}
+.score {
+  stroke: var(--ink);
+  stroke-width: 2;
+}
+.craft path {
+  fill: var(--ink);
+  stroke: var(--ink);
+  stroke-width: 0.6;
+  stroke-linejoin: round;
+}
+.craft .rim {
+  fill: var(--plate);
+  stroke: var(--plate);
+  stroke-width: 8;
+}
+/* A mask's black and white, not colours of the page. */
+.keep {
+  fill: white;
+}
+.cut {
+  fill: black;
+}
+.big {
+  font: 700 var(--fs-score) var(--font-ui);
+  letter-spacing: -0.03em;
+  fill: var(--ink);
+}
+.ground .big {
+  stroke-width: 9px;
+}
+/* Small text takes a wider rim, or a track through the line reads as struck out. */
+.ground .name,
+.ground .sub,
+.ground .bad {
+  stroke-width: 7px;
+}
+.unit {
+  font-size: 30px;
+  font-weight: 500;
+  letter-spacing: 0;
+  fill: var(--ink-2);
+  color: var(--ink-2);
+}
+.name {
+  font: 600 var(--fs-l) var(--font-ui);
+  fill: var(--ink);
+}
+.sub {
+  font: 400 var(--fs-s) var(--font-ui);
+  fill: var(--ink-2);
+}
+.bad {
+  font: 500 var(--fs-m) var(--font-ui);
+  fill: var(--break-text);
+  color: var(--break-text);
+}
+
+/* The number above the strip, where a phone has no room beside the line. */
+.heading:empty {
+  display: none;
+}
+
+@media (max-width: 760px) {
+  .field {
+    margin-bottom: var(--s4);
+  }
+  .heading {
+    /* Room for a note whether or not there is one, so the page below holds still. */
+    min-height: 142px;
+    padding: var(--s3) var(--s3) var(--s2);
+  }
+  .heading p {
+    margin: 0;
+    overflow-wrap: anywhere;
+  }
+  .heading .big {
+    line-height: 62px;
+  }
+  .heading .name {
+    margin-top: -2px;
+    line-height: 22px;
+  }
+  .heading .sub {
+    color: var(--ink-2);
+  }
+  .message {
+    font-size: var(--fs-m);
+  }
+  .landing {
+    stroke-width: 0.6px;
+  }
+  .landing.mine {
+    stroke-width: 2px;
+  }
+}

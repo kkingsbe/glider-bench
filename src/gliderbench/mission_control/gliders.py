@@ -84,14 +84,19 @@ def _glider(runs_dir: Path, run_id: str) -> dict[str, Any]:
     return {"span_m": design["span_m"], "length_m": design["length_m"], "shapes": shapes}
 
 
-def build_gliders(runs_dir: Path, run_ids: list[str]) -> dict[str, Any]:
-    """`GET /api/compare/gliders`: each run's glider, or in words why there is no drawing of it."""
+def checked_run_ids(run_ids: list[str], most: int) -> list[str]:
+    """The run ids of a request, each once. Raises `ApiError` for none, too many, or one that is a path."""
     ids = list(dict.fromkeys(i for i in run_ids if i))
     if not ids:
         raise ApiError(400, "Name at least one run")
-    if len(ids) > MAX_RUNS:
-        raise ApiError(400, f"At most {MAX_RUNS} runs at a time")
+    if len(ids) > most:
+        raise ApiError(400, f"At most {most} runs at a time")
     # PureWindowsPath knows both kinds of slash, and drive letters.
     if any(i in (".", "..") or PureWindowsPath(i).name != i for i in ids):
         raise ApiError(400, "Invalid run id")
-    return {"gliders": {i: _glider(runs_dir, i) for i in ids}}
+    return ids
+
+
+def build_gliders(runs_dir: Path, run_ids: list[str]) -> dict[str, Any]:
+    """`GET /api/compare/gliders`: each run's glider, or in words why there is no drawing of it."""
+    return {"gliders": {i: _glider(runs_dir, i) for i in checked_run_ids(run_ids, MAX_RUNS)}}

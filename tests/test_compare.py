@@ -19,6 +19,7 @@ from compare_fixtures import (
     cost_block,
     efficiency_points,
     write_demo,
+    write_flights,
     write_scored_run,
     write_unfinished_run,
 )
@@ -285,6 +286,57 @@ def test_a_curve_ends_at_a_budget_that_is_no_checkpoint(runs):
 
 
 # ---------------------------------------------------------------------------
+# landings and single-run curves
+# ---------------------------------------------------------------------------
+
+def test_landings_are_in_seed_order_with_distance_side_and_break(runs):
+    d = write_scored_run(runs, "a", cond=v2(), seed_scores=[10.0, -3.5, 12.0], breaks=[False, False, True],
+                         seed_sides=[0.5, -2.0, 27.0])
+    summary = json.loads((d / "run_summary.json").read_text(encoding="utf-8"))
+    summary["scorecard"]["seed_results"].reverse()
+    (d / "run_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    assert only_cell(runs)["runs"][0]["landings"] == [
+        {"seed": 1, "x_m": 10.0, "y_m": 0.5, "broke": False},
+        {"seed": 2, "x_m": -3.5, "y_m": -2.0, "broke": False},  # behind the thrower: as measured, though it scores 0
+        {"seed": 3, "x_m": 12.0, "y_m": 27.0, "broke": True},
+    ]
+
+
+def test_an_invalid_run_has_no_landings_and_no_side_position_is_zero(runs):
+    write_scored_run(runs, "ok", score=30.0, cond=v2())  # rows without y_land_m
+    write_scored_run(runs, "bad", valid=False, score=7.0, cond=v2())
+    ok, bad = only_cell(runs)["runs"]
+    assert len(ok["landings"]) == N_SEEDS and {p["y_m"] for p in ok["landings"]} == {0.0}
+    assert bad["landings"] == []
+
+
+def test_a_cell_of_one_run_has_that_runs_curve(runs):
+    write_scored_run(runs, "a", cond=v2(), seed_scores=[25.0, 25.0, 25.00001], flights_used=7,
+                     efficiency=efficiency_points(9.0, {1: 10.0, 5: 18.0}))
+    cell = only_cell(runs)
+    assert cell["runs"][0]["curve"] == cell["curve"] and cell["curve"][-1]["score_m"] == cell["mean_m"]
+
+
+def test_each_of_several_runs_keeps_its_own_curve(runs):
+    write_scored_run(runs, "a", score=30.0, cond=v2(), flights_used=20,
+                     efficiency=efficiency_points(9.0, {1: 12.0, 5: 20.0, 10: 25.0, 20: 30.0}))
+    write_scored_run(runs, "b", score=20.0, cond=v2(), flights_used=6, efficiency=efficiency_points(9.0, {1: 9.0, 5: 14.0}))
+    cell = only_cell(runs)
+    a, b = cell["runs"]
+    assert steps(a["curve"]) == [(1, 12.0, True), (5, 20.0, True), (10, 25.0, True), (20, 30.0, True)]
+    assert steps(b["curve"]) == [(1, 9.0, True), (5, 14.0, True), (10, 20.0, False), (20, 20.0, False)]
+    assert cell["curve"][-1]["score_m"] == 25.0
+
+
+def test_no_run_has_a_curve_where_the_cell_has_none(runs):
+    write_scored_run(runs, "o", score=13.0, cond=v2("one_shot"), flights_used=0)
+    write_scored_run(runs, "u", score=13.0, cond=v2(), flights_used=None)
+    write_scored_run(runs, "k", score=13.0, cond=v2(), flights_used=4)
+    assert only_cell(runs, mode="one_shot")["runs"][0]["curve"] is None
+    assert [r["curve"] for r in only_cell(runs, mode="iterative")["runs"]] == [None, None]
+
+
+# ---------------------------------------------------------------------------
 # waiting runs
 # ---------------------------------------------------------------------------
 
@@ -371,6 +423,17 @@ def test_demo_dataset_loads_everywhere(server):
     assert any(0 < c["n_invalid"] < len(c["runs"]) for c in cells)
     for c in cells:
         assert c["curve"] is None or c["curve"][-1]["score_m"] == c["mean_m"]
+    full = column(ed, class_id="open", mode="iterative", start="starter")["cells"]
+    assert len(full) == 7 and all(len(c["runs"]) == 3 for c in full)
+    assert {c["n_invalid"] for c in full} >= {1, 3}
+    landed = [p for c in cells for r in c["runs"] for p in r["landings"]]
+    assert any(p["x_m"] < 0 for p in landed) and any(abs(p["y_m"]) > 13 for p in landed)
+    got = {r["run_id"]: http_get(srv, f"/api/compare/tracks?runs={r['run_id']}")[1]["tracks"][r["run_id"]]
+           for c in full for r in c["runs"] if r["valid"]}
+    assert any("missing" in t for t in got.values())
+    assert {len(t["flights"]) for t in got.values() if "flights" in t} == {N_SEEDS, N_SEEDS - 6}
+    assert http_get(srv, "/api/compare/gliders?runs=" + next(iter(got)))[1]["gliders"][next(iter(got))]["shapes"]
+    assert http_get(srv, f"/api/run/{next(iter(got))}/held-out/1")[0] == 200
 
 
 # ---------------------------------------------------------------------------

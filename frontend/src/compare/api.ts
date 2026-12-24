@@ -1,7 +1,10 @@
 import { useQueries, useQuery, type UseQueryResult } from "@tanstack/react-query";
+import { useCallback, useEffect, useState } from "react";
 import api from "../lib/api";
+import { REST } from "./fieldMotion";
+import type { TrackAnswers } from "./fieldText";
 import { toFlights, type Flight } from "./plate";
-import type { CompareResponse, Glider } from "./types";
+import type { CompareResponse, Glider, RunTracks } from "./types";
 
 const REFRESH_MS = 15_000;
 
@@ -55,42 +58,47 @@ export function useFlights(runIds: readonly string[]): Record<string, Flight[]> 
   });
 }
 
-const MAX_IDS = 60;
-interface Waiting {
+interface Waiting<T> {
   id: string;
-  resolve: (g: Glider) => void;
+  resolve: (v: T) => void;
   reject: (e: unknown) => void;
 }
-let waiting: Waiting[] = [];
 
-async function sendWaiting(): Promise<void> {
-  const all = waiting;
-  waiting = [];
-  for (let i = 0; i < all.length; i += MAX_IDS) {
-    const batch = all.slice(i, i + MAX_IDS);
+/**
+ * Asks for one run's answer. All that are asked for together share one request, or several when
+ * there are more than the server takes at once.
+ */
+function together<T>(max: number, url: string, key: "gliders" | "tracks") {
+  let waiting: Waiting<T>[] = [];
+  const send = async (batch: Waiting<T>[]) => {
     const ids = batch.map((w) => encodeURIComponent(w.id)).join(",");
     try {
-      const { gliders } = await getJson<{ gliders: Record<string, Glider> }>(
-        `/api/compare/gliders?runs=${ids}`,
-      );
+      const got = (await getJson<Record<string, Record<string, T>>>(`${url}?runs=${ids}`))[key]!;
       for (const w of batch) {
-        const g = gliders[w.id];
-        if (g) w.resolve(g);
+        const v = got[w.id];
+        if (v) w.resolve(v);
         else w.reject(new Error("The server left this run out"));
       }
     } catch (e) {
       for (const w of batch) w.reject(e);
     }
-  }
+  };
+  return (id: string): Promise<T> =>
+    new Promise((resolve, reject) => {
+      if (!waiting.length)
+        setTimeout(() => {
+          const all = waiting;
+          waiting = [];
+          for (let i = 0; i < all.length; i += max) void send(all.slice(i, i + max));
+        }, 0);
+      waiting.push({ id, resolve, reject });
+    });
 }
 
-/** One run's glider. All that are asked for together share one request, so a whole row needs one. */
-export function fetchGlider(id: string): Promise<Glider> {
-  return new Promise((resolve, reject) => {
-    if (!waiting.length) setTimeout(() => void sendWaiting(), 0);
-    waiting.push({ id, resolve, reject });
-  });
-}
+/** One run's glider, so a whole row needs one request. */
+export const fetchGlider = together<Glider>(60, "/api/compare/gliders", "gliders");
+
+const fetchTracks = together<RunTracks>(12, "/api/compare/tracks", "tracks");
 
 const gliderByRun = (
   results: UseQueryResult<{ id: string; glider: Glider }>[],
@@ -108,5 +116,42 @@ export function useGliders(runIds: readonly string[]): Record<string, Glider> {
       retry: 1,
     })),
     combine: gliderByRun,
+  });
+}
+
+/**
+ * The ground tracks of the marked model's runs. They are asked for only once the same runs have
+ * been wanted for a moment, so a pointer passing down the standings asks for nothing, and a
+ * finished run's answer is kept. A run is missing until its answer arrives.
+ */
+export function useTracks(runIds: readonly string[]): TrackAnswers {
+  const wanted = runIds.join(",");
+  const [rested, setRested] = useState("");
+  useEffect(() => {
+    const timer = setTimeout(() => setRested(wanted), REST);
+    return () => clearTimeout(timer);
+  }, [wanted]);
+  const combine = useCallback(
+    (results: UseQueryResult<RunTracks>[]): TrackAnswers => {
+      const ids = wanted ? wanted.split(",") : [];
+      return {
+        tracks: Object.fromEntries(
+          results.flatMap((r, i) => (r.data ? [[ids[i]!, r.data] as const] : [])),
+        ),
+        failed: results.flatMap((r, i) => (r.isError && !r.data ? [ids[i]!] : [])),
+      };
+    },
+    [wanted],
+  );
+  return useQueries({
+    queries: runIds.map((id) => ({
+      queryKey: ["compare-tracks", id],
+      queryFn: () => fetchTracks(id),
+      enabled: rested === wanted,
+      staleTime: Infinity,
+      gcTime: Infinity,
+      retry: 1,
+    })),
+    combine,
   });
 }

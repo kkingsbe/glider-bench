@@ -24,7 +24,8 @@ from gliderbench.run_groups import (
 )
 
 from .classes import class_label
-from .runs import REFERENCE_DESIGN, REFERENCE_DESIGN_BEFORE_V4, _is_run_dir, derive_status
+from .held_out import _scored_rows
+from .runs import REFERENCE_DESIGN, REFERENCE_DESIGN_BEFORE_V4, _is_run_dir, _safe_float, derive_status
 
 MIN_RUNS_FOR_CI = 3
 DEFAULT_MAX_TURNS = 100
@@ -126,9 +127,26 @@ def _curve(runs: Sequence[dict[str, Any]], cond: dict[str, Any], mean_m: float, 
     return out
 
 
+def landings(card: dict[str, Any]) -> list[dict[str, Any]]:
+    """Where each scored flight came down, in seed order; none for an invalid design.
+
+    ``x_m`` is the distance as measured, so a landing behind the thrower is negative, though it scores 0.
+    """
+    return [
+        {
+            "seed": seed_id,
+            "x_m": round(_safe_float(r.get("x_land_m", r.get("score_m"))), 3),
+            "y_m": round(_safe_float(r.get("y_land_m")), 3),  # very old scorecards have no sideways position
+            "broke": bool(r.get("structural_failure")),
+        }
+        for seed_id, r in sorted(_scored_rows(card), key=lambda pair: pair[0])
+    ]
+
+
 def _cell(row: dict[str, Any], runs: list[dict[str, Any]], cond: dict[str, Any], starter_m: float | None) -> dict[str, Any]:
     runs = sorted(runs, key=lambda r: (-run_score(r), r["id"]))
     ci = len(runs) >= MIN_RUNS_FOR_CI and row["ci95_low"] is not None and row["ci95_high"] is not None
+    curve = _curve(runs, cond, row["mean"], starter_m)
     return {
         "setup": row["model_group"],
         "mean_m": row["mean"],
@@ -139,7 +157,7 @@ def _cell(row: dict[str, Any], runs: list[dict[str, Any]], cond: dict[str, Any],
         "wall_s": row["mean_wall_s"],
         "tokens": row["mean_tokens"],
         "usd": row["mean_usd"],
-        "curve": _curve(runs, cond, row["mean"], starter_m),
+        "curve": curve,
         "runs": [
             {
                 "run_id": r["id"],
@@ -151,6 +169,9 @@ def _cell(row: dict[str, Any], runs: list[dict[str, Any]], cond: dict[str, Any],
                 "usd": r["cost_usd"],
                 "flights_used": r["flights_used"],
                 "flight_budget": r["flight_budget"],
+                "landings": landings(r["_scorecard"]),
+                # A run's own curve is a cell of one run, rounded as a cell's mean is.
+                "curve": None if curve is None else _curve([r], cond, round(run_score(r), 4), starter_m),
             }
             for r in runs
         ],

@@ -1,4 +1,4 @@
-/** The wire types of GET /api/compare and GET /api/compare/gliders. */
+/** The wire types of GET /api/compare, /api/compare/gliders and /api/compare/tracks. */
 
 export type Mode = "iterative" | "one_shot" | "sample_efficient";
 export type Start = "starter" | "blank";
@@ -52,9 +52,26 @@ export interface Cell {
   tokens: number | null;
   usd: number | null;
   /** null for one-shot, and when a run doesn't say how many flights it used. */
-  curve: { flights: number; score_m: number; flying: boolean }[] | null;
+  curve: CurvePoint[] | null;
   /** Best first. */
   runs: CellRun[];
+}
+
+export interface CurvePoint {
+  flights: number;
+  score_m: number;
+  /** Still within its test flights: false once the design no longer changes. */
+  flying: boolean;
+}
+
+/** Where one scored flight came down, in metres from the thrower. */
+export interface Landing {
+  seed: number;
+  /** As measured, so it can be negative; the score counts that as 0. */
+  x_m: number;
+  /** To the side, left positive. */
+  y_m: number;
+  broke: boolean;
 }
 
 export interface CellRun {
@@ -68,6 +85,10 @@ export interface CellRun {
   usd: number | null;
   flights_used: number | null;
   flight_budget: number | null;
+  /** The scored flights in seed order; empty when the design is invalid. */
+  landings: Landing[];
+  /** This run's own improvement curve; null where the cell's is. */
+  curve: CurvePoint[] | null;
 }
 
 /** A finished run's glider from above, or why there is no drawing, in words for the page. */
@@ -79,3 +100,13 @@ export type Glider =
       shapes: { kind: "surface" | "member" | "pod"; points: [number, number][] }[];
     }
   | { missing: string };
+
+/** GET /api/compare/tracks?runs=a,b: at most 12 runs. */
+export interface TracksResponse {
+  /** By run id. */
+  tracks: Record<string, RunTracks>;
+}
+
+/** A run's scored flights over the ground, or why there are none, in words for the page. */
+export type RunTracks =
+  { flights: { seed: number; points: [x_m: number, y_m: number][] }[] } | { missing: string };

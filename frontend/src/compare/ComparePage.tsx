@@ -1,11 +1,13 @@
-import { useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useSearchParams } from "react-router";
 import { useCompare, useFlights, useGliders } from "./api";
 import { ClassList } from "./ClassList";
 import { CompareTable } from "./CompareTable";
 import { CostChart } from "./CostChart";
-import { useLitSetup } from "./highlight";
+import { markedSetup } from "./field";
+import { useMarked } from "./highlight";
 import { ImprovementChart } from "./ImprovementChart";
+import { LandingField } from "./LandingField";
 import { flownRuns, shownGliders } from "./plate";
 import { tableModel, waitingText } from "./table";
 import type { CompareResponse } from "./types";
@@ -22,7 +24,12 @@ function Body({ data }: { data: CompareResponse }) {
   const [params, setParams] = useSearchParams();
   const view = useMemo(() => readView(params, data), [params, data]);
   const model = useMemo(() => tableModel(data, view), [data, view]);
-  const lit = useLitSetup();
+  const { pointed, kept, keep } = useMarked();
+  const board = useRef<HTMLDivElement>(null);
+  const toTable = useCallback(() => {
+    board.current?.focus({ preventScroll: true });
+    board.current?.scrollIntoView();
+  }, []);
   const [open, setOpen] = useState(lastOpen);
   useEffect(() => {
     lastOpen = open;
@@ -34,6 +41,8 @@ function Body({ data }: { data: CompareResponse }) {
   const gliders = useGliders(
     useMemo(() => shownGliders(model.rows, sorted, open, !narrow), [model, sorted, open, narrow]),
   );
+
+  const scene = [view.edition, view.mode, view.start, view.settings, view.classId].join("|");
 
   const change = (patch: Partial<View>) => {
     const next = writeView({ ...view, ...patch }, data);
@@ -48,42 +57,64 @@ function Body({ data }: { data: CompareResponse }) {
   const waiting = waitingText(edition.waiting);
   const Board = narrow ? ClassList : CompareTable;
   const column = model.columns[sorted];
+  // The rows and charts follow what is pointed at, else a kept model that this class has.
+  const lit =
+    pointed ?? (model.rows.some((r) => r.setup === kept && r.cells[sorted]) ? kept : null);
   const chart = column && { rows: model.rows, sorted, column, maxM: model.maxM, lit };
   return (
-    <div className={s.page}>
-      <ViewControls editions={data.editions} edition={edition} view={view} onChange={change} />
-      {model.columns.length > 0 ? (
-        <>
-          <Board
-            model={model}
-            sorted={sorted}
-            flights={flights}
-            gliders={gliders}
-            scene={[view.edition, view.mode, view.start, view.settings, view.classId].join("|")}
-            lit={lit}
-            onSort={(classId) => change({ classId })}
-            open={open}
-            onToggle={toggle}
-          />
-          {waiting && <p className={s.waiting}>{waiting}</p>}
-        </>
-      ) : (
-        <p className={s.waiting}>
-          No scored runs in benchmark {edition.label} yet.{waiting && ` ${waiting}.`}
-        </p>
+    <>
+      <div className={s.top}>
+        <ViewControls editions={data.editions} edition={edition} view={view} onChange={change} />
+      </div>
+      {column && (
+        <LandingField
+          rows={model.rows}
+          sorted={sorted}
+          column={column}
+          maxM={model.maxM}
+          starter={view.start === "starter"}
+          scene={scene}
+          marked={markedSetup(model.rows, sorted, pointed, kept)}
+          kept={kept}
+          gliders={gliders}
+          onKeep={keep}
+          onMore={toTable}
+        />
       )}
-      {chart && model.rows.some((r) => r.cells[sorted]) && (
-        <div className={c.charts}>
-          {view.mode !== "one_shot" && <ImprovementChart {...chart} />}
-          <CostChart
-            {...chart}
-            measure={view.x}
-            measures={measuresOf(columnsOf(edition, view))}
-            onMeasure={(x) => change({ x })}
-          />
-        </div>
-      )}
-    </div>
+      <div className={s.rest}>
+        {model.columns.length > 0 ? (
+          <div ref={board} tabIndex={-1} className={s.board}>
+            <Board
+              model={model}
+              sorted={sorted}
+              flights={flights}
+              gliders={gliders}
+              scene={scene}
+              lit={lit}
+              onSort={(classId) => change({ classId })}
+              open={open}
+              onToggle={toggle}
+            />
+            {waiting && <p className={s.waiting}>{waiting}</p>}
+          </div>
+        ) : (
+          <p className={s.waiting}>
+            No scored runs in benchmark {edition.label} yet.{waiting && ` ${waiting}.`}
+          </p>
+        )}
+        {chart && model.rows.some((r) => r.cells[sorted]) && (
+          <div className={c.charts}>
+            {view.mode !== "one_shot" && <ImprovementChart {...chart} />}
+            <CostChart
+              {...chart}
+              measure={view.x}
+              measures={measuresOf(columnsOf(edition, view))}
+              onMeasure={(x) => change({ x })}
+            />
+          </div>
+        )}
+      </div>
+    </>
   );
 }
 

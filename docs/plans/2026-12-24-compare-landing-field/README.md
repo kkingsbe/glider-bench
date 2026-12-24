@@ -204,8 +204,8 @@ These replace three decisions of 2026-12-22: the best-value line is back, single
 | # | Phase | Goal | Exit check | Status |
 | --- | --- | --- | --- | --- |
 | 1 | [Mockup](phase-1-mockup.md) | Kyle has approved how the field, table and charts look and move, on real runs and on a made-up full grid, in dark, light and on a phone | Kyle's approval, recorded in the phase doc | done |
-| 2 | [The landing field](phase-2-landing-field.md) | Compare opens on the field, with real tracks, standings, the class switch and a model that can be kept marked. Table and charts work as before below it | `tests/test_compare.py`, the new tracks tests, the frontend checks, and the page compared with the mockup | in progress |
-| 3 | [Table and charts](phase-3-table-and-charts.md) | Landing ticks, time and tokens, axis titles, the Pareto line and single runs are in. An Impeccable review has passed, the mockup is deleted and the documents match | The same, plus the review's findings settled | not started |
+| 2 | [The landing field](phase-2-landing-field.md) | Compare opens on the field, with real tracks, standings, the class switch and a model that can be kept marked. Table and charts work as before below it | `tests/test_compare.py`, the new tracks tests, the frontend checks, and the page compared with the mockup | done |
+| 3 | [Table and charts](phase-3-table-and-charts.md) | Landing ticks, time and tokens, axis titles, the Pareto line and single runs are in. An Impeccable review has passed, the mockup is deleted and the documents match | The same, plus the review's findings settled | in progress |
 
 <!-- Status is one of: not started, in progress, done. -->
 

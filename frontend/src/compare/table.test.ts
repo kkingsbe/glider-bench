@@ -72,8 +72,38 @@ describe("the table", () => {
           }),
         ],
       }).maxM;
-    expect(far(49.5)).toBe(55);
+    expect(far(49.5)).toBe(50);
+    expect(far(50)).toBe(55);
     expect(far(56.14)).toBe(60);
+  });
+  it("ends the ruler past the longest landing and the starter, whichever table is shown", () => {
+    const landed = (mean: number, longest: number, starter: number | null = null) => {
+      const landings = [{ seed: 1, x_m: longest, y_m: 0, broke: false }];
+      const data = {
+        ...sampleResponse,
+        editions: [
+          edition(
+            "4",
+            [
+              column("open", [cell("ant", [mean])], { reference: null }),
+              column("open", [cell("bee", [mean], {}, { landings })], {
+                mode: "one_shot",
+                reference: null,
+                starter_m: starter,
+              }),
+            ],
+            { current: true },
+          ),
+        ],
+      };
+      return [table("", data).maxM, table("mode=one_shot", data).maxM];
+    };
+    expect(landed(40, 47)).toEqual([50, 50]);
+    expect(landed(30, 30, 41)).toEqual([45, 45]);
+    // One lucky flight: 1.25 times the best score, on a whole 5 m.
+    expect(landed(40, 140)).toEqual([50, 50]);
+    expect(landed(46.88, 140)).toEqual([60, 60]);
+    expect(landed(0, 0)).toEqual([10, 10]);
   });
 });
 

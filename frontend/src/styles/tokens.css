@@ -51,6 +51,7 @@
   --fs-s: 13px; /* body, table cells, controls */
   --fs-m: 14px; /* wordmark, panel titles */
   --fs-l: 18px; /* key numbers */
+  --fs-score: 72px; /* the leading score on Compare, and nothing else */
   --lh: 18px;
 
   --r: 3px;

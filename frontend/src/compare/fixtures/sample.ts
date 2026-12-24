@@ -10,6 +10,8 @@ export const run = (run_id: string, score_m: number, more: Partial<CellRun> = {}
   usd: null,
   flights_used: 20,
   flight_budget: 20,
+  landings: [],
+  curve: null,
   ...more,
 });
 

@@ -7,6 +7,22 @@
   font-size: var(--fs-l);
   line-height: 24px;
 }
+/* The controls above the landing field and the rest below it keep the margins; the field doesn't. */
+.top,
+.rest {
+  max-width: 1680px;
+  padding: 0 var(--s5);
+}
+.top {
+  padding-top: var(--s5);
+}
+.rest {
+  padding-bottom: 96px;
+}
+/* Takes the focus from the standings' "and more", to scroll to; it is not a control. */
+.board:focus {
+  outline: none;
+}
 .waiting {
   margin: var(--s3) 0 0;
   color: var(--ink-2);
@@ -14,5 +30,11 @@
 @media (max-width: 760px) {
   .page {
     padding: var(--s4) var(--s3) 64px;
+  }
+  .top {
+    padding: var(--s4) var(--s3) 0;
+  }
+  .rest {
+    padding: 0 var(--s3) 64px;
   }
 }

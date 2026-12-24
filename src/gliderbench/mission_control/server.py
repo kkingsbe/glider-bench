@@ -37,6 +37,7 @@ from .runs import (
     resolve_run_dir,
     transcript_fingerprint,
 )
+from .tracks import build_tracks
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 LANDING_DIR = STATIC_DIR.parents[3] / "landing"
@@ -410,6 +411,13 @@ def _make_handler(
                 ids = ",".join(urllib.parse.parse_qs(parsed.query).get("runs") or [])
                 try:
                     self._send_json(build_gliders(runs_dir, ids.split(",")))
+                except ApiError as exc:
+                    self._error(exc.status, exc.message)
+                return
+            if path == "/api/compare/tracks":
+                ids = ",".join(urllib.parse.parse_qs(parsed.query).get("runs") or [])
+                try:
+                    self._send_json(build_tracks(runs_dir, ids.split(",")))
                 except ApiError as exc:
                     self._error(exc.status, exc.message)
                 return

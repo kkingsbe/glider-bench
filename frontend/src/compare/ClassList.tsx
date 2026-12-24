@@ -12,7 +12,7 @@ import s from "./ClassList.module.css";
 
 /** One class at a time, for a screen too narrow for the table. */
 export function ClassList(props: BoardProps) {
-  const { model, sorted, flights, gliders, scene, lit, onSort, open, onToggle } = props;
+  const { model, sorted, flights, gliders, scene, lit, open, onToggle } = props;
   const { columns, rows, maxM } = model;
   const list = useRef<HTMLDivElement>(null);
   const plate = useRef<HTMLDivElement>(null);
@@ -23,18 +23,6 @@ export function ClassList(props: BoardProps) {
   const px = plateScale(rows, sorted, gliders);
   return (
     <div ref={list}>
-      <div className={s.classes} role="group" aria-label="Class">
-        {columns.map((c, i) => (
-          <button
-            key={c.classId}
-            type="button"
-            aria-pressed={i === sorted}
-            onClick={() => onSort(c.classId)}
-          >
-            {c.label}
-          </button>
-        ))}
-      </div>
       <div ref={plate} className={s.plate} aria-hidden="true">
         <Ruler maxM={maxM} width={width} height={34} />
       </div>
