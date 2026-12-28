@@ -5,9 +5,9 @@
 Use these commands from the repository root to inspect this design.
 
 ```bash
-soarsim validate docs/design-v2/design.yaml
-soarsim fly docs/design-v2/design.yaml --wind calm --out eval_out/box-wing
-gliderbench eval docs/design-v2/design.yaml --out eval_out/box-wing-score
+uv run soarsim validate docs/design-v2/design.yaml
+uv run soarsim fly docs/design-v2/design.yaml --wind calm --out eval_out/box-wing
+uv run gliderbench eval docs/design-v2/design.yaml --out eval_out/box-wing-score
 ```
 
 The glider spans 1.20 m. The upper spar sits 180 mm above the lower one.

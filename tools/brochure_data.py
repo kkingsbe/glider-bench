@@ -1,8 +1,8 @@
-"""Extract real flight data from GliderBench run ledgers for the brochure.
+"""Extract flight data from the two historical v1 pilot runs for the brochure.
 
 Reads telemetry CSVs from agent_runs/<run>/workspace/runs/<flight>/telemetry.csv
-and emits a JSON blob (trails, seeds, design) that landing/index.html embeds.
-Nothing is invented: every number comes from a file in this repo.
+and writes intermediate data to tools/brochure_data.json. The original run
+directories are private. The reviewed chart data ships in landing/data.js.
 """
 import csv
 import json

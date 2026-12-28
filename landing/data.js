@@ -1,6 +1,5 @@
-/* GliderBench brochure — real data, extracted from this repo.
-   Sources: agent_runs run_summary.json + scorecard.md, README.md,
-   workspace telemetry.csv. Nothing here is invented. */
+/* Historical v1 pilot runs. Derived from run summaries, scorecards and
+   workspace telemetry. See docs/results-v1.md for the original comparison. */
 window.GB = (function () {
   // Side-view test-flight trails (x_m downrange, z_m altitude) for
   // qwen4_35b_a3b_iter, in flight order. Downsampled to ~0.2 s samples.
@@ -51,7 +50,7 @@ window.GB = (function () {
     { n:20,name:"gusty_squall_cross",            regime:"gusty_turbulence",  wind:"6.0 @ 300°",  x:43.61, broken:false }
   ];
 
-  // Canonical calibration + initial model results (README.md, 20 held-out val seeds).
+  // Historical calibration and pilot results (docs/results-v1.md, 20 validation seeds).
   var leaderboard = [
     { entry:"classic_balsa",  type:"Reference baseline",        mass:163.0, score:29.31, median:28.94, max:79.59, br:0.0,  note:"Polyhedral balsa/spruce/carbon" },
     { entry:"canard",         type:"Reference baseline",        mass:151.6, score:27.13, median:29.54, max:49.28, br:0.0,  note:"Canard configuration" },

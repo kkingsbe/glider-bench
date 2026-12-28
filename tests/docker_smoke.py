@@ -76,6 +76,10 @@ def main() -> int:
     port = free_port()
     env = dict(os.environ)
     env.update(
+        GLIDERBENCH_BIND="127.0.0.1",
+        GLIDERBENCH_DEFAULT_BASE_URL="http://host.docker.internal:8888/v1",
+        GLIDERBENCH_PUBLIC_URL="",
+        COMPOSE_PROFILES="",
         GLIDERBENCH_PORT=str(port),
         GLIDERBENCH_DATA=str(data),
         # Tag the app image built here on its own, so a pulled release under :latest is left alone.
@@ -98,6 +102,18 @@ def main() -> int:
     try:
         print(f"[smoke] building and starting {project} on port {port}", flush=True)
         subprocess.run([*compose, "up", "-d", "--build", "--wait", "--wait-timeout", "300"], env=env, check=True)
+
+        for path in ("/", "/brochure/", "/brochure/img/mc-runs.png", "/static/licenses.md"):
+            with urllib.request.urlopen(f"http://127.0.0.1:{port}{path}", timeout=15) as response:
+                assert response.status == 200 and response.read(), path
+        # A fresh image has no private split. On-demand initialization must survive
+        # another CLI invocation in the container and stay on the data mount.
+        seeds = [*compose, "exec", "-T", "--user", f"{env.get('PUID', '1000')}:{env.get('PGID', '1000')}",
+                 "app", "gliderbench", "private-seeds"]
+        assert subprocess.run([*seeds, "status"], env=env, capture_output=True).returncode == 1
+        subprocess.run([*seeds, "init"], env=env, check=True)
+        assert (data / "evaluator" / "private_test_seeds.json").is_file()
+        subprocess.run([*seeds, "status"], env=env, check=True)
 
         outcome = wait_for(
             "the sandbox image",

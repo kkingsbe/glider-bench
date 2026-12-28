@@ -457,7 +457,7 @@ def run_agent_cmd(
 @app.command("ui")
 def ui_cmd(
     runs_dir: Path = typer.Option(Path("agent_runs"), "--runs-dir", "-r", help="Directory containing agent run folders."),
-    host: str = typer.Option("0.0.0.0", "--host", help="Bind address (default: all interfaces, reachable on the LAN)."),
+    host: str = typer.Option("127.0.0.1", "--host", help="Bind address. Mission Control has no login. Use 0.0.0.0 only on a trusted network."),
     port: int = typer.Option(8770, "--port", "-p", help="HTTP port for Mission Control."),
     ensure_sandbox: bool = typer.Option(
         False,

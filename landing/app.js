@@ -272,7 +272,7 @@
   /* ---------- copy button ---------- */
   var copyBtn = document.getElementById("copy-btn");
   copyBtn.addEventListener("click", function () {
-    var cmd = copyBtn.getAttribute("data-cmd");
+    var cmd = document.getElementById("cmd-pre").textContent;
     var done = function () { copyBtn.textContent = "Copied"; setTimeout(function () { copyBtn.textContent = "Copy"; }, 1400); };
     if (navigator.clipboard && navigator.clipboard.writeText) {
       navigator.clipboard.writeText(cmd).then(done, done);

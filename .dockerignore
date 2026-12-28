@@ -1,37 +1,34 @@
-# Only pyproject.toml, uv.lock, README.md, src/, examples/, docker/ and frontend/ go into the image.
-# The UI is built inside the image, so a local build never enters the context.
-.git
-.github
-.venv
-__pycache__
-*.pyc
-.pytest_cache
-.pytest_tmp*
-.env
-data
-tests
-frontend/node_modules
+# Only send inputs used by the Dockerfile. In particular, never send run data,
+# evaluator state, endpoint credentials, local tooling or a prebuilt UI.
+**
+!pyproject.toml
+!uv.lock
+!README.md
+!LICENSE
+!THIRD_PARTY_NOTICES.md
+!docker/entrypoint.sh
+!docs/design-v2/**
+!examples/**
+!frontend/**
+!landing/index.html
+!landing/style.css
+!landing/app.js
+!landing/data.js
+!landing/cost_data.js
+!landing/img/mc-runs.png
+!src/gliderbench/**
+!src/soarsim/**
 src/gliderbench/mission_control/static
-
-# Local state and tooling
-.agents
-.claude
-.evaluator
-.gliderbench
-.impeccable
-.mc_sandbox
-skills-lock.json
-tools
-
-# Generated output
-agent_runs
-calibration_out
-compare_out
-dashboard_out
-eval_out
-replays
-results
-sweep_runs
-ws_*
-.soarsim_ledgers
-.docker_smoke
+**/node_modules
+**/__pycache__
+**/*.pyc
+**/.env*
+**/.npmrc
+**/*.log
+**/*.key
+**/*.pem
+**/.evaluator
+**/.gliderbench
+**/private_test_seeds.json
+**/endpoints.json*
+**/model_presets.json

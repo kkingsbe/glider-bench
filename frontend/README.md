@@ -95,6 +95,8 @@ header to the backend's, because the Python server rejects cross-origin requests
 
 ## Build output
 
-`npm run build` empties and writes `src/gliderbench/mission_control/static/` (`index.html` plus
-hashed files in `assets/`, all referenced under `/static/`). That directory is git-ignored; the
-Python server serves it, so build before running `gliderbench ui` from a checkout.
+`npm run build` replaces `src/gliderbench/mission_control/static/` with the UI, hashed
+assets, dependency notices and the public brochure files from `landing/`. The directory
+is git-ignored. Build it before running `uv run gliderbench ui` from a checkout or
+packaging a wheel. During development the Python server reads the brochure directly from
+`landing/`.

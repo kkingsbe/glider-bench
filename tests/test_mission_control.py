@@ -556,6 +556,12 @@ def test_post_guard(env):
                     origin=f"http://localhost:{env.port}")[0] == 201
 
 
+def test_default_bind_is_loopback(tmp_path):
+    with create_mission_control_server(tmp_path / "runs", port=0, start_scheduler=False,
+                                       endpoints_path=tmp_path / "endpoints.json") as server:
+        assert server.server_address[0] == "127.0.0.1"
+
+
 def test_wildcard_bind_accepts_lan_hosts(env):
     env.start(host="0.0.0.0")
     lan = f"192.168.1.50:{env.port}"
@@ -576,9 +582,9 @@ def test_wildcard_bind_accepts_lan_hosts(env):
 
 
 def test_public_url_allows_tunnel_host_and_origin(env, monkeypatch):
-    monkeypatch.setenv("GLIDERBENCH_PUBLIC_URL", "https://glider-bench.concept-quest.com/")
+    monkeypatch.setenv("GLIDERBENCH_PUBLIC_URL", "https://glider-bench.example.com/")
     env.start()
-    host = "glider-bench.concept-quest.com"
+    host = "glider-bench.example.com"
     origin = f"https://{host}"
     assert env.get("/api/runs", host=host)[0] == 200
     assert env.post("/api/runs", {"endpoint": "local", "name": "tunnel"},
@@ -596,10 +602,10 @@ def test_public_url_allows_tunnel_host_and_origin(env, monkeypatch):
 def test_public_url_requires_origin(monkeypatch):
     from gliderbench.mission_control.server import _public_origins
 
-    monkeypatch.setenv("GLIDERBENCH_PUBLIC_URL", "glider-bench.concept-quest.com")
+    monkeypatch.setenv("GLIDERBENCH_PUBLIC_URL", "glider-bench.example.com")
     with pytest.raises(ValueError, match="http:// or https://"):
         _public_origins()
-    monkeypatch.setenv("GLIDERBENCH_PUBLIC_URL", "https://glider-bench.concept-quest.com/path")
+    monkeypatch.setenv("GLIDERBENCH_PUBLIC_URL", "https://glider-bench.example.com/path")
     with pytest.raises(ValueError, match="without credentials"):
         _public_origins()
 
@@ -1165,6 +1171,16 @@ def test_static_index_and_files(env, static_dir):
     assert st == 200 and js == STUB_JS
     assert env.get("/static/nope.js")[0] == 404
     assert env.get("/static/assets/missing-0000.js")[0] == 404
+
+
+def test_brochure_public_assets(env):
+    env.start()
+    status, page = env.get("/brochure/")
+    assert status == 200 and b"GliderBench" in page
+    for asset in ("style.css", "app.js", "data.js", "cost_data.js", "img/mc-runs.png"):
+        assert asset.encode() in page
+        assert env.get("/brochure/" + asset)[0] == 200
+    assert env.get("/brochure/_detect.json")[0] == 404
 
 
 def test_static_cache_headers(env, static_dir):

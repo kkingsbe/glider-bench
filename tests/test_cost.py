@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import json
+import runpy
 import threading
 import time
 from pathlib import Path
@@ -24,6 +25,18 @@ from stub_openai_server import StubServer
 from test_mission_control import Env, scripts, wait_for  # noqa: F401  (fixture re-export)
 
 TOKENS = {"mode": "tokens", "models": {"stub/glider-stub": {"input": 1.0, "output": 2.0, "cache_read": 0.1}}}
+
+
+def test_brochure_exports_only_displayed_runs_and_cost_fields(tmp_path):
+    tool = runpy.run_path(str(Path(__file__).resolve().parents[1] / "tools" / "landing_cost_data.py"))
+    public = "qwen4_35b_a3b_iter"
+    for name in (public, "private-run"):
+        directory = tmp_path / name
+        directory.mkdir()
+        summary = {"model": "private-model", "cost": {"usd": 0.25, "status": "complete",
+                   "basis": "energy", "llm_s": 30, "tokens": {"prompt": 500}}}
+        (directory / "run_summary.json").write_text(json.dumps(summary), encoding="utf-8")
+    assert tool["collect"](tmp_path) == {public: {"usd": 0.25, "status": "complete", "basis": "energy"}}
 
 
 # --------------------------------------------------------------------------- usage

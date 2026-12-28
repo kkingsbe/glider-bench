@@ -40,7 +40,10 @@ from .runs import (
 from .tracks import build_tracks
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
-LANDING_DIR = STATIC_DIR.parents[3] / "landing"
+# Editable checkouts serve brochure edits immediately. Wheels and images bundle the
+# same public assets with the UI and have no checkout-relative landing directory.
+_SOURCE = STATIC_DIR.parents[3]
+LANDING_DIR = _SOURCE / "landing" if (_SOURCE / "frontend" / "vite.config.ts").is_file() else STATIC_DIR / "brochure"
 MAX_BODY = 1_000_000
 LOCAL_HOSTS = {"localhost", "127.0.0.1", "[::1]"}
 WILDCARD_HOSTS = {"", "0.0.0.0", "::", "[::]"}
@@ -242,6 +245,17 @@ def _make_handler(
 
         def do_POST(self) -> None:
             if not self._guard(need_json=True):
+                # The error and Connection: close are already on the wire. A client
+                # can send the body separately from the headers. Closing with that
+                # write pending can reset the connection on Windows and lose the
+                # response. Discard one bounded read without parsing the body.
+                try:
+                    length = int(self.headers.get("Content-Length") or 0)
+                    if 0 < length <= MAX_BODY:
+                        self.connection.settimeout(0.25)
+                        self.rfile.read1(length)
+                except (ValueError, OSError):
+                    pass
                 return
             try:
                 self._route_post(urllib.parse.urlparse(self.path).path)
@@ -393,6 +407,9 @@ def _make_handler(
                 return
             if path == "/brochure" or path.startswith("/brochure/"):
                 rel = urllib.parse.unquote(path[len("/brochure"):]).lstrip("/")
+                if rel and rel not in {"index.html", "style.css", "app.js", "data.js", "cost_data.js", "img/mc-runs.png"}:
+                    self._error(404, "Not found")
+                    return
                 self._send_file(LANDING_DIR.resolve(), rel or "index.html")
                 return
 
@@ -606,7 +623,7 @@ def _make_handler(
 
 def create_mission_control_server(
     runs_dir: str | Path = "agent_runs",
-    host: str = "0.0.0.0",
+    host: str = "127.0.0.1",
     port: int = 8770,
     *,
     start_scheduler: bool = True,
@@ -628,7 +645,7 @@ def create_mission_control_server(
 
 
 def start_mission_control_background(
-    runs_dir: str | Path = "agent_runs", host: str = "0.0.0.0", port: int = 8770, **kwargs: Any
+    runs_dir: str | Path = "agent_runs", host: str = "127.0.0.1", port: int = 8770, **kwargs: Any
 ) -> MissionControlServer:
     """Start Mission Control in a daemon thread and return the server handle."""
     server = create_mission_control_server(runs_dir=runs_dir, host=host, port=port, **kwargs)
@@ -637,7 +654,7 @@ def start_mission_control_background(
     return server
 
 
-def serve_mission_control(runs_dir: str | Path = "agent_runs", host: str = "0.0.0.0", port: int = 8770) -> None:
+def serve_mission_control(runs_dir: str | Path = "agent_runs", host: str = "127.0.0.1", port: int = 8770) -> None:
     """Run Mission Control in the foreground until Ctrl+C. Workers are independent and keep running."""
     server = create_mission_control_server(runs_dir=runs_dir, host=host, port=port)
     print(f"GliderBench Mission Control running at http://{host}:{server.server_address[1]}/ (watching {Path(runs_dir).resolve()})", flush=True)

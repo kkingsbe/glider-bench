@@ -1,0 +1,13 @@
+# The sdist should support the documented examples, source build and test suite.
+# Keep local run data, workstation settings and generated reports out of it.
+include .python-version uv.lock .gitignore .gitattributes CONTRIBUTING.md SECURITY.md ROADMAP.md ROADMAP_V2.md
+include .github/workflows/*.yml .dockerignore Dockerfile compose.yaml .env.example docker/entrypoint.sh
+include tests/*.py tools/*.py examples/*.yaml
+include docs/*.md docs/design-v2/*.md docs/design-v2/*.yaml
+include calibration_out/v2/calibration_report.md calibration_out/v2/*/kept_*.yaml
+include frontend/.gitignore frontend/.nvmrc frontend/.prettierignore frontend/.prettierrc.json frontend/README.md
+include frontend/package.json frontend/package-lock.json frontend/tsconfig.json
+include frontend/eslint.config.js frontend/vite.config.ts frontend/index.html
+recursive-include frontend/src *.ts *.tsx *.css *.json
+include landing/index.html landing/style.css landing/app.js landing/data.js landing/cost_data.js landing/img/mc-runs.png
+global-exclude endpoints.json* private_test_seeds.json model_presets.json

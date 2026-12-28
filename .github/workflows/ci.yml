@@ -26,11 +26,19 @@ jobs:
     timeout-minutes: 60
     steps:
       - uses: actions/checkout@v7
+      - name: Check for accidentally tracked local state
+        if: runner.os == 'Linux'
+        run: |
+          git ls-files -ci --exclude-per-directory=.gitignore > "$RUNNER_TEMP/tracked-ignored"
+          if test -s "$RUNNER_TEMP/tracked-ignored"; then
+            cat "$RUNNER_TEMP/tracked-ignored"
+            exit 1
+          fi
       - uses: astral-sh/setup-uv@v10.4.2  # exact: setup-uv publishes no moving major tags
         with:
           enable-cache: true
       - name: Install (exactly as uv.lock pins it)
-        run: uv sync --frozen
+        run: uv sync --locked
       - name: Run the test suite
         run: uv run --frozen pytest -q -p no:cacheprovider
 
@@ -54,6 +62,12 @@ jobs:
       - run: npm run format:check
       - run: npm run test
       - run: npm run build
+      - uses: astral-sh/setup-uv@v10.4.2
+      - name: Build the Python distributions with the UI
+        working-directory: .
+        run: |
+          uv build
+          python3 tests/check_distribution.py
 
   docker-smoke:
     name: Docker Compose smoke test

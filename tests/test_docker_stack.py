@@ -129,6 +129,13 @@ def test_ledger_paths_from_windows_read_on_linux(monkeypatch):
     assert str(ledger_paths.recorded_path("runs\\run_01")) == "runs\\run_01"
 
 
+def test_compose_publishes_only_on_loopback_by_default():
+    import yaml
+
+    compose = yaml.safe_load((ROOT / "compose.yaml").read_text(encoding="utf-8"))
+    assert compose["services"]["app"]["ports"] == ["${GLIDERBENCH_BIND:-127.0.0.1}:${GLIDERBENCH_PORT:-8770}:8770"]
+
+
 def test_sandbox_version_is_the_same_everywhere():
     """sandbox.py, compose.yaml and the release workflow name one sandbox version."""
     import yaml

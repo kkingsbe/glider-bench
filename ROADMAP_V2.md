@@ -544,12 +544,10 @@ All four must hold:
      the class last ticked are beneath the rows. Run again starts from the source run's class.
    - A run's class is named on the home table, the queue, the live panel and the run page
      wherever it is not Open.
-   - Compare is one table: a row per model and settings, a column per class, and the class's
+   - Compare has one row per model and settings, a column per class, and the class's
      reference glider as its own row. It is sorted by one class at a time, and two charts below
-     cover that class. Nothing is pooled across classes. Redesigned 2026-12-22
-     (`docs/plans/2026-12-22-compare-redesign`). Since 2026-12-24 the page opens on a landing
-     field: that class's scored flights from above at true scale, one model marked at a time
-     (`docs/plans/2026-12-24-compare-landing-field`).
+     cover that class. Nothing is pooled across classes. Since 2026-12-24 the page opens on a
+     landing field that shows the selected class's scored flights from above at true scale.
    - The run page reads a v2 run's score against its class's reference glider.
    - The server gained `GET /api/classes`. The reference and starter scores it serves are in
      `src/gliderbench/data/class_references.json`, which `gliderbench calibrate-v2` rewrites.
@@ -606,5 +604,4 @@ Revisit once the class leaderboards are live.
 - Composites: carbon and glass cloth skins, carbon tow spar caps, Kevlar.
 - The thermal track. The storm track was removed in benchmark version 4.
 - Noisy sensors and the 5-flight mode.
-- Public release paperwork: LICENSE, refreshed README results, private test seeds in
-  the Docker deployment, a release tag.
+- Publish a release tag after the [release checks](CONTRIBUTING.md#release-checks).

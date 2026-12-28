@@ -1,0 +1,241 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>GliderBench — an agent builds a glider, and you watch it fly</title>
+<meta name="description" content="A physics-grounded benchmark for hand-launched gliders. A language model designs an airframe, spends a budget of test flights debugging it, and is scored by how far it lands over 20 held-out wind seeds. Every score is backed by flights you can watch.">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 16 16'%3E%3Cpath d='M8 1 L15 9 L8 7 L1 9 Z' fill='%23f2a13a'/%3E%3C/svg%3E">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Atkinson+Hyperlegible+Next:ital,wght@0,400..700;1,400..700&family=Atkinson+Hyperlegible+Mono:ital,wght@0,400..700;1,400..700&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="style.css?v=9">
+</head>
+<body>
+
+<header class="masthead">
+  <a class="wordmark" href="#cover">GliderBench<span class="thin"> — flight ledger</span></a>
+  <nav>
+    <a href="#what">What it is</a>
+    <a href="#loop">How it works</a>
+    <a href="#proof">The flights</a>
+    <button class="theme-btn" id="theme-btn" aria-label="Switch to print theme" title="Print theme">
+      <svg viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><circle cx="8" cy="8" r="5.2"/><path d="M8 2.8v10.4" opacity=".5"/></svg>
+    </button>
+  </nav>
+</header>
+
+<!-- ============ COVER: THE THROW ============ -->
+<section class="hero" id="cover">
+  <div class="hero-inner">
+    <h1 class="hero-title">Glider<span class="amp">Bench</span></h1>
+    <p class="hero-offer">A language model builds a hand-launched glider, spends a budget of test flights debugging it, and is judged by how far it lands — <b>over 20 winds it has never seen.</b></p>
+    <div class="hero-cta">
+      <a class="btn primary" href="#run">Run your own
+        <svg class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8h11M9.5 4l4 4-4 4"/></svg>
+      </a>
+      <a class="btn ghost" href="#mc">Open Mission Control</a>
+    </div>
+  </div>
+  <div class="hero-plate" aria-hidden="true">
+    <svg id="hero-svg" viewBox="0 0 1200 420" preserveAspectRatio="xMidYMax meet" role="img"></svg>
+  </div>
+  <div class="hero-meta">
+    <div class="cap" id="hero-caption"></div>
+  </div>
+</section>
+
+<!-- ============ WHAT IT IS ============ -->
+<section class="panel" id="what">
+  <div class="wrap">
+    <h2 class="h-section">A workshop with a wind tunnel</h2>
+    <p class="lede">GliderBench gives a model a workshop, a physics simulator and a budget of simulated test flights. Its goal is to build a hand-launched glider that flies as far downrange as possible.</p>
+    <div class="body-copy">
+      <p>An agent writes a glider&rsquo;s airframe as a structured design file, launches it into a seeded 3-D wind field, reads the telemetry that comes back, and adjusts wing, tail, ballast, and centre of gravity, then flies again. The score is the mean landing distance across 20 held-out wind seeds, so the only thing that counts is what actually flies.</p>
+      <p class="dim">Because the task is continuous engineering, there is always headroom: a better airfoil, a smarter trim, a glider that survives a gust instead of snapping in half. That&rsquo;s what makes a benchmark of this kind a measuring stick for an agent&rsquo;s ability to reason about the physical world.</p>
+    </div>
+    <div class="spec-rows">
+      <div class="spec-row"><span class="term">The object</span><span class="def">A hand-launched glider described in <span class="mono">design.yaml</span>. Five classes set different limits on size, materials and construction.</span></div>
+      <div class="spec-row"><span class="term">The world</span><span class="def">A sandboxed simulator with 3-D aerodynamics, 6-DoF dynamics, structural stress, and a seeded turbulent wind field. The agent can&rsquo;t see the test seeds.</span></div>
+      <div class="spec-row"><span class="term">The score</span><span class="def">Mean downrange distance over 20 validation winds, with negative distances clipped to zero. A separate intact score counts broken flights as zero.</span></div>
+      <div class="spec-row"><span class="term">An example</span><span class="def">In the Chuck class, the solid balsa starter scores 5.93&nbsp;m. A hand-built reference scores 33.79&nbsp;m under the same benchmark 4 rules.</span></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ HOW IT WORKS ============ -->
+<section class="panel" id="loop">
+  <div class="wrap">
+    <h2 class="h-section">The loop</h2>
+    <p class="lede">One run is a closed loop between an agent and a simulator. Here is exactly what happens, step by step.</p>
+    <div class="loop">
+      <div class="loop-step">
+        <span class="idx">1</span>
+        <div><h3>Read the schema</h3><p>Every workspace ships a generated <span class="mono">DESIGN_SCHEMA.md</span>, derived from the simulator&rsquo;s own validation code, so the agent knows the rules before it builds.</p><code><span class="p">$</span> read DESIGN_SCHEMA.md</code></div>
+      </div>
+      <div class="loop-step">
+        <span class="idx">2</span>
+        <div><h3>Design the airframe</h3><p>The agent writes <span class="mono">design.yaml</span>: fuselage, wings, tail, airfoils, ballast, centre of gravity. It can also pick a construction: balsa, foamboard, or printed PLA.</p><code><span class="p">$</span> write design.yaml</code></div>
+      </div>
+      <div class="loop-step">
+        <span class="idx">3</span>
+        <div><h3>Fly a test</h3><p>A test flight launches the glider at a hand-throw speed into a wind profile and returns a 50&nbsp;Hz telemetry log plus a physical events file, including any structural break and where it happened.</p><code><span class="p">$</span> soarsim fly design.yaml --wind calm</code></div>
+      </div>
+      <div class="loop-step">
+        <span class="idx">4</span>
+        <div><h3>Iterate</h3><p>The agent reads the telemetry, forms a hypothesis, and edits the design. The budget is the constraint: 20 test flights in the iterative track, or zero in the one-shot track.</p><code><span class="p">$</span> edit design.yaml <span class="c"># hypothesis → change</span></code></div>
+      </div>
+      <div class="loop-step">
+        <span class="idx">5</span>
+        <div><h3>Submit or be recovered</h3><p>The agent locks a final design with <span class="mono">soarsim submit</span>. If it runs out of turns, the last design is recovered and scored as-is; an agent that never submits is still measured.</p><code><span class="p">$</span> soarsim submit design.yaml</code></div>
+      </div>
+      <div class="loop-step">
+        <span class="idx">6</span>
+        <div><h3>Score on held-out wind</h3><p>The frozen design is flown across 20 wind seeds the agent never saw, and scored on mean landing distance. The scorecard counts every ground contact, time limit, and structural failure.</p><code><span class="p">$</span> gliderbench eval agent_runs/my_run</code></div>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ WORKSPACE & INTEGRITY ============ -->
+<section class="panel" id="workspace">
+  <div class="wrap">
+    <h2 class="h-section">A neutral workspace, by construction</h2>
+    <p class="lede">The agent is isolated from the evaluator on purpose. It sees physics and telemetry, never the answer key.</p>
+    <div class="spread">
+      <div>
+        <h3>What the agent is handed</h3>
+        <div class="filelist">
+          <div><span class="d">workspace/</span></div>
+          <div>&nbsp;&nbsp;<span class="f">design.yaml</span> <span class="c"># the airframe it builds</span></div>
+          <div>&nbsp;&nbsp;<span class="f">DESIGN_SCHEMA.md</span> <span class="c"># generated rules</span></div>
+          <div>&nbsp;&nbsp;<span class="f">runs/</span> <span class="c"># its own test flights</span></div>
+          <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="f">telemetry.csv</span> <span class="c"># 50 Hz logger</span></div>
+          <div>&nbsp;&nbsp;&nbsp;&nbsp;<span class="f">events.json</span> <span class="c"># breaks &amp; contacts</span></div>
+        </div>
+      </div>
+      <div>
+        <h3>What the evaluator keeps</h3>
+        <ul class="integrity-list">
+          <li><span class="mark">✓</span><div><span class="t">Sandboxed execution</span><div class="s">The agent runs through a checked CLI with no package manager and no simulator inside. Files stay in the workspace.</div></div></li>
+          <li><span class="mark">✓</span><div><span class="t">Separate winds</span><div class="s">The agent flies practice profiles. The evaluator uses 20 public validation winds or a separate set of 30 private test winds.</div></div></li>
+          <li><span class="mark">✓</span><div><span class="t">Frozen submissions</span><div class="s">A submitted design is locked byte-for-byte. A run that never submits is recovered from its last design and scored honestly.</div></div></li>
+          <li><span class="mark">✓</span><div><span class="t">Tamper-evident ledger</span><div class="s">The flight ledger and any integrity violations are recorded outside the workspace, so a run can&rsquo;t quietly rewrite its own history.</div></div></li>
+        </ul>
+      </div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ PHYSICS ============ -->
+<section class="panel" id="physics">
+  <div class="wrap">
+    <h2 class="h-section">The physics underneath</h2>
+    <p class="lede">The simulator is not a toy. It couples aerodynamics, six-degree-of-freedom dynamics, structural mechanics, and a seeded turbulent atmosphere, and it&rsquo;s been cross-checked against independent methods.</p>
+    <div class="phys">
+      <div class="formula-card">
+        <div class="kicker-line">Throw-speed ceiling</div>
+        <div class="eq">v<sub>max</sub>(m) = &radic;<span class="rt">48 / (0.12 + <span class="var">m</span>)</span></div>
+        <div class="cap">A heavier glider can&rsquo;t be thrown as hard. Mass couples launch speed, glide, and structural load into one physical trade-off; there is no free lunch.</div>
+      </div>
+      <ul class="phys-list">
+        <li><span class="t">3-D aerodynamics <span class="m">VLM + strip theory</span></span><div class="s">A hybrid vortex-lattice pre-pass with vectorised strip theory, viscous low-Reynolds airfoil polars, and Viterna&ndash;Corrigan extrapolation past stall.</div></li>
+        <li><span class="t">6-DoF flight <span class="m">RK4</span></span><div class="s">Quaternion rigid-body dynamics integrated with Runge&ndash;Kutta4, conserving energy to six significant digits in the zero-drag limit.</div></li>
+        <li><span class="t">Structure <span class="m">Euler&ndash;Bernoulli</span></span><div class="s">Spar bending and shear with tip deflection; panels detach when stress exceeds yield. Overload is a real failure mode, not a penalty.</div></li>
+        <li><span class="t">Wind <span class="m">Dryden / Fourier</span></span><div class="s">Mean shear plus coherent 3-D turbulence and optional thermal updrafts. Every flight is a different atmosphere; the score is the average over them.</div></li>
+      </ul>
+    </div>
+  </div>
+</section>
+
+<!-- ============ THE FLIGHTS (PROOF) ============ -->
+<section class="panel" id="proof">
+  <div class="wrap">
+    <h2 class="h-section">Flights from the v1 archive</h2>
+    <p class="lede">These early runs show how a design changed over ten practice throws. They used an older design format and stronger winds. Compare them only with other entries in this table.</p>
+
+    <table class="lb" id="lb-table">
+      <thead><tr>
+        <th>Entry</th><th>Primary score</th><th class="bar-col">Metre scale</th><th>Mass</th><th>Break</th><th title="What the model run cost: API tokens at the provider's prices, or model time × watts × $/kWh for a local model">Cost</th><th>Note</th>
+      </tr></thead>
+      <tbody id="lb-body"></tbody>
+    </table>
+
+    <div class="flight-plate">
+      <div class="cap"><span class="t">Test flights — Qwen4-35B-A3B, iterative run</span><span class="s">calm wind · 10 flights · side view</span></div>
+      <svg id="flights-svg" viewBox="0 0 1000 420" preserveAspectRatio="xMidYMid meet" role="img" aria-label="Side-view flight trails of ten test flights"></svg>
+    </div>
+
+    <div class="seeds">
+      <div class="head"><span class="t">The 20 held-out seeds</span><span class="s">landing distance · broken flights in red</span></div>
+      <div class="seed-grid" id="seed-grid" role="img" aria-label="Landing distance for each of the 20 held-out evaluation seeds"></div>
+    </div>
+  </div>
+</section>
+
+<!-- ============ MISSION CONTROL ============ -->
+<section class="panel" id="mc">
+  <div class="wrap">
+    <h2 class="h-section">Mission Control</h2>
+    <p class="lede">The brochure is the front door. The instrument behind it is Mission Control: a local web app that lets you watch an agent work, live.</p>
+    <div class="mc-copy">
+      <div class="body-copy">
+        <p>Open Mission Control in your browser during a run to follow tool calls, model output and flight replays. The 3-D glider updates as the agent changes its design.</p>
+        <p>You can compare runs, race any two gliders in the identical wind seed, and watch the distance climb flight by flight. It&rsquo;s the difference between reading a score and watching it happen.</p>
+      </div>
+      <div class="hero-cta" style="margin-top:28px">
+        <a class="btn primary" href="#run">Start a run
+          <svg class="arr" viewBox="0 0 16 16" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round"><path d="M2.5 8h11M9.5 4l4 4-4 4"/></svg>
+        </a>
+        <a class="btn ghost" href="/" target="_blank" rel="noopener">Open Mission Control</a>
+      </div>
+    </div>
+    <figure class="mc-shot">
+      <img src="img/mc-runs.png" alt="Mission Control mid-run: live flight paths, telemetry readouts, and the queued run list" loading="lazy">
+      <figcaption>Mission Control, mid-run — flight paths, telemetry, and the run queue, streaming live.</figcaption>
+    </figure>
+  </div>
+</section>
+
+<!-- ============ COLOPHON / RUN IT ============ -->
+<section class="panel colophon" id="run">
+  <div class="wrap">
+    <h2 class="h-section">Run it yourself</h2>
+    <p class="lede">GliderBench runs locally, against any OpenAI-compatible model server. Point it at yours and watch it build.</p>
+    <div class="cmd-block">
+      <div class="bar"><span class="dot"></span><span class="name">terminal</span><button class="copy" id="copy-btn">Copy</button></div>
+      <pre id="cmd-pre">uv run gliderbench run-agent --class chuck --no-python --out agent_runs/chuck_01 --live-ui</pre>
+    </div>
+    <div class="body-copy" style="margin-top:34px">
+      <p class="dim">Run this from the checkout with Mission Control already running. The default model endpoint is <span class="mono">http://localhost:8888/v1</span>. Any <span class="mono">OPENAI_API_KEY</span> in your environment is sent to that endpoint. See the <a href="https://github.com/kkingsbe/glider-bench#run-an-agent">setup instructions</a> for other servers.</p>
+    </div>
+  </div>
+</section>
+
+<footer class="foot">
+  <div class="wrap">
+    <span class="cred">Built on soarsim · physics cross-validated against AeroSandbox VLM &amp; Prandtl theory</span>
+    <nav>
+      <a href="#cover">Cover</a> ·
+      <a href="#loop">How it works</a> ·
+      <a href="#proof">The flights</a> ·
+      <a href="#run">Run it</a>
+    </nav>
+  </div>
+</footer>
+
+<div class="flight-strip" id="flight-strip" aria-hidden="true">
+  <span class="fs-label">v3_calm</span>
+  <span class="fs-read" id="fs-dist">0.0 m</span>
+  <span class="fs-track">
+    <svg class="fs-svg" id="fs-svg" viewBox="0 0 400 56" preserveAspectRatio="none" aria-hidden="true"></svg>
+    <span class="fs-glider" id="fs-glider"></span>
+  </span>
+  <span class="fs-read" id="fs-alt">0.0 m</span>
+</div>
+
+<script src="data.js?v=8"></script>
+<script src="cost_data.js?v=8"></script>
+<script src="app.js?v=8"></script>
+</body>
+</html>

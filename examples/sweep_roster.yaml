@@ -12,9 +12,9 @@ defaults:
   # Independent runs per model. One run cannot show run-to-run variation; use 5 or more
   # for a ranking you publish. Runs are saved as <name>__r01, <name>__r02, ...
   repeats: 5
-  # Where the agent's run_python code runs: auto (docker if `gliderbench sandbox build`
-  # was run, otherwise jail), docker, or jail.
-  python_sandbox: auto
+  # Build the image with `uv run gliderbench sandbox build` before starting.
+  # To disable the Python tool entirely, set no_python to true.
+  python_sandbox: docker
 
 models:
   - name: qwen4_35b_a3b

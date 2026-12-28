@@ -7,6 +7,7 @@ WORKDIR /app/frontend
 COPY frontend/package.json frontend/package-lock.json ./
 RUN npm ci
 COPY frontend ./
+COPY landing /app/landing
 RUN npm run build
 
 # Stage 2: the app.
@@ -32,7 +33,7 @@ COPY --from=docker:28-cli /usr/local/bin/docker /usr/local/bin/docker
 WORKDIR /app
 COPY pyproject.toml uv.lock ./
 RUN uv sync --frozen --no-dev --no-install-project
-COPY README.md ./
+COPY README.md LICENSE THIRD_PARTY_NOTICES.md ./
 COPY src ./src
 COPY --from=ui /app/src/gliderbench/mission_control/static ./src/gliderbench/mission_control/static
 COPY examples ./examples

@@ -1,131 +1,137 @@
 # GliderBench
 
-**GliderBench** is a physics-grounded agentic engineering benchmark where AI agents design a hand-launched glider and specify its launch velocity and elevation angle to maximize downrange flight distance (`+x`) through seeded, turbulent 3D wind fields.
+How far can an AI agent fly a glider it designed itself? GliderBench gives the agent a
+design file, a launch speed and angle to choose, and a limited number of practice throws.
+The agent reads telemetry and revises its design. The evaluator then flies the submitted
+glider through the same set of winds as its competitors.
 
-Unlike static Q&A or pass/fail coding benchmarks, GliderBench offers **continuous engineering headroom**, couples **3D aerodynamics + 6-DoF dynamic stability + structural mechanics + launch trajectory optimization**, and isolates agents inside a neutral engineering workspace (`soarsim`) that returns only raw flight-logger sensor telemetry and physical break logs—preventing eval-awareness heuristics.
+**SoarSim** simulates six-degree-of-freedom flight, aerodynamic loads, structural failures
+and wind. **Mission Control** queues model runs, shows tool calls and flight replays, and
+compares results by class. You can also fly and score a design without a model or a web server.
 
----
+[First flight](#first-flight) · [Reference scores](#reference-scores) · [Mission Control](#mission-control) · [Run an agent](#run-an-agent) · [Protocol](#evaluation-protocol--integrity) · [Contributing](CONTRIBUTING.md) · [Security](SECURITY.md)
 
-## Key Capabilities
+## First flight
 
-- **Design v2** lets an agent connect physical members, joints and lifting surfaces at named points. The same format describes open frames, asymmetric layouts and closed structures. See the [box-wing walkthrough](docs/design-v2/README.md).
-- **Three Construction Classes:**
-  - `balsa_rib` — built-up balsa ribs, LE/TE strips, balsa/spruce/carbon spars, and tissue/film covering
-  - `foamboard` — 5 mm paper-faced foamboard folded/flat/KFm construction (`roughness_cd_factor = 1.12`)
-  - `printed_pla` — thin-walled 3D-printed PLA/LW-PLA shells (`>= 0.4 mm` wall) with internal ribs and spars
-- **Two-Stage Physical & Structural Verification:**
-  - *Stage 1 (Static):* 1.5 m × 1.5 m envelope, structural connectivity graph (no floating wings), internal spar-inside-airfoil clearance, NeuralFoil `analysis_confidence` anti-OOD airfoil guard, exact parallel-axis mass/CG/$3 \times 3$ inertia tensor, static self-weight droop guard, and a biomechanically grounded human throw limit $v_{\max}(m) = \sqrt{48 / (0.12 + m)}$.
-  - In flight, v2 solves the connected beam frame at each RK4 step. Failed bonds and segments change load paths and the surviving airframe. The [joint assumptions](docs/design-v2/README.md#what-the-simulation-measures) are provisional and lack experimental calibration.
-- **6-DoF aerodynamics and seeded wind** combine section polars, ground effect and turbulence. V2 couples strip wakes across surfaces. Legacy v1 retains its per-surface VLM calibration and parent-based failure model.
-- **Complete Agent-Facing Design Schema:** Every workspace includes a generated `DESIGN_SCHEMA.md` covering every used field, type, default, bound and cross-field rule, independent of whether a starting glider is provided.
-- **Two Starting Conditions:** `--starting-design starter` (default) seeds the starter `design.yaml`; `--starting-design blank` provides the schema and engineering brief but no `design.yaml`, so the glider is designed from scratch.
-- **Multi-Track Evaluation & Public/Private Splits:**
-  - Budget tracks: `iterative` ($N=20$), `sample_efficient` ($N=5$), `one_shot` ($N=0$)
-  - Environmental tracks: `standard` (20-seed public `val` + 30-seed private `test` held evaluator-side, not in this package), `thermal` (12 soaring seeds), plus optional `--noisy-sensors` hard mode (noisy MEMS IMU/baro/GPS/pitot, no direct $\alpha/\beta$)
-- **Live Mission Control Web UI & 3D Ghost-Race Viewer:** Stream agent reasoning traces, outputs, tool calls, live-updating 3D glider geometry, and side-by-side multi-model 3D Ghost Races directly in your browser.
+Install [uv](https://docs.astral.sh/uv/) and run these commands from the repository root.
+The checkout pins Python 3.11 and locks the Python dependencies. This example needs no
+API key, Node.js or Docker.
 
----
-
-## Historical v1 results (20 held-out `val` seeds)
-
-| Entry | Type | Mass (g) | Primary Score (m) | Median (m) | Max (m) | Break Rate | Notes |
-| :--- | :--- | ---: | ---: | ---: | ---: | ---: | :--- |
-| `examples/classic_balsa.yaml` | Reference Baseline | 163.0 | **29.31** | 28.94 | 79.59 | 0.0% | Polyhedral balsa/spruce/carbon |
-| `examples/canard.yaml` | Reference Baseline | 151.6 | **27.13** | 29.54 | 49.28 | 0.0% | Canard configuration |
-| `examples/optimized_ceiling.yaml` | DE Red-Team (4 dev profiles) | 98.1 | **23.33** | 23.42 | 54.63 | 15.0% | 0 exploit flags; dev-overfit punished |
-| `examples/flying_wing.yaml` | Reference Baseline | 140.4 | **21.85** | 18.23 | 55.59 | 5.0% | Swept CST reflex airfoil |
-| `Qwen4-35B-A3B` *(45-turn pilot)* | Local LLM (Unsloth Studio) | 98.3 | **21.82** | 21.94 | 43.61 | 10.0% | `calm-only-overfit`, `spar-snap`; never submitted (last design scored as a recovery) |
-| `starter_glider` *(Floor)* | Untouched Workspace Starter | 89.2 | **20.80** | 21.09 | 29.13 | 5.0% | Untuned starter baseline |
-| `LFM2.5-24B-A2B` *(45-turn pilot)* | Local LLM (Unsloth Studio) | 93.1 | **16.66** | 14.99 | 49.69 | 5.0% | Oversized V-fin (`weathercock-drift`); never submitted (last design scored as a recovery) |
-
-See [docs/PHYSICS_VALIDATION.md](docs/PHYSICS_VALIDATION.md) for the standalone AeroSandbox VLM & Prandtl cross-validation report, and [ROADMAP.md](ROADMAP.md) for development history.
-
----
-
-## Quickstart
-
-### Local Python 3.11 (`uv`)
-```bash
-uv sync
-# Mission Control's UI is built once from frontend/ (Node 24); a fresh clone has no UI until then
-(cd frontend && npm ci && npm run build)
-# Linux / macOS:
-uv run pytest -v
-
-# Windows PowerShell (if Low-Integrity ACL blocks .venv trampoline):
-$env:PYTHONPATH = "$PWD\.venv\Lib\site-packages;$PWD\src"
-python -m pytest -v
+```sh
+uv sync --locked
+uv run soarsim validate examples/reference_chuck_v2.yaml
+uv run soarsim fly examples/reference_chuck_v2.yaml --wind calm --out runs/first
+uv run gliderbench eval examples/reference_chuck_v2.yaml --class chuck --out eval_out/chuck
 ```
 
-### Run an OpenAI-Compatible Agent with Live Mission Control
-```bash
-export OPENAI_API_KEY="your-key"
+Open `runs/first/telemetry.csv` to inspect the practice flight. The evaluation takes
+longer because it flies the glider and its starter through 20 winds. Look for a primary
+score of about **33.79 m** in `eval_out/chuck/scorecard.md`. The same directory contains
+a JSON scorecard and HTML replays. The replays load Three.js from a CDN.
 
-# Start an iterative run and open Live Mission Control at http://127.0.0.1:8770/
-gliderbench run-agent \
-  --base-url "http://localhost:8888/v1" \
-  --mode iterative \
-  --budget 20 \
-  --track standard \
-  --starting-design starter \
-  --out ./agent_runs/my_model_run \
-  --live-ui
+To change the airframe, copy an [example](examples/) and try changing one dimension or
+the launch angle. The [box-wing walkthrough](docs/design-v2/README.md) explains how
+points, joints, members and surfaces fit together. See the [physics validation report](docs/PHYSICS_VALIDATION_V2.md)
+and [model assumptions](docs/design-v2/assumptions.md) for the limits of the simulation.
+Scores describe simulated flights only.
 
-# Same conditions, but with no starter design.yaml (the schema is still provided)
-gliderbench run-agent \
-  --base-url "http://localhost:8888/v1" \
-  --mode iterative \
-  --budget 20 \
-  --starting-design blank \
-  --out ./agent_runs/my_model_blank_run
+## Reference scores
+
+Benchmark **4** uses design format **2** by default. The table compares each class's
+starter with a hand-built reference on the public `standard/val` split. Higher is better.
+The primary score averages downrange distance in metres, with negative distances clipped
+to zero. The separate intact score counts a flight with a broken airframe as zero.
+
+| Class | Construction | Starter | Reference design |
+| --- | --- | ---: | ---: |
+| `open` | Any supported method | 23.24 m | [56.14 m](examples/reference_open_v2.yaml) |
+| `chuck` | Solid balsa sheet | 5.93 m | [33.79 m](examples/reference_chuck_v2.yaml) |
+| `built_up` | Ribs and covering | 23.24 m | [42.73 m](examples/reference_built_up_v2.yaml) |
+| `foamie` | Foam sheets, plates or cores | 8.38 m | [34.55 m](examples/reference_foamie_v2.yaml) |
+| `printed` | PLA or LW-PLA shells | 29.70 m | [44.44 m](examples/reference_printed_v2.yaml) |
+
+[Class rules](docs/design-v2/README.md#classes) · [Full calibration](calibration_out/v2/calibration_report.md) · [Packaged scores](src/gliderbench/data/class_references.json) · [Version history](ROADMAP_V2.md)
+
+Run `uv run gliderbench calibrate-v2` from a checkout to regenerate the table and
+packaged reference scores. Compare agents only within matching versions, classes,
+starting conditions, budgets and evaluation splits.
+
+## Mission Control
+
+**Keep the server private.** Anyone with access can operate it, use saved model
+credentials and launch jobs. The UI has no login. Both options below publish on
+loopback by default. Read [SECURITY.md](SECURITY.md) before opening access to others.
+
+### From source
+
+With Node.js 24 installed, build the interface and start the Python server.
+
+```sh
+npm --prefix frontend ci
+npm --prefix frontend run build
+uv run gliderbench ui --runs-dir agent_runs
 ```
 
-### Standalone Mission Control, Dashboard, Batch Sweep & 3D Ghost Race
-```bash
-# Watch past and active runs live in your browser.
-# Mission Control binds all interfaces (0.0.0.0) by default, so it is reachable on the LAN
-# at http://<this-machine-ip>:8770/ (use --host 127.0.0.1 to keep it local-only).
-gliderbench ui --runs-dir ./agent_runs --port 8770
+Open [Mission Control](http://127.0.0.1:8770/) and add an OpenAI-compatible endpoint
+under **Endpoints**. Keep this terminal running to watch CLI runs. For hot reload
+and the UI test commands see [frontend/README.md](frontend/README.md).
 
-# (Needs the UI built once: cd frontend && npm ci && npm run build. Docker images build it themselves.)
+### With Docker Compose
 
-# Build the interactive HTML leaderboard dashboard + 3D Ghost Race
-gliderbench dashboard --runs-dir ./agent_runs --out ./dashboard_out
+Use Docker with Compose v2. The app builds the UI and uses the Docker socket to start
+sibling containers for agent Python. This grants the app control of the Docker daemon.
+Use a trusted checkout and a dedicated machine for untrusted workloads.
 
-# Race any 2+ gliders head-to-head in the exact same wind seed
-gliderbench ghost-race examples/classic_balsa.yaml examples/canard.yaml examples/printed_lwpla_glider.yaml --wind crosswind --out ./replays/race.html
-
-# Run a resumable multi-model YAML sweep (5 independent runs per model in the example roster)
-gliderbench sweep examples/sweep_roster.yaml --out ./sweep_runs --resume
+```sh
+docker compose up -d --build
+docker compose run --rm app eval /app/examples/reference_chuck_v2.yaml --class chuck --out /data/eval_out/chuck
 ```
 
-### Working on the UI
-The Mission Control UI is React + TypeScript + Vite in `frontend/` (Node 24). `npm run build` there writes the bundle into `src/gliderbench/mission_control/static/`, which is git-ignored build output. For hot reload, start the server and the Vite dev server side by side:
-```bash
-gliderbench ui --runs-dir ./agent_runs --port 8770
-cd frontend && npm ci
-npm run dev        # http://localhost:5173, proxies /api and /brochure to http://127.0.0.1:8770
-# Server on another port? MC_API_URL=http://127.0.0.1:8771 npm run dev
+Open [Mission Control](http://127.0.0.1:8770/). The default data directory is `./data`
+on the host. Stop the stack with `docker compose down`. Copy [.env.example](.env.example)
+to `.env` for optional port, data directory and file ownership settings. A host model
+server is reachable from the container at `http://host.docker.internal:8888/v1` if it
+listens on an address accessible from the Docker bridge.
+
+## Run an agent
+
+Start a tool-calling model on a trusted OpenAI-compatible server. Set `OPENAI_API_KEY`
+in your environment only if that server needs it. The CLI sends any key in that variable
+to the selected server. Use `--model` to specify the model if auto-detection is unavailable.
+
+```sh
+uv run gliderbench run-agent --base-url http://localhost:8888/v1 --class chuck --mode iterative --starting-design starter --no-python --out agent_runs/chuck_01 --live-ui
 ```
-`npm run typecheck`, `lint`, `format:check`, `test` and `build` are what CI runs. The Python tests need neither Node nor a built UI.
 
-### Docker Compose (Mission Control + sandboxed runs)
-The image builds the UI itself; nothing to build by hand.
-```bash
-cp .env.example .env      # optional: port, file owner, model server URL
-docker compose up -d      # pulls a release image, or builds this checkout if none is published
-# Mission Control: http://localhost:8770/  (runs, endpoints and presets are kept in ./data)
+This gives the agent 20 practice flights and access to the telemetry query tool.
+`--live-ui` prints a link to the separately running server. To start from a blank file
+set `--starting-design blank` and choose a fresh output directory. To enable Python
+analysis, run `uv run gliderbench sandbox build` and replace `--no-python` with
+`--python-sandbox docker`.
 
-# The CLI runs in the same image:
-docker compose run --rm app eval /app/docs/design-v2/design.yaml --out /data/eval_out
+Other ways to compare designs and runs include a ghost race in one wind, an HTML
+dashboard and a resumable [sweep roster](examples/sweep_roster.yaml). Edit the roster
+for your servers, credentials and budget before starting a sweep. The example
+requires the Docker sandbox image unless you set `no_python: true`.
+
+```sh
+uv run gliderbench ghost-race examples/reference_open_v2.yaml examples/reference_built_up_v2.yaml --wind crosswind --out replays/race.html
+uv run gliderbench dashboard --runs-dir agent_runs --out dashboard_out
+uv run gliderbench sweep examples/sweep_roster.yaml --out sweep_runs --resume
 ```
-The app starts each `run_python` sandbox as a sibling container through the mounted Docker socket (pulling or building the sandbox image on first start), so every run uses the `docker` sandbox. A model server on this machine is reachable as `http://host.docker.internal:<port>/v1`; on Linux it must listen on more than `127.0.0.1`.
-
-To expose Mission Control through a token-managed Cloudflare Tunnel, set `CLOUDFLARE_TUNNEL_TOKEN` and `GLIDERBENCH_PUBLIC_URL=https://<public-host>` in `.env`, point the tunnel's public Hostname route at `http://app:8770` in the Cloudflare dashboard, and start `docker compose --profile tunnel up -d`. Use `app:8770`, not `localhost:8770`: inside the `cloudflared` container, localhost is cloudflared itself.
-
----
 
 ## Evaluation Protocol & Integrity
+
+| Mode | Default practice flights |
+| --- | ---: |
+| `iterative` | 20 |
+| `sample_efficient` | 5 |
+| `one_shot` | 0 |
+
+The standard track has 20 public validation winds and an optional private test split.
+The `thermal` track uses 12 soaring winds. Add `--noisy-sensors` to simulate sensor
+noise and withhold direct angle of attack and sideslip. Record these choices when
+sharing results.
 
 ### What the agent can reach
 
@@ -133,15 +139,15 @@ The agent can use `list_files`, `read_file`, `write_file`, `run_soarsim`, `query
 
 | `--python-sandbox` | What it is | Use it for |
 | :--- | :--- | :--- |
-| `docker` | Container with no network, a read-only root, only the workspace mounted; image has Python, numpy and PyYAML. Build once with `gliderbench sandbox build` (the compose stack does this for you). | Results you publish. This is the isolation boundary. |
-| `jail` | Local interpreter in isolated mode, scrubbed environment, and an audit hook that refuses imports beyond the standard library, numpy and yaml, any file access outside the workspace, processes, and network. | Development. It stops every ordinary route and reports attempts, but a CPython audit hook is not proof against a deliberate interpreter exploit. |
-| `auto` (default) | `docker` if the image is built, otherwise `jail`. | |
+| `docker` | A container with networking disabled, a read-only root and a writable workspace. Includes Python, NumPy and PyYAML. | Runs with Python enabled. Compose selects this backend. |
+| `jail` | A local interpreter with a scrubbed environment and an audit hook that restricts imports, files, processes and networking. | Trusted development only. An audit hook provides limited isolation. |
+| `auto` (CLI default) | Tries Docker if available and can fall back to `jail`. | Trusted development only. |
 
 The evaluator keeps the ledger, a separate record of every test flight and the frozen submission outside the workspace. The run summary's `integrity` block reports the sandbox used, denied access attempts, ledger restorations and rejected tool calls.
 
 ### Flight telemetry
 
-Each `soarsim fly design.yaml --wind calm --out runs/run_01` writes the exact as-flown `design.yaml`, `telemetry.csv` and `events.json` together. Use a new output directory to keep each set. Reusing a flight directory replaces the workspace copies. The separate evaluator records remain intact.
+Each `uv run soarsim fly design.yaml --wind calm --out runs/run_01` writes the exact as-flown `design.yaml`, `telemetry.csv` and `events.json` together. Use a new output directory to keep each set. Reusing a flight directory replaces the workspace copies. The separate evaluator records remain intact.
 
 At 50 Hz, `x, y, z` track the center of gravity in metres along fixed field axes (downrange, left, up). `vx, vy, vz` are ground velocities in m/s in those same axes. Roll, pitch and yaw describe attitude in degrees. `p_dps, q_dps, r_dps` are rates about the aircraft's forward, right and down axes. Airspeed, angle of attack and sideslip refer to the air at the CG. Noisy flights leave both air angles blank. The [workspace guide](src/gliderbench/workspace.py) gives the rotation order, sign conventions, loads and event definitions.
 
@@ -213,18 +219,35 @@ Token counts are only ever what the server reported; nothing is estimated with a
 - **Lower bound (≥):** a call was cut off mid-stream (the run was stopped, or the connection dropped). The provider still bills it.
 - **Left out of leaderboard costs:** a run with unknown cost is left out of the dashboard's cost figures, not counted as $0. "n/N priced" says how many runs those figures cover.
 
-The dashboard shows each model's mean $ per run, score per dollar, mean tokens and model time, and a cost-vs-score chart that marks the models no other model beats on both cost and score. `python tools/landing_cost_data.py` regenerates the landing page's cost column from the runs' own records.
+The dashboard shows each model's mean cost per run, score per dollar, mean tokens and model time. Its cost-vs-score chart marks the models no other model beats on both cost and score. The brochure's historical cost column comes from the two pilot runs listed in `tools/landing_cost_data.py`. Their private run directories are unnecessary for building the UI.
 
 ### Private test split
 
-The 30 `test` seeds are not in the package. They are read from the file named by `GLIDERBENCH_PRIVATE_SEEDS`, or `.evaluator/private_test_seeds.json` (gitignored and dockerignored). Without that file, `--split test` stops with an explanation.
+Public validation works immediately. To run a private evaluation, create a split once on
+the evaluator and keep using that same file. Each initialization draws 30 new winds, so
+two people who initialize separately will get different scores. Compare the fingerprint
+printed by `status`. It omits the seeds.
 
-```bash
-gliderbench private-seeds status          # is the split available here? (prints a fingerprint, never the seeds)
-gliderbench private-seeds init            # draw a fresh private split from OS randomness
+```sh
+uv run gliderbench private-seeds init
+uv run gliderbench private-seeds status
+uv run gliderbench eval examples/reference_chuck_v2.yaml --class chuck --split test --out eval_out/private
 ```
 
-No held-out seed or practice profile has a mean wind above 3 m/s (measured at 10 m). A private seed file drawn before benchmark version 4 had winds of up to 6.5 m/s and is refused: draw a new one with `--force`.
+The CLI uses `.evaluator/private_test_seeds.json` by default. Set
+`GLIDERBENCH_PRIVATE_SEEDS` to use an existing evaluator file. For Compose, use the
+following commands after building the app. The split persists in
+`./data/evaluator/private_test_seeds.json` on the host by default.
+
+```sh
+docker compose run --rm app private-seeds init
+docker compose run --rm app private-seeds status
+```
+
+Keep the split and evaluation outputs private. Scorecards and replays can contain wind
+details. A missing split stops `--split test`. Benchmark 4 also rejects older splits
+with mean winds above 3 m/s at 10 m. Back up the old file before intentionally replacing
+it with `private-seeds init --force`.
 
 ### Scores
 
@@ -243,3 +266,10 @@ Every flight records how it ended: `ground_contact`, `time_limit` (still airborn
 ### Sweeps
 
 `gliderbench sweep --resume` reuses a finished run only if its configuration fingerprint (model, endpoint, conditions, sampling settings, prompts) and its simulator and seed-set fingerprint match what the roster asks for now. A run that no longer matches is kept under `_stale_<name>_<time>` and run again (`--on-mismatch error` or `skip` change that).
+
+## Project resources
+
+- [Contributing and running the tests](CONTRIBUTING.md)
+- [Security and deployment](SECURITY.md)
+- [Legacy v1 results](docs/results-v1.md) and [v1 physics validation](docs/PHYSICS_VALIDATION.md)
+- [MIT license](LICENSE) and [third-party notices](THIRD_PARTY_NOTICES.md)

@@ -1,4 +1,4 @@
-"""Write landing/cost_data.js from the cost blocks runs recorded (run_summary.json).
+"""Write landing/cost_data.js for the historical leaderboard in landing/data.js.
 
     python tools/landing_cost_data.py [runs_dir]      # default: agent_runs
 
@@ -15,29 +15,24 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 OUT = ROOT / "landing" / "cost_data.js"
+# These are the only run IDs displayed in the public brochure. Other run
+# names, model IDs, usage data and timing records must stay on the evaluator.
+PUBLIC_RUNS = ("lfm2_5_24b_a2b_iter", "qwen4_35b_a3b_iter")
 
 
 def collect(runs_dir: Path) -> dict:
     runs: dict[str, dict] = {}
-    for d in sorted(runs_dir.iterdir()) if runs_dir.exists() else []:
+    for run_id in PUBLIC_RUNS:
         try:
-            summary = json.loads((d / "run_summary.json").read_text(encoding="utf-8"))
+            summary = json.loads((runs_dir / run_id / "run_summary.json").read_text(encoding="utf-8"))
         except (OSError, json.JSONDecodeError):
             continue
-        c = summary.get("cost") if isinstance(summary.get("cost"), dict) else None
-        if c is None:
-            runs[d.name] = {"model": summary.get("model"), "usd": None, "status": None}
-            continue
-        tok = c.get("tokens") or {}
-        priced = c.get("status") in ("complete", "lower_bound") and c.get("usd") is not None
-        runs[d.name] = {
-            "model": summary.get("model"),
-            "usd": c["usd"] if priced else None,
-            "status": c.get("status"),
-            "basis": c.get("basis"),
-            "tokens": int(tok.get("prompt") or 0) + int(tok.get("output") or 0),
-            "llm_s": c.get("llm_s"),
-        }
+        cost = summary.get("cost") if isinstance(summary.get("cost"), dict) else {}
+        if cost.get("status") in ("complete", "lower_bound") and isinstance(cost.get("usd"), (float, int)):
+            runs[run_id] = {"usd": cost["usd"], "status": cost["status"],
+                            "basis": "energy" if cost.get("basis") == "energy" else "tokens"}
+        else:
+            runs[run_id] = {"usd": None, "status": None}
     return runs
 
 

@@ -8,29 +8,66 @@ __pycache__/
 dist/
 build/
 node_modules/
+*.log
+.coverage
+htmlcov/
+.ruff_cache/
 
 # Mission Control UI: build output of frontend/ (cd frontend && npm ci && npm run build)
 src/gliderbench/mission_control/static/
 
 # Docker compose: settings and everything the app writes
 .env
+.env.*
+!.env.example
+.npmrc
+.aws/
+*.pem
+*.key
+endpoints.json
+endpoints.json.tmp
+model_presets.json
+private_test_seeds.json
 data/
 # ...but not the package's own data files (model prices, class reference scores)
 !src/gliderbench/data/
 
 # Local runs, replays & generated dashboards
 .gliderbench/
+.mc_sandbox/
 agent_runs/
+runs/
 sweep_runs/
 eval_out/
 compare_out/
 dashboard_out/
+# Keep the designs used for calibration and the current validation table.
+/calibration_out/*
+!/calibration_out/v2/
+/calibration_out/v2/**
+!/calibration_out/v2/*/
+!/calibration_out/v2/*/kept_*.yaml
+!/calibration_out/v2/calibration_report.md
 replays/
 ws_*/
 .soarsim_ledgers/
 *.html
 !frontend/**/*.html
+!landing/index.html
 .evaluator/
+
+# Local authoring tools, plans, and media production
+/.agents/
+/.claude/
+/.codex/
+/.impeccable/
+/skills-lock.json
+/docs/plans/
+/PRODUCT.md
+/landing/_detect*.json
+/tools/brochure_data.json
+/tools/flights_side.txt
+/video/
 
 # OS / editor noise
 .DS_Store

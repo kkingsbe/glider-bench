@@ -1,4 +1,8 @@
-# GliderBench Roadmap
+# GliderBench v1 roadmap (archived)
+
+This document records the original experiments. See the [current README](README.md)
+for installation, scoring and private seed handling, and the [v2 roadmap](ROADMAP_V2.md)
+for later changes.
 
 ## Current Status (v1 Complete & Verified)
 
